@@ -34,8 +34,8 @@ ending the session.
 
 ## Try it
 
-    cargo build
-    printf '%s\n' '{"id":1,"method":"health.ping"}' | ./target/debug/minka-ledger
+    cargo build    # into the MinkaDE Cargo workspace's target/
+    printf '%s\n' '{"id":1,"method":"health.ping"}' | ../target/debug/minka-ledger
 
 ## Status
 
@@ -50,7 +50,7 @@ stores, so neither needs a schema change.
 
 A Quickshell app in `ui/`, talking to the core over its stdio.
 
-    MINKA_LEDGER_BIN=./target/debug/minka-ledger \
+    MINKA_LEDGER_BIN=../target/debug/minka-ledger \
     MINKA_LEDGER_DB=~/book.db \
     qs -p /absolute/path/to/MinkaLedger/ui
 

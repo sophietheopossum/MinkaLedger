@@ -14,6 +14,3 @@ rrule = "0.14"
 csv = "1.4.0"
 
 [dev-dependencies]
-
-[profile.release]
-opt-level = 2
