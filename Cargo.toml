@@ -5,6 +5,19 @@ edition = "2021"
 description = "Forecast-first personal ledger: double-entry core, RFC 5545 recurrence, pure-function projection"
 license = "MIT"
 
+# A library: MinkaDE's one binary (minka/, at the top of the checkout) runs it
+# under the name it was started as. The binary here only serves tests/rpc.rs,
+# which drives the core over stdio.
+[lib]
+name = "minka_ledger"
+path = "src/lib.rs"
+doctest = false
+
+[[bin]]
+name = "minka-ledger"
+path = "src/main.rs"
+test = false
+
 [dependencies]
 rusqlite = { version = "0.40", features = ["bundled", "functions", "hooks"] }
 serde = { version = "1", features = ["derive"] }
