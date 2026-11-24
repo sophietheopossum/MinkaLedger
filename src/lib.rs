@@ -41,11 +41,11 @@ pub fn main() {
         Ok(c) => c,
         Err(e) => {
             // Fatal and worth saying loudly: every method below needs the book.
-            eprintln!("minka-ledger: cannot open {path}: {e}");
+            minka_note::note!("minka-ledger: cannot open {path}: {e}");
             std::process::exit(1);
         }
     };
-    eprintln!("minka-ledger: book at {path} (schema v{})", db::current_version());
+    minka_note::note!("minka-ledger: book at {path} (schema v{})", db::current_version());
 
     let stdin = std::io::stdin();
     let mut out = std::io::stdout();
