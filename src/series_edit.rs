@@ -1616,16 +1616,21 @@ pub(crate) fn rule_ids(conn: &Connection, id: i64) -> Result<Vec<i64>, EditError
 }
 
 /// Where `series.end` writes, and why it refuses: a rule ends as a whole, so any id of it resolves
-/// to its newest part, and an end before that part starts would reach back into history.
-pub(crate) fn end_target(conn: &Connection, id: i64, until_on: Option<&str>) -> Result<Vec<i64>, EditError> {
+/// to its newest part, and an end before that part starts would reach back into history. The
+/// refusal speaks of a change after `as_of` as still ahead.
+pub(crate) fn end_target(
+    conn: &Connection,
+    id: i64,
+    until_on: Option<&str>,
+    as_of: NaiveDate,
+) -> Result<Vec<i64>, EditError> {
     let Some((l, q, _)) = newest(conn, id)? else {
         return Err(fail("not_found", format!("no such series: {id}")));
     };
     if let Some(u) = until_on.and_then(day) {
         if u < l.first().start() {
             if q.is_some() {
-                let today = chrono::Local::now().date_naive();
-                let verb = if l.first().start() > today { "changes" } else { "changed" };
+                let verb = if l.first().start() > as_of { "changes" } else { "changed" };
                 return Err(fail(
                     "overlaps_part",
                     format!(

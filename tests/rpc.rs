@@ -3061,7 +3061,8 @@ fn the_brief_names_the_account_a_changed_rule_pays_from_now() {
     s.call("series.create", plain("Rent", 1, 2, 90000, "FREQ=MONTHLY;BYMONTHDAY=1", "2026-01-01"));
     let moved = s.call("series.revise", json!({ "id": 1, "as_of": AS_OF, "mode": "from", "from_on": "2026-11-01",
                                                 "route": [3, 2] }));
-    let early = s.call("series.end", json!({ "id": 2, "until_on": "2026-10-15" }));
+    let early = s.call("series.end", json!({ "id": 2, "until_on": "2026-10-15", "as_of": AS_OF }));
+    let early_later = s.call("series.end", json!({ "id": 2, "until_on": "2026-10-15", "as_of": "2026-11-20" }));
     let before_start = s.call("series.create", plain("Gym", 1, 2, 3000, "FREQ=MONTHLY;BYMONTHDAY=10", "2026-01-10"));
     let gym_end = s.call("series.end", json!({ "id": 3, "until_on": "2025-12-31" }));
     let brief = s.call("analysis.brief", json!({ "as_of": AS_OF }));
@@ -3069,6 +3070,8 @@ fn the_brief_names_the_account_a_changed_rule_pays_from_now() {
     assert_eq!(out.ok(moved)["mode"], "split");
     let (_, msg) = out.err(early);
     assert!(msg.contains("changes on 1/11/2026"), "a change still ahead is spoken of as ahead: {msg}");
+    let (_, msg) = out.err(early_later);
+    assert!(msg.contains("changed on 1/11/2026"), "a change already made is spoken of as made: {msg}");
     out.ok(before_start);
     let (_, msg) = out.err(gym_end);
     assert!(msg.contains("31/12/2025") && msg.contains("10/1/2026"), "{msg}");

@@ -1273,7 +1273,14 @@ fn dispatch(
             // its ids was given: the earlier parts already end where the change begins. The
             // "ends before it starts" check (which the schema CHECK would also catch, in less
             // useful words) is against that part's start.
-            let family = series_edit::end_target(conn, id, until)?;
+            // The day the refusal speaks from ("changes on" a day after it, "changed on" one
+            // before): today, unless the caller says.
+            let as_of = match params.get("as_of").and_then(|v| v.as_str()) {
+                Some(s) => chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d")
+                    .map_err(|_| bad("as_of must be YYYY-MM-DD"))?,
+                None => chrono::Local::now().date_naive(),
+            };
+            let family = series_edit::end_target(conn, id, until, as_of)?;
             conn.execute(
                 &format!("UPDATE series SET until_on = ?1 WHERE id IN ({})", id_list(&family)),
                 rusqlite::params![until],
