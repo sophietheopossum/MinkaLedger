@@ -1,0 +1,54 @@
+[package]
+name = "minkaledger"
+version = "0.1.0"
+edition = "2024"
+description = "MinkaLedger's window (AntiWebUI): a view over the ledger core"
+license = "MIT"
+publish = false
+
+# A library: MinkaDE's one binary (minka/, at the top of the checkout) runs it
+# under the name it was started as. Nothing is built from here alone.
+#
+# All of the crate is this file and src/. Its tests and their fixtures are
+# under src/, as MinkaConf's are.
+[lib]
+name = "minkaledger"
+path = "src/lib.rs"
+doctest = false
+
+[dependencies]
+# MinkaDE's log line (minka-note/, at the top of the checkout): one write(2) each.
+minka-note = { path = "../../minka-note" }
+# One window per session ($XDG_RUNTIME_DIR/minkaledger.lock), shared with the
+# other apps (src/instance.rs). The raise that follows a second launch is
+# MinkaIPC's, below.
+minka-instance = { path = "../../minka-instance" }
+# The ledger core, the crate above this one. The window talks to it as a
+# process of its own, over its stdio (src/core.rs). What it takes from the
+# library today: where the default book is (`default_db_path`, the core's own
+# rule), and the core in this process for a picture and for the tests (`Book`).
+# The core's money rule for what is typed and shown (`money`) comes with the
+# forms.
+minka-ledger = { path = ".." }
+# The toolkit is MinkaDE's AntiWebUI submodule, so every Minka app builds the
+# same revision. The picture `--shot` writes is anti_webui::app::headless,
+# which needs no feature.
+anti-webui = { path = "../../AntiWebUI/src/anti-webui", default-features = false, features = ["wayland"] }
+# Material 3 Expressive components in the compact sizes, drawn in MinkaDE's
+# palette, as in every Minka app.
+anti-webui-md3e = { path = "../../AntiWebUI/src/anti-webui-md3e" }
+proustite = { path = "../../Proustite" }
+# Two things come from MinkaIPC. Its `child` is the client of a core spoken
+# to over its stdio, which MinkaSyu's window uses too. Its `raise` is how the
+# window comes to the front when MinkaLedger is started again.
+minka-ipc = { package = "MinkaIPC", path = "../../MinkaIPC" }
+# The core's requests and replies are JSON.
+serde_json = "1"
+# The local date, which everything in the window is as of. The core reads it
+# the same way, with these features.
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+
+[dev-dependencies]
+# For tests only: MinkaIPC's stand-in compositor (its src/fake.rs), which a
+# raise is tried on.
+minka-ipc = { package = "MinkaIPC", path = "../../MinkaIPC", features = ["fake"] }
