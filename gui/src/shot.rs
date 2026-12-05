@@ -1,0 +1,1176 @@
+//! `--shot`: the window drawn into a PNG file, for checking the look. It
+//! builds the view tree the window builds (`frame::root`), with no window
+//! and no compositor, starts no core process and claims no lock.
+//!
+//! What a picture shows of a book it reads in this process, through
+//! `minka_ledger::Book`, before it draws: headless drawing has no event
+//! loop to wait for a pipe with, so the book answers each of the window's
+//! requests as it is made (`Core::local`) and the picture is drawn once,
+//! settled.
+//!
+//! The book is the picture's own, never one the window would open. It is
+//! made in `$XDG_CACHE_HOME/minka-ledger` (`~/.cache/minka-ledger` when
+//! that variable is not an absolute path): as `picture-<view>.db`, removed
+//! once the picture is drawn, or as the file `--book` names, which is
+//! kept, for trying the window on afterwards. Either way the file must not
+//! be there yet. `Book::open` makes a file that is absent and migrates a
+//! book that is older, so a picture never opens a file that exists, and so
+//! never changes a book: it makes the file itself first, empty and only
+//! where nothing is ([`claim`]), and opens that. `--book` is refused
+//! unless the file's directory, with every link and `..` in it followed,
+//! is inside that place.
+//!
+//! The picture's own file is written in place of a PNG that is at its name
+//! and of nothing else ([`Target`]). The command line takes only a name
+//! that ends in `.png`; here a file that is there and does not start as a
+//! PNG does is left as it is, and no picture is written. So a name given
+//! by mistake, a book's above all, is never replaced by a picture.
+//!
+//! The views: `refusal` is the window with no book named; `empty` the
+//! window over a new book; `seeded` the window over a small book that is
+//! always the same ([`seed`]); `stopped` the window once its core has
+//! exited because it could not open its book, which is drawn from what the
+//! core says then and starts nothing. With `--today`, nothing a picture
+//! shows depends on the day it is drawn.
+
+use crate::core::{Core, Failed as CoreFailed};
+use crate::frame;
+use crate::rail::{BookPath, World};
+use crate::state::{AppState, Nav, Panel};
+use crate::theme;
+use crate::today;
+use anti_webui::app::headless;
+use anti_webui::core::geometry::Scale;
+use anti_webui::prelude::Div;
+use chrono::NaiveDate;
+use minka_ipc::child::News;
+use minka_ledger::Book;
+use serde_json::{Value, json};
+use std::cell::RefCell;
+use std::fs::{File, OpenOptions};
+use std::io::{self, ErrorKind, Read, Seek, Write};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+
+/// The scales a shot can be drawn at. The window is 900 by 620 logical
+/// pixels, so these are pictures from 450 by 310 to 3600 by 2480.
+pub const SCALES: std::ops::RangeInclusive<f64> = 0.5..=4.0;
+
+/// What a picture is of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum View {
+    /// The window with no book named.
+    Refusal,
+    /// The window over a new book.
+    Empty,
+    /// The window over the book [`seed`] makes.
+    Seeded,
+    /// The window once its core has exited, having said [`CANNOT_OPEN`].
+    Stopped,
+}
+
+impl View {
+    /// Every view, with the name `--shot` takes for it.
+    pub const ALL: [(&'static str, View); 4] = [
+        ("refusal", View::Refusal),
+        ("empty", View::Empty),
+        ("seeded", View::Seeded),
+        ("stopped", View::Stopped),
+    ];
+
+    pub fn named(name: &str) -> Option<View> {
+        View::ALL
+            .iter()
+            .find_map(|&(known, view)| (known == name).then_some(view))
+    }
+
+    pub fn name(self) -> &'static str {
+        View::ALL
+            .iter()
+            .find_map(|&(name, view)| (view == self).then_some(name))
+            .unwrap_or("")
+    }
+
+    /// The names `--shot` takes, for a usage error.
+    pub fn names() -> String {
+        View::ALL.map(|(name, _)| name).join(", ")
+    }
+
+    /// Whether the picture is of a book, which it then makes.
+    pub fn has_a_book(self) -> bool {
+        matches!(self, View::Empty | View::Seeded)
+    }
+}
+
+/// A picture the command line asks for.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Shot {
+    pub view: View,
+    /// Where the PNG goes.
+    pub file: PathBuf,
+    /// The output's scale: physical pixels to a logical one.
+    pub scale: f64,
+    /// Where the navigation is.
+    pub nav: Nav,
+    /// The panel that shows.
+    pub panel: Panel,
+    /// `--book`: where the picture's book is made and kept, in place of
+    /// one that is removed once it is drawn.
+    pub book: Option<PathBuf>,
+    /// `--today`: the date the picture is as of, in place of today's.
+    pub today: Option<NaiveDate>,
+}
+
+/// Why no picture was written.
+#[derive(Debug, PartialEq)]
+pub enum Failed {
+    /// What was asked for may not be done: exit status 2.
+    Usage(String),
+    /// The picture could not be drawn or written: exit status 1.
+    Drawing(String),
+}
+
+/// The book the `stopped` view's core could not open: a file in a
+/// directory that is not there.
+pub const NOWHERE: &str = "/nowhere/book.db";
+
+/// What the core says when it cannot open [`NOWHERE`], before it exits
+/// with status 1 (`minka_ledger::main`): `cannot open <path>: ` and what
+/// `Book::open` gives for it, which a test of the core's glue checks.
+pub const CANNOT_OPEN: &str =
+    "minka-ledger: cannot open /nowhere/book.db: unable to open database file: /nowhere/book.db";
+
+/// The picture's size in physical pixels, and the scale as the toolkit
+/// holds it (in 120ths, as Wayland's fractional scale is), so the two
+/// agree.
+pub fn size(scale: f64) -> (u32, u32, f64) {
+    let scale = Scale::from_f64(scale).as_f64();
+    let px = |logical: i32| (logical as f64 * scale).round() as u32;
+    (px(frame::WIDTH), px(frame::HEIGHT), scale)
+}
+
+/// Where a picture's books are: `minka-ledger` in `$XDG_CACHE_HOME`, or in
+/// `~/.cache` when that variable is not set to an absolute path, as the
+/// XDG Base Directory spec has it.
+pub fn cache_dir(world: &World) -> Result<PathBuf, String> {
+    let absolute = |key: &str| {
+        (world.var)(key)
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+    };
+    match (absolute("XDG_CACHE_HOME"), absolute("HOME")) {
+        (Some(cache), _) => Ok(cache.join("minka-ledger")),
+        (None, Some(home)) => Ok(home.join(".cache/minka-ledger")),
+        (None, None) => Err(
+            "neither XDG_CACHE_HOME nor HOME is an absolute path, so there is no place for a \
+             picture's book"
+                .into(),
+        ),
+    }
+}
+
+/// The file a picture's book is made as, if it may be: `named`, with every
+/// link and `..` in its directory followed, when that directory is inside
+/// `cache` and no file of that name is there. The error says which of
+/// those it is not.
+///
+/// The directory is followed and not the file: a file that is there, a
+/// link included, even one to nothing, is refused whatever it is, so
+/// nothing is ever opened through a link.
+pub fn book_in(cache: &Path, named: &Path, world: &World) -> Result<BookPath, String> {
+    let whole = BookPath::of(named, &world.cwd)?;
+    let whole = Path::new(whole.as_str());
+    let outside = || {
+        format!(
+            "{} is not inside {}: a picture makes its book only there",
+            named.display(),
+            cache.display()
+        )
+    };
+    if whole.as_os_str().as_encoded_bytes().ends_with(b"/") {
+        return Err(format!("{} names a directory, not a book's file", named.display()));
+    }
+    let (Some(directory), Some(name)) = (whole.parent(), whole.file_name()) else {
+        return Err(outside());
+    };
+    let place = cache.canonicalize().map_err(|e| {
+        format!(
+            "{}, where a picture makes its book, cannot be used: {e}",
+            cache.display()
+        )
+    })?;
+    let directory = directory
+        .canonicalize()
+        .map_err(|e| format!("the directory of {} cannot be used: {e}", named.display()))?;
+    if !directory.starts_with(&place) {
+        return Err(outside());
+    }
+    let file = directory.join(name);
+    match std::fs::symlink_metadata(&file) {
+        Err(e) if e.kind() == ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("{} cannot be looked at: {e}", file.display())),
+        Ok(_) => return Err(there_already(&file)),
+    }
+    // Absolute already, so the directory it was started in is not asked.
+    BookPath::of(&file, || Ok(PathBuf::new()))
+}
+
+/// What is said of a file that is where a picture's book would be made.
+fn there_already(file: &Path) -> String {
+    format!(
+        "{} is there already: a picture makes its own book and never opens one that exists",
+        file.display()
+    )
+}
+
+/// Makes the file of a picture's book, empty, which `Book::open` then
+/// opens as the new book it is. It is made only where nothing is, in one
+/// step (`create_new`), so the look [`book_in`] took and the opening are
+/// not two steps with room between them: of two pictures started together
+/// one makes the file and the other is refused, and a link put at the name
+/// in between is refused too, not opened through. The error for a file
+/// that is there is `AlreadyExists`.
+fn claim(book: &BookPath) -> io::Result<()> {
+    OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(book.as_str())
+        .map(drop)
+}
+
+/// The first eight bytes of every PNG file.
+const PNG_SIGNATURE: [u8; 8] = *b"\x89PNG\r\n\x1a\n";
+
+/// What is where a picture is to go.
+#[derive(Debug)]
+enum Target {
+    /// Nothing: the picture's file is made.
+    Absent,
+    /// A PNG file, held open: the picture goes into it, in place of what
+    /// it holds.
+    Png(File),
+}
+
+impl Target {
+    /// Looks at where a picture is to go, before a book is made or
+    /// anything drawn. A file that is there and does not start as every
+    /// PNG does is refused, and so is one that cannot be read to see: a
+    /// picture replaces a picture and nothing else. A link is followed, so
+    /// what it leads to is what is looked at; a link to nothing is refused,
+    /// since writing through it would make a file somewhere else.
+    ///
+    /// A file that is there is opened once, without cutting it, and the
+    /// picture is written through the same handle ([`Target::put`]): what
+    /// is replaced is the file that was looked at, whatever has been put
+    /// at its name since.
+    fn at(file: &Path) -> Result<Target, String> {
+        let kept = |why: &str| format!("{} {why}, so it is not replaced", file.display());
+        let mut there = match OpenOptions::new().read(true).write(true).open(file) {
+            Ok(there) => there,
+            Err(e) if e.kind() == ErrorKind::NotFound => {
+                return match std::fs::symlink_metadata(file) {
+                    Ok(_) => Err(format!(
+                        "{} is a link to a file that is not there, and a picture is not written \
+                         through one",
+                        file.display()
+                    )),
+                    Err(_) => Ok(Target::Absent),
+                };
+            }
+            Err(e) => {
+                return Err(kept(&format!(
+                    "is there and cannot be opened to see whether it is a picture ({e})"
+                )));
+            }
+        };
+        // A pipe or a device has no start to read.
+        if !there.metadata().is_ok_and(|meta| meta.is_file()) {
+            return Err(kept("is there and is not an ordinary file"));
+        }
+        let mut start = [0; PNG_SIGNATURE.len()];
+        match there.read_exact(&mut start) {
+            Ok(()) if start == PNG_SIGNATURE => Ok(Target::Png(there)),
+            Ok(()) => Err(kept("is there and is not a PNG picture")),
+            Err(e) if e.kind() == ErrorKind::UnexpectedEof => {
+                Err(kept("is there and is not a PNG picture"))
+            }
+            Err(e) => Err(kept(&format!(
+                "is there and cannot be read to see whether it is a picture ({e})"
+            ))),
+        }
+    }
+
+    /// Writes the picture, `png`, the whole bytes of a PNG file: into the
+    /// PNG that was there, cut to nothing first, or into a file made now
+    /// at `file`. That one is made only where nothing is (`create_new`),
+    /// so a file put there while the picture was drawn is not written
+    /// over.
+    fn put(self, file: &Path, png: &[u8]) -> io::Result<()> {
+        let mut out = match self {
+            Target::Png(mut there) => {
+                there.set_len(0)?;
+                there.rewind()?;
+                there
+            }
+            Target::Absent => OpenOptions::new().write(true).create_new(true).open(file)?,
+        };
+        out.write_all(png)
+    }
+}
+
+/// The small book the `seeded` view is over, made through the methods the
+/// window itself calls. It is always the same, and every date in it is
+/// written out, so with `--today 2026-12-05` the picture is too: two
+/// accounts of one's own in two currencies, the four accounts they are
+/// paid from and into, six payments (one of them dated after that day),
+/// one recurring payment and one scenario.
+pub fn seed(book: &mut Book) -> Result<(), String> {
+    let mut call = |method: &str, params: Value| {
+        book.call(method, params)
+            .map_err(|e| format!("the sample book could not be made: {method}: {e}"))
+    };
+    let mut account = |name: &str, kind: &str, currency: &str, opening_minor: i64| {
+        let made = call(
+            "account.create",
+            json!({
+                "name": name, "kind": kind, "currency": currency,
+                "opening_minor": opening_minor, "opening_on": "2026-11-01",
+            }),
+        )?;
+        made["id"]
+            .as_i64()
+            .ok_or_else(|| format!("the sample book could not be made: {name} has no id"))
+    };
+    let current = account("Current", "asset", "GBP", 150_000)?;
+    let travel = account("Travel card", "asset", "EUR", 20_000)?;
+    let salary = account("Salary", "income", "GBP", 0)?;
+    let rent = account("Rent", "expense", "GBP", 0)?;
+    let groceries = account("Groceries", "expense", "GBP", 0)?;
+    let cafes = account("Cafés abroad", "expense", "EUR", 0)?;
+    let payments = [
+        ("2026-11-28", "Salary", salary, current, 250_000),
+        ("2026-12-01", "Rent", current, rent, 90_000),
+        ("2026-12-01", "Weekly shop", current, groceries, 4_250),
+        ("2026-12-03", "Coffee in Lisbon", travel, cafes, 380),
+        ("2026-12-04", "Bakery", current, groceries, 1_899),
+        ("2026-12-09", "Weekly shop", current, groceries, 4_500),
+    ];
+    for (on, description, from, to, minor) in payments {
+        call(
+            "txn.create",
+            json!({
+                "occurred_on": on, "description": description,
+                "postings": [
+                    { "account_id": from, "amount_minor": -minor },
+                    { "account_id": to, "amount_minor": minor },
+                ],
+            }),
+        )?;
+    }
+    call(
+        "series.create",
+        json!({
+            "description": "Rent", "rrule": "FREQ=MONTHLY;BYMONTHDAY=1", "dtstart": "2027-01-01",
+            "postings": [
+                { "account_id": current, "amount_minor": -90_000, "role": "primary" },
+                { "account_id": rent, "amount_minor": 90_000, "role": "balancing" },
+            ],
+        }),
+    )?;
+    call("scenario.create", json!({ "name": "A cheaper flat" }))?;
+    Ok(())
+}
+
+/// What a picture is drawn from, once its book is made.
+enum Drawn {
+    Refusal,
+    Stopped,
+    /// A book and where it is, shared with [`write`], which closes it once
+    /// the picture is drawn.
+    Book(BookPath, Rc<RefCell<Option<Book>>>),
+}
+
+/// The window's view tree for a picture.
+fn view(drawn: Drawn, nav: Nav, panel: Panel, today: NaiveDate) -> Div {
+    frame::root(state_for(drawn, nav, panel, today))
+}
+
+/// The window's state for a picture, settled: every request the window
+/// makes as it opens is answered before this returns.
+fn state_for(drawn: Drawn, nav: Nav, panel: Panel, today: NaiveDate) -> AppState {
+    theme::install();
+    let state = match drawn {
+        Drawn::Refusal => AppState::new(nav, None, today),
+        Drawn::Stopped => {
+            // As the core's news would leave it (`core::Status::told`).
+            // The book is only named: nothing opens it.
+            let nowhere = BookPath::of(Path::new(NOWHERE), || Ok(PathBuf::new()))
+                .expect("an absolute path");
+            let state = AppState::new(nav, Some(nowhere), today);
+            state.core.started();
+            state.core.told(News::Stderr(CANNOT_OPEN.into()));
+            state.core.told(News::Exited);
+            state
+        }
+        Drawn::Book(path, book) => {
+            let state = AppState::new(nav, Some(path), today);
+            state.attach(Core::local(state.core, move |method, params| {
+                match book.borrow_mut().as_mut() {
+                    Some(book) => book
+                        .call(method, params)
+                        .map_err(|e| json!({ "code": e.code, "message": e.message })),
+                    None => Err(json!({
+                        "code": "closed",
+                        "message": CoreFailed::NotRunning.to_string(),
+                    })),
+                }
+            }));
+            state.follow_book();
+            state
+        }
+    };
+    state.open(panel);
+    state
+}
+
+/// Removes a book's file and the two SQLite keeps beside it while it is
+/// open. One that is not there is not an error.
+fn remove(book: &BookPath) -> Result<(), String> {
+    for suffix in ["", "-wal", "-shm"] {
+        let file = format!("{book}{suffix}");
+        match std::fs::remove_file(&file) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("{file} could not be removed: {e}")),
+        }
+    }
+    Ok(())
+}
+
+/// Draws the shot and writes its file. The error says what failed.
+pub fn write(shot: &Shot, world: &World) -> Result<(), Failed> {
+    let today = shot.today.unwrap_or_else(today::local);
+    // First of all, so that for a file that may not be replaced no book is
+    // made and nothing is drawn.
+    let target = Target::at(&shot.file).map_err(Failed::Drawing)?;
+    // The book, and whether it is removed once the picture is drawn.
+    let book = if shot.view.has_a_book() {
+        let cache = cache_dir(world).map_err(Failed::Drawing)?;
+        // A file that is where the book would be made is refused as a
+        // `--book` that may not be used is, or, for the picture's own
+        // name, as what another picture left or is using.
+        let (path, kept, taken): (_, _, fn(String) -> Failed) = match &shot.book {
+            Some(named) => (
+                book_in(&cache, named, world).map_err(Failed::Usage)?,
+                true,
+                Failed::Usage,
+            ),
+            None => {
+                std::fs::create_dir_all(&cache)
+                    .map_err(|e| Failed::Drawing(format!("{} cannot be made: {e}", cache.display())))?;
+                let named = cache.join(format!("picture-{}.db", shot.view.name()));
+                let left: fn(String) -> Failed = |why| {
+                    Failed::Drawing(format!(
+                        "{why}. It is left from a picture that was interrupted, or one is being \
+                         drawn now; remove it once none is"
+                    ))
+                };
+                (book_in(&cache, &named, world).map_err(left)?, false, left)
+            }
+        };
+        claim(&path).map_err(|e| match e.kind() {
+            ErrorKind::AlreadyExists => taken(there_already(Path::new(path.as_str()))),
+            _ => Failed::Drawing(format!("{path} could not be made: {e}")),
+        })?;
+        // From here the file is this picture's, to remove if it does not
+        // become a book.
+        let mut book = Book::open(path.as_str()).map_err(|e| {
+            let _ = remove(&path);
+            Failed::Drawing(format!("{path} could not be made: {e}"))
+        })?;
+        let seeded = match shot.view {
+            View::Seeded => seed(&mut book),
+            _ => Ok(()),
+        };
+        if let Err(why) = seeded {
+            drop(book);
+            // Half a sample is no book to keep, wherever it was made.
+            let _ = remove(&path);
+            return Err(Failed::Drawing(why));
+        }
+        Some((path, Rc::new(RefCell::new(Some(book))), kept))
+    } else {
+        None
+    };
+    let drawn = match (shot.view, &book) {
+        (View::Refusal, _) => Drawn::Refusal,
+        (View::Stopped, _) => Drawn::Stopped,
+        (_, Some((path, book, _))) => Drawn::Book(path.clone(), book.clone()),
+        (_, None) => return Err(Failed::Drawing("the picture's book was not made".into())),
+    };
+    let (width, height, scale) = size(shot.scale);
+    let (nav, panel) = (shot.nav, shot.panel);
+    let rendered = headless::render_rgba(width, height, scale, move || view(drawn, nav, panel, today))
+        .map_err(|e| format!("the {} view could not be drawn: {e}", shot.view.name()));
+    // The book is closed before its file is removed or left for the
+    // window, so SQLite has folded its log into the one file.
+    let tidied = match book {
+        Some((path, book, kept)) => {
+            book.borrow_mut().take();
+            if kept { Ok(()) } else { remove(&path) }
+        }
+        None => Ok(()),
+    };
+    let rgba = rendered.map_err(Failed::Drawing)?;
+    tidied.map_err(Failed::Drawing)?;
+    let unwritten = |e: &dyn std::fmt::Display| {
+        Failed::Drawing(format!("{} could not be written: {e}", shot.file.display()))
+    };
+    let png = headless::encode_png(width, height, &rgba).map_err(|e| unwritten(&e))?;
+    target.put(&shot.file, &png).map_err(|e| unwritten(&e))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::tests::{STARTED, Scratch};
+    use crate::frame::tests::Open;
+    use crate::state::NO_ANSWER;
+    use crate::today::tests::day;
+    use std::cell::Cell;
+    use std::ffi::OsString;
+    use std::os::unix::fs::symlink;
+
+    /// A world whose cache directory is `scratch`/cache, started in
+    /// `scratch`, with no book named and no default one: a picture asks
+    /// for neither.
+    fn world_in(scratch: &Scratch) -> World {
+        let (cache, cwd) = (scratch.0.join("cache"), scratch.0.clone());
+        World {
+            var: Box::new(move |key| match key {
+                "XDG_CACHE_HOME" => Some(cache.clone().into_os_string()),
+                _ => None,
+            }),
+            cwd: Box::new(move || Ok(cwd.clone())),
+            default_book: Box::new(|| panic!("a picture asked for the default book")),
+        }
+    }
+
+    /// The place for a picture's books in `scratch`, made.
+    fn place(scratch: &Scratch) -> PathBuf {
+        let place = scratch.0.join("cache/minka-ledger");
+        std::fs::create_dir_all(&place).unwrap();
+        place
+    }
+
+    fn shot(view: View, file: PathBuf) -> Shot {
+        Shot {
+            view,
+            file,
+            scale: 1.0,
+            nav: Nav::Toggles,
+            panel: Panel::Overview,
+            book: None,
+            today: Some(day(2026, 12, 5)),
+        }
+    }
+
+    /// A ledger book made at `file` and closed: what the one file holds.
+    fn a_book_at(file: &Path) -> Vec<u8> {
+        drop(Book::open(file.to_str().unwrap()).unwrap());
+        let bytes = std::fs::read(file).unwrap();
+        assert!(bytes.starts_with(b"SQLite format 3\0"), "{file:?} is no book");
+        bytes
+    }
+
+    /// `--shot <view> <file>` as the command line runs it, in `world`: the
+    /// exit status.
+    fn status_of(world: &World, view: View, file: &Path) -> u8 {
+        let args = ["--shot", view.name(), file.to_str().unwrap()].map(OsString::from);
+        crate::cli::run_as(&args, world, || panic!("claimed"), |_| panic!("opened"))
+    }
+
+    /// What is in a directory, by name, sorted.
+    fn names_in(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn the_place_for_a_pictures_books_is_the_cache_directorys() {
+        let with = |cache: Option<&str>, home: Option<&str>| {
+            let (cache, home) = (cache.map(OsString::from), home.map(OsString::from));
+            cache_dir(&World {
+                var: Box::new(move |key| match key {
+                    "XDG_CACHE_HOME" => cache.clone(),
+                    "HOME" => home.clone(),
+                    _ => None,
+                }),
+                cwd: Box::new(|| unreachable!()),
+                default_book: Box::new(|| unreachable!()),
+            })
+        };
+        assert_eq!(
+            with(Some("/c"), Some("/h")),
+            Ok(PathBuf::from("/c/minka-ledger"))
+        );
+        assert_eq!(
+            with(None, Some("/h")),
+            Ok(PathBuf::from("/h/.cache/minka-ledger"))
+        );
+        // A path that is not absolute is not a cache directory.
+        assert_eq!(
+            with(Some("cache"), Some("/h")),
+            Ok(PathBuf::from("/h/.cache/minka-ledger"))
+        );
+        assert_eq!(with(Some(""), Some("/h")), Ok(PathBuf::from("/h/.cache/minka-ledger")));
+        assert!(with(None, None).is_err());
+        assert!(with(Some("cache"), Some("home")).is_err());
+    }
+
+    #[test]
+    fn a_book_inside_the_place_that_is_not_there_yet_may_be_made() {
+        let scratch = Scratch::new("book-in");
+        let (world, place) = (world_in(&scratch), place(&scratch));
+        let named = place.join("try.db");
+        assert_eq!(
+            book_in(&place, &named, &world).unwrap().as_str(),
+            named.to_str().unwrap()
+        );
+        // In a directory inside it too, and by a path that is not absolute.
+        std::fs::create_dir(place.join("deeper")).unwrap();
+        assert_eq!(
+            book_in(&place, Path::new("cache/minka-ledger/deeper/try.db"), &world)
+                .unwrap()
+                .as_str(),
+            place.join("deeper/try.db").to_str().unwrap()
+        );
+        // `..` that stays inside is followed.
+        assert_eq!(
+            book_in(&place, &place.join("deeper/../try.db"), &world)
+                .unwrap()
+                .as_str(),
+            named.to_str().unwrap()
+        );
+        // Nothing was made by asking.
+        assert_eq!(names_in(&place), ["deeper"]);
+    }
+
+    #[test]
+    fn a_book_outside_the_place_is_refused() {
+        let scratch = Scratch::new("book-out");
+        let (world, place) = (world_in(&scratch), place(&scratch));
+        std::fs::create_dir(scratch.0.join("elsewhere")).unwrap();
+        let outside = [
+            scratch.0.join("elsewhere/try.db"),
+            // Beside the place, and above it.
+            scratch.0.join("cache/try.db"),
+            scratch.0.join("try.db"),
+            // A name that only starts as the place's does.
+            scratch.0.join("cache/minka-ledger-other.db"),
+        ];
+        for named in outside {
+            let why = book_in(&place, &named, &world).unwrap_err();
+            assert!(why.contains("is not inside"), "{named:?}: {why}");
+        }
+        // The place itself is no file in it, nor is a directory's name.
+        assert!(book_in(&place, &place, &world).is_err());
+        let why = book_in(&place, &place.join("deeper/"), &world).unwrap_err();
+        assert!(why.contains("names a directory"), "{why}");
+        // A directory that is not there cannot hold a book.
+        let why = book_in(&place, &place.join("missing/try.db"), &world).unwrap_err();
+        assert!(why.contains("cannot be used"), "{why}");
+        // Nor can a place that is not there.
+        let gone = scratch.0.join("no-cache/minka-ledger");
+        assert!(book_in(&gone, &gone.join("try.db"), &world).is_err());
+    }
+
+    #[test]
+    fn dot_dot_out_of_the_place_is_refused() {
+        let scratch = Scratch::new("book-dots");
+        let (world, place) = (world_in(&scratch), place(&scratch));
+        std::fs::create_dir(scratch.0.join("elsewhere")).unwrap();
+        for named in [
+            place.join("../try.db"),
+            place.join("../../elsewhere/try.db"),
+            PathBuf::from("cache/minka-ledger/../../elsewhere/try.db"),
+        ] {
+            let why = book_in(&place, &named, &world).unwrap_err();
+            assert!(why.contains("is not inside"), "{named:?}: {why}");
+        }
+        assert_eq!(names_in(&scratch.0.join("elsewhere")), [""; 0]);
+    }
+
+    #[test]
+    fn a_link_out_of_the_place_is_refused() {
+        let scratch = Scratch::new("book-link");
+        let (world, place) = (world_in(&scratch), place(&scratch));
+        let elsewhere = scratch.0.join("elsewhere");
+        std::fs::create_dir(&elsewhere).unwrap();
+        std::fs::write(elsewhere.join("real.db"), b"somebody's book").unwrap();
+        // A directory in the place that is a link out of it.
+        symlink(&elsewhere, place.join("out")).unwrap();
+        let why = book_in(&place, &place.join("out/try.db"), &world).unwrap_err();
+        assert!(why.contains("is not inside"), "{why}");
+        // A file in the place that is a link to a book outside it, and one
+        // that is a link to nothing: both are there already.
+        symlink(elsewhere.join("real.db"), place.join("linked.db")).unwrap();
+        symlink(elsewhere.join("not-there.db"), place.join("dangling.db")).unwrap();
+        for name in ["linked.db", "dangling.db"] {
+            let why = book_in(&place, &place.join(name), &world).unwrap_err();
+            assert!(why.contains("is there already"), "{name}: {why}");
+        }
+        // And so is a book that is really there.
+        std::fs::write(place.join("kept.db"), b"a book").unwrap();
+        let why = book_in(&place, &place.join("kept.db"), &world).unwrap_err();
+        assert!(why.contains("is there already"), "{why}");
+        // Nothing was written through any of them.
+        assert_eq!(names_in(&elsewhere), ["real.db"]);
+        assert_eq!(
+            std::fs::read(elsewhere.join("real.db")).unwrap(),
+            b"somebody's book"
+        );
+        assert_eq!(std::fs::read(place.join("kept.db")).unwrap(), b"a book");
+    }
+
+    #[test]
+    fn a_place_that_is_a_link_is_followed_and_what_is_beside_its_target_refused() {
+        let scratch = Scratch::new("book-place-link");
+        let world = world_in(&scratch);
+        let real = scratch.0.join("real-place");
+        std::fs::create_dir_all(&real).unwrap();
+        std::fs::create_dir(scratch.0.join("cache")).unwrap();
+        let place = scratch.0.join("cache/minka-ledger");
+        symlink(&real, &place).unwrap();
+        assert_eq!(
+            book_in(&place, &place.join("try.db"), &world).unwrap().as_str(),
+            real.join("try.db").to_str().unwrap()
+        );
+        assert!(book_in(&place, &scratch.0.join("try.db"), &world).is_err());
+    }
+
+    #[test]
+    fn a_shot_with_a_book_that_may_not_be_used_is_a_usage_error_and_draws_nothing() {
+        let scratch = Scratch::new("shot-refused");
+        let (world, place) = (world_in(&scratch), place(&scratch));
+        let png = scratch.0.join("out.png");
+        std::fs::write(place.join("kept.db"), b"a book").unwrap();
+        for named in [
+            scratch.0.join("try.db"),
+            place.join("../try.db"),
+            place.join("kept.db"),
+        ] {
+            let asked = Shot {
+                book: Some(named.clone()),
+                ..shot(View::Empty, png.clone())
+            };
+            assert!(
+                matches!(write(&asked, &world), Err(Failed::Usage(_))),
+                "{named:?}"
+            );
+        }
+        assert!(!png.exists());
+        assert!(!scratch.0.join("try.db").exists());
+        assert_eq!(names_in(&place), ["kept.db"]);
+        assert_eq!(std::fs::read(place.join("kept.db")).unwrap(), b"a book");
+        // And with status 2 from the command line.
+        let args: Vec<OsString> = [
+            "--shot",
+            "empty",
+            png.to_str().unwrap(),
+            "--book",
+            scratch.0.join("try.db").to_str().unwrap(),
+        ]
+        .map(OsString::from)
+        .to_vec();
+        let status = crate::cli::run_as(&args, &world, || panic!("claimed"), |_| panic!("opened"));
+        assert_eq!(status, 2);
+    }
+
+    #[test]
+    fn a_picture_of_a_book_makes_its_own_reads_it_here_and_removes_it() {
+        let scratch = Scratch::new("shot-book");
+        let (world, place) = (world_in(&scratch), scratch.0.join("cache/minka-ledger"));
+        for view in [View::Empty, View::Seeded] {
+            let png = scratch.0.join(format!("{}.png", view.name()));
+            assert_eq!(write(&shot(view, png.clone()), &world), Ok(()));
+            assert!(std::fs::read(&png).unwrap().starts_with(b"\x89PNG"));
+            // The place was made, and nothing is left in it.
+            assert_eq!(names_in(&place), [""; 0], "{view:?}");
+        }
+        assert_eq!(STARTED.with(Cell::get), 0, "no core process");
+    }
+
+    #[test]
+    fn a_book_that_is_named_is_made_there_and_kept_and_not_made_twice() {
+        let scratch = Scratch::new("shot-kept");
+        let (world, place) = (world_in(&scratch), place(&scratch));
+        let png = scratch.0.join("seeded.png");
+        let asked = Shot {
+            book: Some(place.join("try.db")),
+            ..shot(View::Seeded, png.clone())
+        };
+        assert_eq!(write(&asked, &world), Ok(()));
+        assert!(png.is_file());
+        // Closed: SQLite has left the one file.
+        assert_eq!(names_in(&place), ["try.db"]);
+        // It is the sample: the core's own methods read it back.
+        let mut book = Book::open(place.join("try.db").to_str().unwrap()).unwrap();
+        let count = |book: &mut Book, method: &str, params: Value| {
+            book.call(method, params).unwrap().as_array().unwrap().len()
+        };
+        assert_eq!(count(&mut book, "scenario.list", json!({})), 1);
+        assert_eq!(count(&mut book, "currency.list", json!({})), 4);
+        assert_eq!(count(&mut book, "series.list", json!({})), 1);
+        assert_eq!(count(&mut book, "txn.list", json!({})), 8, "six, and two openings");
+        let balances = book
+            .call("account.balances", json!({ "as_of": "2026-12-05" }))
+            .unwrap();
+        let of_kind = |kind: &str| -> Vec<Value> {
+            balances
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|account| account["kind"] == kind)
+                .map(|account| {
+                    json!([account["name"], account["currency"], account["balance_minor"]])
+                })
+                .collect()
+        };
+        // The two of one's own, with what was paid by 5/12/2026: the
+        // payment of the 9th is not in it.
+        assert_eq!(
+            of_kind("asset"),
+            [
+                json!(["Current", "GBP", 150_000 + 250_000 - 90_000 - 4_250 - 1_899]),
+                json!(["Travel card", "EUR", 20_000 - 380]),
+            ]
+        );
+        // And the four they are paid from and into.
+        assert_eq!(of_kind("income"), [json!(["Salary", "GBP", -250_000])]);
+        assert_eq!(
+            of_kind("expense"),
+            [
+                json!(["Cafés abroad", "EUR", 380]),
+                json!(["Groceries", "GBP", 4_250 + 1_899]),
+                json!(["Rent", "GBP", 90_000]),
+            ]
+        );
+        drop(book);
+        // The same command again: the book is there, so it is refused.
+        std::fs::remove_file(&png).unwrap();
+        assert!(matches!(write(&asked, &world), Err(Failed::Usage(_))));
+        assert!(!png.exists());
+    }
+
+    #[test]
+    fn a_picture_left_by_one_that_was_interrupted_is_not_drawn_over() {
+        let scratch = Scratch::new("shot-left");
+        let (world, place) = (world_in(&scratch), place(&scratch));
+        std::fs::write(place.join("picture-empty.db"), b"left").unwrap();
+        let png = scratch.0.join("empty.png");
+        let Err(Failed::Drawing(why)) = write(&shot(View::Empty, png.clone()), &world) else {
+            panic!("drawn over a file that was there");
+        };
+        assert!(why.contains("is there already"), "{why}");
+        assert!(why.contains("remove it once none is"), "{why}");
+        assert_eq!(std::fs::read(place.join("picture-empty.db")).unwrap(), b"left");
+        assert!(!png.exists());
+    }
+
+    #[test]
+    fn a_pictures_book_is_made_only_where_nothing_is() {
+        let scratch = Scratch::new("book-claim");
+        let place = place(&scratch);
+        let elsewhere = scratch.0.join("elsewhere");
+        std::fs::create_dir(&elsewhere).unwrap();
+        std::fs::write(elsewhere.join("real.db"), b"somebody's book").unwrap();
+        let book = |name: &str| BookPath::of(&place.join(name), || unreachable!()).unwrap();
+        // Nothing is there: the file is made, empty.
+        assert!(claim(&book("new.db")).is_ok());
+        assert_eq!(std::fs::read(place.join("new.db")).unwrap(), b"");
+        // That file, another, a link to a book and a link to nothing: each
+        // is there already, so none is taken.
+        std::fs::write(place.join("taken.db"), b"a book").unwrap();
+        symlink(elsewhere.join("real.db"), place.join("linked.db")).unwrap();
+        symlink(elsewhere.join("not-there.db"), place.join("dangling.db")).unwrap();
+        for name in ["new.db", "taken.db", "linked.db", "dangling.db"] {
+            let refused = claim(&book(name)).unwrap_err();
+            assert_eq!(refused.kind(), ErrorKind::AlreadyExists, "{name}: {refused}");
+        }
+        // And each is left as it was: nothing was cut, and nothing was
+        // made through a link.
+        assert_eq!(std::fs::read(place.join("new.db")).unwrap(), b"");
+        assert_eq!(std::fs::read(place.join("taken.db")).unwrap(), b"a book");
+        assert_eq!(
+            std::fs::read(elsewhere.join("real.db")).unwrap(),
+            b"somebody's book"
+        );
+        assert_eq!(names_in(&elsewhere), ["real.db"]);
+        for name in ["linked.db", "dangling.db"] {
+            let link = place.join(name).symlink_metadata().unwrap();
+            assert!(link.file_type().is_symlink(), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_file_that_is_no_picture_is_never_replaced_by_one() {
+        let scratch = Scratch::new("shot-not-png");
+        let (world, place) = (world_in(&scratch), scratch.0.join("cache/minka-ledger"));
+        // A ledger book under a picture's name and one under its own, a
+        // text, a file that starts as a PNG does and stops short, and an
+        // empty file.
+        let kept: Vec<(PathBuf, Vec<u8>)> = [
+            ("really-a-book.png", None),
+            ("book.db", None),
+            ("notes.png", Some(&b"not a picture"[..])),
+            ("short.png", Some(&PNG_SIGNATURE[..7])),
+            ("empty.png", Some(&b""[..])),
+        ]
+        .into_iter()
+        .map(|(name, bytes)| {
+            let file = scratch.0.join(name);
+            let bytes = match bytes {
+                Some(bytes) => {
+                    std::fs::write(&file, bytes).unwrap();
+                    bytes.to_vec()
+                }
+                None => a_book_at(&file),
+            };
+            (file, bytes)
+        })
+        .collect();
+        for (_, view) in View::ALL {
+            for (file, _) in &kept {
+                let Err(Failed::Drawing(why)) = write(&shot(view, file.clone()), &world) else {
+                    panic!("{view:?} was drawn over {file:?}");
+                };
+                assert!(
+                    why.starts_with(&format!("{} is there and is not a PNG picture", file.display())),
+                    "{why}"
+                );
+                assert!(why.ends_with("so it is not replaced"), "{why}");
+            }
+        }
+        // With status 1 from the command line, where the name is a
+        // picture's.
+        assert_eq!(status_of(&world, View::Seeded, &kept[0].0), 1);
+        assert_eq!(status_of(&world, View::Refusal, &kept[2].0), 1);
+        // Every file is as it was, and nothing was made for a picture
+        // that was not to be: no book, and no place for one.
+        for (file, bytes) in &kept {
+            assert_eq!(&std::fs::read(file).unwrap(), bytes, "{file:?}");
+        }
+        assert!(!place.exists(), "{:?}", names_in(&scratch.0));
+        assert_eq!(STARTED.with(Cell::get), 0);
+    }
+
+    #[test]
+    fn a_picture_is_not_written_through_a_link_to_what_is_no_picture() {
+        let scratch = Scratch::new("shot-link");
+        let world = world_in(&scratch);
+        let book = scratch.0.join("book.db");
+        let before = a_book_at(&book);
+        // A link named as a picture is, to a book.
+        let link = scratch.0.join("x.png");
+        symlink(&book, &link).unwrap();
+        let Err(Failed::Drawing(why)) = write(&shot(View::Refusal, link.clone()), &world) else {
+            panic!("drawn over a book through a link");
+        };
+        assert!(why.contains("x.png is there and is not a PNG picture"), "{why}");
+        assert_eq!(status_of(&world, View::Stopped, &link), 1);
+        assert_eq!(std::fs::read(&book).unwrap(), before);
+        assert_eq!(std::fs::read_link(&link).unwrap(), book);
+        // A link to nothing: the file it names is not made.
+        let dangling = scratch.0.join("y.png");
+        symlink(scratch.0.join("not-there.db"), &dangling).unwrap();
+        let Err(Failed::Drawing(why)) = write(&shot(View::Refusal, dangling.clone()), &world)
+        else {
+            panic!("written through a link to nothing");
+        };
+        assert!(why.contains("y.png is a link to a file that is not there"), "{why}");
+        assert_eq!(status_of(&world, View::Refusal, &dangling), 1);
+        assert!(!scratch.0.join("not-there.db").exists());
+        assert!(dangling.symlink_metadata().unwrap().file_type().is_symlink());
+        // A directory of a picture's name is no picture either.
+        let directory = scratch.0.join("z.png");
+        std::fs::create_dir(&directory).unwrap();
+        assert!(matches!(
+            write(&shot(View::Refusal, directory.clone()), &world),
+            Err(Failed::Drawing(_))
+        ));
+        assert_eq!(names_in(&directory), [""; 0]);
+        assert_eq!(names_in(&scratch.0), ["book.db", "x.png", "y.png", "z.png"]);
+    }
+
+    #[test]
+    fn a_picture_is_made_where_nothing_is_and_replaces_a_picture() {
+        let scratch = Scratch::new("shot-png");
+        let world = world_in(&scratch);
+        // Nothing is there: the file is made.
+        let png = scratch.0.join("out.png");
+        assert_eq!(write(&shot(View::Refusal, png.clone()), &world), Ok(()));
+        let refusal = std::fs::read(&png).unwrap();
+        assert!(refusal.starts_with(&PNG_SIGNATURE));
+        // A PNG is there: it is replaced.
+        assert_eq!(write(&shot(View::Stopped, png.clone()), &world), Ok(()));
+        let stopped = std::fs::read(&png).unwrap();
+        assert!(stopped.starts_with(&PNG_SIGNATURE));
+        assert_ne!(stopped, refusal);
+        // Whole: nothing of a longer picture is left after the new one.
+        let mut longer = PNG_SIGNATURE.to_vec();
+        longer.resize(2 * stopped.len(), 0xAB);
+        std::fs::write(&png, &longer).unwrap();
+        assert_eq!(write(&shot(View::Stopped, png.clone()), &world), Ok(()));
+        assert_eq!(std::fs::read(&png).unwrap(), stopped);
+        // Through a link to a picture, that picture is replaced and the
+        // link stays.
+        let link = scratch.0.join("link.png");
+        symlink(&png, &link).unwrap();
+        assert_eq!(write(&shot(View::Refusal, link.clone()), &world), Ok(()));
+        assert_eq!(std::fs::read(&png).unwrap(), refusal);
+        assert_eq!(std::fs::read_link(&link).unwrap(), png);
+        // And from the command line, with status 0.
+        assert_eq!(status_of(&world, View::Stopped, &png), 0);
+        assert_eq!(std::fs::read(&png).unwrap(), stopped);
+    }
+
+    #[test]
+    fn a_picture_that_fails_ends_with_status_1() {
+        let scratch = Scratch::new("shot-status");
+        let (world, place) = (world_in(&scratch), place(&scratch));
+        // What a picture that was interrupted left stops the next one of
+        // its view.
+        std::fs::write(place.join("picture-empty.db"), b"left").unwrap();
+        let png = scratch.0.join("empty.png");
+        assert_eq!(status_of(&world, View::Empty, &png), 1);
+        assert!(!png.exists());
+        assert_eq!(std::fs::read(place.join("picture-empty.db")).unwrap(), b"left");
+        // The same for a view that it does not stop: status 0.
+        assert_eq!(status_of(&world, View::Seeded, &png), 0);
+        assert!(png.is_file());
+    }
+
+    #[test]
+    fn the_views_that_draw_no_book_need_no_place_for_one() {
+        let scratch = Scratch::new("shot-bookless");
+        let world = World {
+            var: Box::new(|_| None),
+            cwd: Box::new(|| unreachable!()),
+            default_book: Box::new(|| unreachable!()),
+        };
+        for view in [View::Refusal, View::Stopped] {
+            let png = scratch.0.join(format!("{}.png", view.name()));
+            assert_eq!(write(&shot(view, png.clone()), &world), Ok(()));
+            assert!(png.is_file());
+        }
+        // A view of a book does need one.
+        let png = scratch.0.join("empty.png");
+        assert!(matches!(
+            write(&shot(View::Empty, png), &world),
+            Err(Failed::Drawing(_))
+        ));
+        assert_eq!(STARTED.with(Cell::get), 0);
+        assert!(!Path::new("/nowhere").exists());
+    }
+
+    /// The view of a picture on a `Ui` with no GPU, to read what it shows.
+    fn shown(drawn: impl FnOnce() -> Drawn + 'static, panel: Panel) -> Open {
+        Open::built(1.0, frame::WIDTH, frame::HEIGHT, move || {
+            let state = state_for(drawn(), Nav::Toggles, panel, day(2026, 12, 5));
+            (state, frame::root(state))
+        })
+    }
+
+    #[test]
+    fn the_stopped_view_is_the_header_after_the_cores_exit() {
+        let mut o = shown(|| Drawn::Stopped, Panel::Overview);
+        assert!(o.says("core down"));
+        assert!(o.says(&format!("ledger core exited; its last note: {CANNOT_OPEN}")));
+        assert!(o.says("/nowhere"));
+        assert!(o.says("/book.db"));
+        // Nothing was read, for nothing answered.
+        assert!(o.says(NO_ANSWER));
+        assert_eq!(STARTED.with(Cell::get), 0);
+        assert!(!Path::new("/nowhere").exists());
+    }
+
+    #[test]
+    fn the_seeded_view_shows_what_the_sample_book_answers() {
+        let scratch = Scratch::new("shown-seeded");
+        let file = place(&scratch).join("try.db");
+        let path = BookPath::of(&file, || unreachable!()).unwrap();
+        let mut book = Book::open(path.as_str()).unwrap();
+        seed(&mut book).unwrap();
+        let book = Rc::new(RefCell::new(Some(book)));
+        let (given, named) = (book.clone(), path.clone());
+        let mut o = shown(move || Drawn::Book(named, given), Panel::Overview);
+        assert!(o.says("core up"));
+        assert!(o.says("/try.db"));
+        assert!(o.says("as of 2026-12-05, history from 2025-12-05, projection to 2027-12-05"));
+        assert!(!o.says(NO_ANSWER));
+        // Each line is what the book itself answers to that request.
+        let mut book = book.borrow_mut().take().expect("the book");
+        let mut answer = |method: &str, params: Value| book.call(method, params).unwrap();
+        let length = |list: &Value| list.as_array().unwrap().len();
+        let open = length(&answer("account.balances", json!({ "as_of": "2026-12-05" })));
+        let all = length(&answer("account.list", json!({})));
+        let coming = answer(
+            "forecast.project",
+            json!({ "as_of": "2026-12-05", "horizon": "2027-12-05", "scenarios": [] }),
+        );
+        let (occurrences, balances) = (length(&coming["occurrences"]), length(&coming["balances"]));
+        // The six that were made, and the two the book keeps for the
+        // opening balances, one to a currency.
+        assert_eq!((open, all), (8, 8));
+        // The payment of the 9th and a year of rent are coming.
+        assert!(occurrences > 12, "{occurrences}");
+        for line in [
+            format!("{open} open accounts"),
+            format!("{open} histories"),
+            "1 scenario".to_owned(),
+            format!("{all} accounts"),
+            "4 currencies".to_owned(),
+            format!("{occurrences} occurrences, {balances} balances"),
+        ] {
+            assert!(o.says(&line), "{line}: {:?}", o.texts());
+        }
+    }
+
+    #[test]
+    fn the_empty_view_is_a_new_book_with_nothing_in_it_but_its_currencies() {
+        let scratch = Scratch::new("shown-empty");
+        let file = place(&scratch).join("try.db");
+        let path = BookPath::of(&file, || unreachable!()).unwrap();
+        let book = Rc::new(RefCell::new(Some(Book::open(path.as_str()).unwrap())));
+        let (given, named) = (book.clone(), path.clone());
+        let mut o = shown(move || Drawn::Book(named, given), Panel::Graph);
+        // The panel that was asked for shows.
+        assert!(o.says("GRAPH"));
+        assert!(!o.says("OVERVIEW"));
+        let mut o = {
+            let (given, named) = (book.clone(), path.clone());
+            shown(move || Drawn::Book(named, given), Panel::Overview)
+        };
+        for line in ["0 open accounts", "0 scenarios", "4 currencies", "0 occurrences, 0 balances"] {
+            assert!(o.says(line), "{line}: {:?}", o.texts());
+        }
+        book.borrow_mut().take();
+    }
+
+    #[test]
+    fn the_views_are_named_as_shot_takes_them() {
+        for (name, view) in View::ALL {
+            assert_eq!(View::named(name), Some(view));
+            assert_eq!(view.name(), name);
+        }
+        assert_eq!(View::named("full"), None);
+        assert_eq!(View::names(), "refusal, empty, seeded, stopped");
+        assert_eq!(size(1.0), (900, 620, 1.0));
+        assert_eq!(size(1.25), (1125, 775, 1.25));
+    }
+}
