@@ -65,7 +65,11 @@ pub fn main() {
     }
 }
 
-fn default_db_path() -> String {
+/// Where the book is when nothing names one: `minka-ledger/book.db` in `$XDG_DATA_HOME`, which
+/// is `~/.local/share` when that variable is unset. The directory is made if it is not there,
+/// so this is for a caller that is about to open the default book: the window asks only once
+/// it has been told to open it (`--default-book`).
+pub fn default_db_path() -> String {
     let base = std::env::var("XDG_DATA_HOME").unwrap_or_else(|_| {
         format!("{}/.local/share", std::env::var("HOME").unwrap_or_else(|_| ".".into()))
     });
