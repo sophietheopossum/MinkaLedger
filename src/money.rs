@@ -51,8 +51,6 @@ impl std::error::Error for MoneyError {}
 ///
 /// Takes `i128` so a caller may multiply two `i64`s before dividing without overflowing first.
 /// Panics only on `den == 0`, which is a programming error, never input.
-/// Not yet called from a handler -- interest and FX (build steps 5 and 6) are its consumers.
-#[allow(dead_code)]
 pub fn round_half_away(num: i128, den: i128) -> Result<Minor, MoneyError> {
     assert!(den != 0, "round_half_away: zero denominator");
     // Normalise the sign onto the numerator so the halfway test is symmetric.
@@ -144,6 +142,9 @@ pub fn parse_minor(text: &str, minor_digits: u32) -> Result<Minor, MoneyError> {
 
 /// Render minor units as a plain decimal string. No symbol, no thousands separators, always
 /// exactly `minor_digits` places -- this is for round-tripping and export, not for display chrome.
+///
+/// For a currency's own scale, at most [`MAX_MINOR_DIGITS`]: [`parse_minor`] refuses a larger one,
+/// and this function is not written for one.
 pub fn format_minor(amount: Minor, minor_digits: u32) -> String {
     if minor_digits == 0 {
         return amount.to_string();

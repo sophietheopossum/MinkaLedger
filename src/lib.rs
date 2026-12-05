@@ -21,7 +21,8 @@ mod importer;
 mod interest;
 mod journey;
 mod link;
-mod money;
+// Public: a window checks an amount as it is typed, and shows one, with the core's own rule.
+pub mod money;
 mod roles;
 mod series_edit;
 
