@@ -8,6 +8,8 @@
 //!
 //! Single-threaded, one connection held for process life. A panic in a handler is caught and
 //! returned as an error: a malformed request must not take the session down.
+//!
+//! [`Book`] answers the same methods to a caller in this process, with no pipe between them.
 
 mod analysis;
 mod db;
@@ -81,13 +83,7 @@ fn handle_line(conn: &mut rusqlite::Connection, line: &str) -> Option<String> {
     let method = msg.get("method").and_then(|m| m.as_str()).unwrap_or("");
     let params = msg.get("params").cloned().unwrap_or(serde_json::Value::Null);
 
-    // Catch a panic so one bad request cannot end the session.
-    let outcome =
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| dispatch(conn, method, params)));
-    let result = match outcome {
-        Ok(r) => r,
-        Err(_) => Err(Error::internal("handler panicked")),
-    };
+    let result = answer(conn, method, params);
 
     let id = id?; // no id => fire-and-forget, nothing to reply to
     Some(match result {
@@ -97,9 +93,79 @@ fn handle_line(conn: &mut rusqlite::Connection, line: &str) -> Option<String> {
     })
 }
 
-struct Error {
-    code: &'static str,
-    message: String,
+/// One request, answered. A line from the pipe (`handle_line`) and [`Book::call`] both end here,
+/// so a method answers the same to either.
+fn answer(
+    conn: &mut rusqlite::Connection,
+    method: &str,
+    params: serde_json::Value,
+) -> Result<serde_json::Value, Error> {
+    caught(|| dispatch(conn, method, params))
+}
+
+/// Runs a handler, and answers for one that panics.
+fn caught(
+    handler: impl FnOnce() -> Result<serde_json::Value, Error>,
+) -> Result<serde_json::Value, Error> {
+    // Catch a panic so one bad request cannot end the session.
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(handler)) {
+        Ok(r) => r,
+        Err(_) => Err(Error::internal("handler panicked")),
+    }
+}
+
+/// A book opened in this process, answering the methods the pipe answers. It is for a caller
+/// with no event loop to wait on a pipe with: a test of the window, or a picture of it drawn
+/// headless, which fetches what it shows before it draws. A running window talks to the core
+/// over its stdio instead, so a window that dies cannot cut a write in half.
+///
+/// The caller names the file: there is no default path here and no `$MINKA_LEDGER_DB`.
+///
+/// Opening is not a read. A file that is absent is created, the book is put into WAL mode, and a
+/// book of an older schema is migrated to this build's there and then, after which an older
+/// build refuses it ("upgrade minka-ledger"). So this is for throwaway books, not for one that
+/// is kept.
+///
+/// A book is a file: `analysis.query` reads through a second connection to it, and `book.reset`
+/// writes its backup beside it. So [`Book::open`] refuses a path that names none: `:memory:`, an
+/// empty path, a memory URI.
+pub struct Book {
+    conn: rusqlite::Connection,
+}
+
+impl Book {
+    /// Opens the book at `path`, creating or migrating it as [`Book`] says. A book that cannot be
+    /// opened is the error the core gives up with at startup: code `db`, and the message it
+    /// prints after `cannot open <path>: `. A path that names no file is refused with code `db`
+    /// as well.
+    pub fn open(path: &str) -> Result<Book, Error> {
+        let conn = db::open(path)?;
+        // SQLite opens ":memory:", an empty path and a memory URI too, each as a database that
+        // has no file, and says so with an empty path.
+        if conn.path().unwrap_or("").is_empty() {
+            return Err(Error { code: "db", message: format!("{path:?} names no file") });
+        }
+        Ok(Book { conn })
+    }
+
+    /// Calls one method. `Ok` is what the pipe puts in a reply's `"result"`, and `Err` holds the
+    /// code and message it puts in `"error"`, a handler that panicked included (`internal`,
+    /// "handler panicked"). `params` is the request's `"params"`: `serde_json::Value::Null` for
+    /// a request that has none.
+    pub fn call(
+        &mut self,
+        method: &str,
+        params: serde_json::Value,
+    ) -> Result<serde_json::Value, Error> {
+        answer(&mut self.conn, method, params)
+    }
+}
+
+/// Why a request was refused: the `code` and `message` of a reply's `"error"`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Error {
+    pub code: &'static str,
+    pub message: String,
 }
 impl Error {
     fn internal(m: &str) -> Self {
@@ -109,6 +175,15 @@ impl Error {
         Error { code: "unknown_method", message: format!("no such method: {m}") }
     }
 }
+
+/// Prints the message. A caller that wants the code reads the field.
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for Error {}
 
 impl From<entry::EntryError> for Error {
     fn from(e: entry::EntryError) -> Self {
@@ -2028,6 +2103,76 @@ fn dispatch(
             Ok(link::chain(conn, id, max.clamp(1, 2000))?)
         }
 
+        // Only in this library's unit tests, so the panic catch can be tested through both doors.
+        #[cfg(test)]
+        "test.panic" => panic!("a handler's own bug"),
+
         other => Err(Error::unknown_method(other)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_handler_that_panics_is_answered_for() {
+        let answered = caught(|| panic!("a handler's own bug"));
+        assert_eq!(
+            answered,
+            Err(Error { code: "internal", message: "handler panicked".to_string() })
+        );
+        // and one that does not is passed through untouched
+        assert_eq!(caught(|| Ok(serde_json::json!(7))), Ok(serde_json::json!(7)));
+        assert_eq!(caught(|| Err(bad("name"))), Err(bad("name")));
+    }
+
+    /// A book in memory, made as the modules' own tests make theirs.
+    fn book() -> rusqlite::Connection {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+        db::migrate(&conn).unwrap();
+        conn
+    }
+
+    fn panicked() -> Error {
+        Error { code: "internal", message: "handler panicked".to_string() }
+    }
+
+    /// `test.panic` is a method of this build alone (see the end of `dispatch`).
+    #[test]
+    fn a_panic_down_the_pipe_is_answered_and_the_next_request_as_usual() {
+        let mut conn = book();
+        let reply = |conn: &mut rusqlite::Connection, line: &str| -> serde_json::Value {
+            let reply = handle_line(conn, line).expect("a request with an id is answered");
+            serde_json::from_str(&reply).unwrap()
+        };
+        assert_eq!(
+            reply(&mut conn, r#"{"id":7,"method":"test.panic"}"#),
+            serde_json::json!({
+                "id": 7,
+                "error": { "code": "internal", "message": "handler panicked" },
+            })
+        );
+        let ping = reply(&mut conn, r#"{"id":8,"method":"health.ping"}"#);
+        assert_eq!(ping["id"], 8);
+        assert_eq!(ping["result"]["name"], "minka-ledger", "{ping}");
+    }
+
+    #[test]
+    fn a_panic_in_a_call_is_answered_and_the_next_call_as_usual() {
+        let mut book = Book { conn: book() };
+        assert_eq!(book.call("test.panic", serde_json::Value::Null), Err(panicked()));
+        let ping = book.call("health.ping", serde_json::Value::Null).expect("it still answers");
+        assert_eq!(ping["name"], "minka-ledger");
+    }
+
+    #[test]
+    fn an_error_prints_as_its_message() {
+        let refused = Error::unknown_method("no.such");
+        assert_eq!(refused.to_string(), "no such method: no.such");
+        // And it is an error to whatever takes one.
+        let boxed: Box<dyn std::error::Error> = Box::new(refused);
+        assert_eq!(boxed.to_string(), "no such method: no.such");
     }
 }

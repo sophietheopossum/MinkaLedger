@@ -16,14 +16,25 @@ use std::sync::atomic::{AtomicU32, Ordering};
 /// Tests run in parallel and share a pid, so the book path needs a per-test counter as well.
 static SEQ: AtomicU32 = AtomicU32::new(0);
 
-/// Feed `lines` to the binary against a fresh book, and return one parsed reply per response line.
-fn run(lines: &[&str]) -> Vec<serde_json::Value> {
+/// Where the next throwaway book goes, with nothing there yet.
+fn fresh_book() -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("minka-ledger-test-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&dir);
     let db = dir.join(format!("book-{}.db", SEQ.fetch_add(1, Ordering::SeqCst)));
+    remove_book(&db);
+    db
+}
+
+/// Removes a throwaway book, and the files SQLite keeps beside one.
+fn remove_book(db: &std::path::Path) {
     for suffix in ["", "-wal", "-shm"] {
         let _ = std::fs::remove_file(format!("{}{suffix}", db.display()));
     }
+}
+
+/// Feed `lines` to the binary against a fresh book, and return one parsed reply per response line.
+fn run(lines: &[&str]) -> Vec<serde_json::Value> {
+    let db = fresh_book();
 
     let mut child = Command::new(env!("CARGO_BIN_EXE_minka-ledger"))
         .arg("--db")
@@ -44,9 +55,7 @@ fn run(lines: &[&str]) -> Vec<serde_json::Value> {
         }
     }
     let out = child.wait_with_output().expect("run to completion");
-    for suffix in ["", "-wal", "-shm"] {
-        let _ = std::fs::remove_file(format!("{}{suffix}", db.display()));
-    }
+    remove_book(&db);
     String::from_utf8_lossy(&out.stdout)
         .lines()
         .filter(|l| !l.trim().is_empty())
@@ -3402,4 +3411,191 @@ fn a_profile_reads_its_file_in_the_currency_of_the_account_it_lands_in() {
     assert_eq!(out.ok(committed)["created"], 1);
     let b = out.ok(balances);
     assert_eq!((balance(b, "Yen pot"), balance(b, "Expenses:Unclassified (JPY)")), (-1500, 1500));
+}
+
+// ---------------------------------------------------------------------------------------------
+// The same methods with no pipe between (minka_ledger::Book)
+// ---------------------------------------------------------------------------------------------
+
+/// Makes `calls` twice, each time on a fresh book of its own: down the pipe, and in this process
+/// through `Book::call`. Each reply of the pipe is held whole against what the call returned, an
+/// Ok as `{"id", "result"}` and an Err as `{"id", "error": {"code", "message"}}`. No field is
+/// left out of that: none of these replies carries a time, and a fresh book hands out the same
+/// ids to both. Returns what the calls answered.
+#[track_caller]
+fn both_ways(calls: &[(&str, Value)]) -> Vec<Result<Value, minka_ledger::Error>> {
+    let mut script = Script::new();
+    let ids: Vec<i64> =
+        calls.iter().map(|(method, params)| script.call(method, params.clone())).collect();
+    let piped = script.run();
+
+    let db = fresh_book();
+    let mut book = minka_ledger::Book::open(db.to_str().unwrap()).expect("a throwaway book opens");
+    let called: Vec<_> =
+        calls.iter().map(|(method, params)| book.call(method, params.clone())).collect();
+    drop(book);
+    remove_book(&db);
+
+    assert_eq!(piped.0.len(), calls.len(), "one reply for each request: {:?}", piped.0);
+    for ((id, (method, _)), answer) in ids.iter().zip(calls).zip(&called) {
+        let as_a_reply = match answer {
+            Ok(result) => json!({ "id": id, "result": result }),
+            Err(e) => json!({ "id": id, "error": { "code": e.code, "message": e.message } }),
+        };
+        assert_eq!(piped.get(*id), &as_a_reply, "{method}: the pipe (left) and the call (right)");
+    }
+    called
+}
+
+#[test]
+fn health_ping_answers_in_process_as_it_does_over_the_pipe() {
+    let answers = both_ways(&[("health.ping", Value::Null)]);
+    // The same answer both ways could still be the same refusal: this is the answer itself.
+    let ping = answers[0].as_ref().expect("health.ping answers");
+    assert_eq!(ping["name"], "minka-ledger");
+    assert_eq!(ping["max_minor_digits"], minka_ledger::money::MAX_MINOR_DIGITS);
+}
+
+#[test]
+fn money_parse_answers_in_process_as_it_does_over_the_pipe() {
+    let answers = both_ways(&[
+        ("money.parse", json!({ "text": "£1,234.56", "minor_digits": 2 })),
+        ("money.parse", json!({ "text": "(0.00000001)", "minor_digits": 8 })),
+    ]);
+    assert_eq!(answers[0], Ok(json!({ "minor": 123456, "formatted": "1234.56" })));
+    assert_eq!(answers[1], Ok(json!({ "minor": -1, "formatted": "-0.00000001" })));
+    // And the helpers a window calls directly are the method's own.
+    assert_eq!(minka_ledger::money::parse_minor("£1,234.56", 2), Ok(123456));
+    assert_eq!(minka_ledger::money::format_minor(123456, 2), "1234.56");
+}
+
+#[test]
+fn account_create_answers_in_process_as_it_does_over_the_pipe() {
+    let answers = both_ways(&[
+        ("account.create", json!({ "name": "Current", "kind": "asset",
+                                   "opening_minor": 12345, "opening_on": "2026-01-01" })),
+        // What it wrote, read back: the account, the counterweight made for its opening balance,
+        // and a book that still balances.
+        ("account.list", json!({})),
+        ("account.balances", json!({})),
+        ("db.check", Value::Null),
+    ]);
+    assert_eq!(answers[0], Ok(json!({ "id": 1, "opening_minor": 12345 })));
+    let accounts = answers[1].as_ref().expect("account.list answers").as_array().unwrap();
+    assert!(accounts.iter().any(|a| a["name"] == "Current" && a["postings"] == 1), "{accounts:?}");
+    assert_eq!(balance(answers[2].as_ref().expect("account.balances answers"), "Current"), 12345);
+    assert_eq!(answers[3].as_ref().expect("db.check answers")["ok"], true);
+}
+
+#[test]
+fn an_unknown_method_is_refused_in_process_as_it_is_over_the_pipe() {
+    let answers = both_ways(&[
+        ("no.such.method", json!({ "x": 1 })),
+        ("", Value::Null),
+        ("test.panic", Value::Null),
+    ]);
+    let refusal = answers[0].as_ref().expect_err("there is no such method");
+    assert_eq!(
+        (refusal.code, refusal.message.as_str()),
+        ("unknown_method", "no such method: no.such.method")
+    );
+    assert_eq!(answers[1].as_ref().expect_err("nor one with no name").code, "unknown_method");
+    // The method the core's unit tests panic through is in their build of it and in no other.
+    let test_only = answers[2].as_ref().expect_err("test.panic is no method of this build");
+    assert_eq!(test_only.message, "no such method: test.panic");
+}
+
+#[test]
+fn a_refused_request_is_refused_in_process_as_it_is_over_the_pipe() {
+    let answers = both_ways(&[
+        ("money.parse", json!({ "text": "1.005", "minor_digits": 2 })),
+        ("account.create", json!({ "name": "A", "kind": "asset" })),
+        ("account.create", json!({ "name": "B", "kind": "income" })),
+        ("txn.create", json!({ "occurred_on": "2026-01-01", "description": "x", "postings": [
+            { "account_id": 1, "amount_minor": 100 }, { "account_id": 2, "amount_minor": -99 },
+        ] })),
+        ("txn.list", Value::Null),
+    ]);
+    let too_precise = answers[0].as_ref().expect_err("1.005 has a digit too many for pence");
+    assert_eq!(
+        (too_precise.code, too_precise.message.as_str()),
+        ("bad_amount", "3 decimal places but the currency allows 2")
+    );
+    let unbalanced = answers[3].as_ref().expect_err("100 against 99 does not balance");
+    assert_eq!(unbalanced.code, "unbalanced");
+    assert!(unbalanced.message.contains("residual"), "{}", unbalanced.message);
+    assert_eq!(answers[4], Ok(json!([])), "and the refused entry wrote nothing");
+}
+
+/// A book that cannot be opened is refused with what the core says when it gives up at startup.
+#[test]
+fn a_book_that_cannot_be_opened_is_refused_as_the_core_refuses_it() {
+    // A path under a directory that does not exist: SQLite makes files, never directories.
+    let db = fresh_book().with_extension("absent").join("book.db");
+    let path = db.to_str().unwrap();
+
+    let refused = minka_ledger::Book::open(path).err().expect("there is no such directory");
+    assert_eq!(refused.code, "db");
+
+    let core = Command::new(env!("CARGO_BIN_EXE_minka-ledger"))
+        .arg("--db")
+        .arg(&db)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .output()
+        .expect("run minka-ledger");
+    assert_eq!(core.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8_lossy(&core.stderr),
+        format!("minka-ledger: cannot open {path}: {}\n", refused.message)
+    );
+    assert!(!db.parent().unwrap().exists(), "and neither made the directory");
+}
+
+/// A book is a file. SQLite would open each of these as a database with none, where
+/// `analysis.query` reads another, empty database and `book.reset` has no file to put its backup
+/// beside.
+#[test]
+fn a_path_that_names_no_file_is_refused() {
+    for path in [":memory:", "", "file::memory:", "file:book?mode=memory&cache=shared"] {
+        let Err(refused) = minka_ledger::Book::open(path) else { panic!("{path:?} opened") };
+        assert_eq!(
+            (refused.code, refused.message),
+            ("db", format!("{path:?} names no file")),
+            "{path:?}"
+        );
+    }
+
+    // And a path that names one opens as before, the file made there.
+    let db = fresh_book();
+    let mut book = minka_ledger::Book::open(db.to_str().unwrap()).expect("a file opens");
+    assert!(db.exists());
+    assert!(book.call("health.ping", Value::Null).is_ok());
+    drop(book);
+    remove_book(&db);
+}
+
+/// A request is acted on once. A second account of a name would be refused, so the account
+/// alone could not tell; nothing refuses the same entry twice, so the entry does.
+#[test]
+fn a_write_happens_once_in_process_as_it_does_over_the_pipe() {
+    let answers = both_ways(&[
+        ("account.create", json!({ "name": "Current", "kind": "asset" })),
+        ("account.list", json!({})),
+        ("account.create", json!({ "name": "Salary", "kind": "income" })),
+        ("txn.create", json!({ "occurred_on": "2026-01-01", "description": "pay", "postings": [
+            { "account_id": 1, "amount_minor": 100 }, { "account_id": 2, "amount_minor": -100 },
+        ] })),
+        ("txn.list", Value::Null),
+    ]);
+    // `both_ways` has held the pipe's replies against these, so what follows is true of both.
+    assert_eq!(answers[0], Ok(json!({ "id": 1, "opening_minor": null })));
+    let accounts = answers[1].as_ref().expect("account.list answers").as_array().unwrap();
+    let current = accounts.iter().filter(|a| a["name"] == "Current").count();
+    assert_eq!(current, 1, "{accounts:?}");
+
+    assert_eq!(answers[3], Ok(json!({ "id": 1 })));
+    let entries = answers[4].as_ref().expect("txn.list answers").as_array().unwrap();
+    assert_eq!(entries.len(), 1, "one entry was made: {entries:?}");
 }
