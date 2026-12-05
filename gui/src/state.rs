@@ -1,0 +1,850 @@
+//! What the window holds while it is open: which panel shows, the date it
+//! is as of, what it shows of the core, and what the core answered to the
+//! requests it makes as it opens.
+//!
+//! The QML keeps which panel shows in eleven booleans (shell.qml:34-38,
+//! :98-108), switched on and off by hand in each button's handler
+//! (shell.qml:439-517). Here it is one value, [`Panel`], so one panel shows
+//! at a time, and the rule for what a panel goes back to when it closes is
+//! written once ([`Panel::closes_to`]).
+
+use crate::core::{Core, Reply, Status};
+use crate::rail::BookPath;
+use crate::today::{AsOf, iso};
+use anti_webui::prelude::*;
+use chrono::NaiveDate;
+use serde_json::{Value, json};
+use std::rc::Rc;
+
+/// Where the window's navigation is. Three are built while Sophie picks
+/// one from their pictures; the window runs with the QML's arrangement
+/// until she has.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Nav {
+    /// A row of toggle buttons in the header, as the QML has
+    /// (shell.qml:439-517).
+    #[default]
+    Toggles,
+    /// Tabs under the header.
+    Tabs,
+    /// A column of drawer items on the left, as MinkaConf has.
+    Drawer,
+}
+
+impl Nav {
+    /// Every arrangement, with the name `--nav` takes for it.
+    pub const ALL: [(&'static str, Nav); 3] = [
+        ("toggles", Nav::Toggles),
+        ("tabs", Nav::Tabs),
+        ("drawer", Nav::Drawer),
+    ];
+
+    pub fn named(name: &str) -> Option<Nav> {
+        Nav::ALL
+            .iter()
+            .find_map(|&(known, nav)| (known == name).then_some(nav))
+    }
+
+    /// The names `--nav` takes, for a usage error.
+    pub fn names() -> String {
+        Nav::ALL.map(|(name, _)| name).join(", ")
+    }
+}
+
+/// Where the form for a new recurring payment was opened from, which is
+/// where it goes back to (`seriesFromRules`, shell.qml:102).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SeriesFrom {
+    /// The rules panel's "+ new" (shell.qml:968-973).
+    Rules,
+    /// A scenario's "Add a payment": the form then builds a hypothetical
+    /// payment in that scenario (shell.qml:948-955).
+    Scenario,
+}
+
+/// What shows under the header. One at a time: the QML's panels were made
+/// to step aside for one another, each a full screen of its own
+/// (shell.qml:71-78, :526-529).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Panel {
+    /// No panel is open (`!panelOpen`, shell.qml:74-78): the accounts, the
+    /// balance chart and what is coming.
+    #[default]
+    Overview,
+    /// Recording a payment (`showEntry`, shell.qml:99).
+    Entry,
+    /// Every recurring payment's rule, and its editor (`showRules`,
+    /// shell.qml:101).
+    Rules,
+    /// The form for a new recurring payment (`showSeries`, shell.qml:100).
+    Series(SeriesFrom),
+    /// Importing a statement (`showImport`, shell.qml:103).
+    Import,
+    /// Backing the book up, and the two readable exports (`showExport`,
+    /// shell.qml:104).
+    Export,
+    /// The payments, to search and edit (`showPayments`, shell.qml:37).
+    Payments,
+    /// The payments as a graph of visits to accounts (`showGraph`,
+    /// shell.qml:38).
+    Graph,
+    /// The what-if scenarios (`showScenarios`, shell.qml:106).
+    Scenarios,
+    /// The computed brief (`showBrief`, shell.qml:105).
+    Brief,
+    /// The book's currencies (`showCurrencies`, shell.qml:36), opened by
+    /// the new account form's "+ currency…" (shell.qml:634-643).
+    Currencies,
+    /// Emptying the book (`showDanger`, shell.qml:35), opened by "empty
+    /// this book…" while the accounts are edited (shell.qml:714-719).
+    Danger,
+}
+
+impl Panel {
+    /// Every panel, the overview first.
+    pub const ALL: [Panel; 13] = [
+        Panel::Overview,
+        Panel::Entry,
+        Panel::Rules,
+        Panel::Series(SeriesFrom::Rules),
+        Panel::Series(SeriesFrom::Scenario),
+        Panel::Import,
+        Panel::Export,
+        Panel::Payments,
+        Panel::Graph,
+        Panel::Scenarios,
+        Panel::Brief,
+        Panel::Currencies,
+        Panel::Danger,
+    ];
+
+    /// The name `--panel` takes for it.
+    pub fn id(self) -> &'static str {
+        match self {
+            Panel::Overview => "overview",
+            Panel::Entry => "payment",
+            Panel::Rules => "recurring",
+            Panel::Series(SeriesFrom::Rules) => "new-recurring",
+            Panel::Series(SeriesFrom::Scenario) => "hypothetical",
+            Panel::Import => "import",
+            Panel::Export => "back-up",
+            Panel::Payments => "payments",
+            Panel::Graph => "graph",
+            Panel::Scenarios => "what-if",
+            Panel::Brief => "brief",
+            Panel::Currencies => "currencies",
+            Panel::Danger => "empty-book",
+        }
+    }
+
+    pub fn named(name: &str) -> Option<Panel> {
+        Panel::ALL.into_iter().find(|panel| panel.id() == name)
+    }
+
+    /// The names `--panel` takes, for a usage error.
+    pub fn names() -> String {
+        Panel::ALL.map(Panel::id).join(", ")
+    }
+
+    /// What the panel is headed with: the QML panel's own first line. The
+    /// overview has none in the QML, whose three parts are headed
+    /// ACCOUNTS, BALANCE and UPCOMING (shell.qml:552, :783, :1046).
+    pub fn title(self) -> &'static str {
+        match self {
+            Panel::Overview => "OVERVIEW",
+            // modules/EntryForm.qml:335
+            Panel::Entry => "RECORD A PAYMENT",
+            // modules/RulesPanel.qml:379
+            Panel::Rules => "RECURRING PAYMENTS",
+            // modules/SeriesForm.qml:318-321. A hypothetical one goes on to
+            // name its scenario.
+            Panel::Series(SeriesFrom::Rules) => "NEW RECURRING PAYMENT",
+            Panel::Series(SeriesFrom::Scenario) => "HYPOTHETICAL PAYMENT",
+            // modules/ImportPanel.qml:172
+            Panel::Import => "IMPORT A STATEMENT",
+            // modules/ExportPanel.qml:388
+            Panel::Export => "BACK UP THIS BOOK",
+            // modules/PaymentsPanel.qml:533
+            Panel::Payments => "PAYMENTS",
+            // modules/GraphPanel.qml:707
+            Panel::Graph => "GRAPH",
+            // modules/ScenarioPanel.qml:146
+            Panel::Scenarios => "SCENARIOS",
+            // modules/AnalysisPanel.qml:112
+            Panel::Brief => "BRIEF",
+            // modules/CurrencyPanel.qml:131
+            Panel::Currencies => "CURRENCIES",
+            // modules/DangerZone.qml:112
+            Panel::Danger => "EMPTY THIS BOOK",
+        }
+    }
+
+    /// What shows once the panel is done with, by saving, by its own Done
+    /// or by a cancel. The form for a new recurring payment goes back to
+    /// the rules when it was opened from them (`backFromSeries`,
+    /// shell.qml:167-173). Every other panel only hides itself, which
+    /// leaves the overview (shell.qml:899, :908, :920, :927, :935, :974,
+    /// :1011), and so does that form when a scenario opened it.
+    // No panel is built yet, so only the tests close one.
+    #[allow(dead_code)]
+    pub fn closes_to(self) -> Panel {
+        match self {
+            Panel::Series(SeriesFrom::Rules) => Panel::Rules,
+            _ => Panel::Overview,
+        }
+    }
+
+    /// Which destination of the navigation is lit while the panel shows.
+    /// The form for a new recurring payment lights "recurring", whichever
+    /// way it was opened (shell.qml:448). The currencies and emptying the
+    /// book have no button in the QML, and are reached from the overview
+    /// and go back to it, so they light the overview.
+    pub fn destination(self) -> Destination {
+        match self {
+            Panel::Overview | Panel::Currencies | Panel::Danger => Destination::Overview,
+            Panel::Entry => Destination::Entry,
+            Panel::Rules | Panel::Series(_) => Destination::Rules,
+            Panel::Import => Destination::Import,
+            Panel::Export => Destination::Export,
+            Panel::Payments => Destination::Payments,
+            Panel::Graph => Destination::Graph,
+            Panel::Scenarios => Destination::Scenarios,
+            Panel::Brief => Destination::Brief,
+        }
+    }
+}
+
+/// Where the navigation goes: the QML's eight header buttons, and the
+/// overview, which in the QML is what shows while none of them is on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Destination {
+    Overview,
+    Entry,
+    Rules,
+    Import,
+    Export,
+    Payments,
+    Graph,
+    Scenarios,
+    Brief,
+}
+
+impl Destination {
+    /// The QML's eight, in its order (shell.qml:439-517).
+    pub const BUTTONS: [Destination; 8] = [
+        Destination::Entry,
+        Destination::Rules,
+        Destination::Import,
+        Destination::Export,
+        Destination::Payments,
+        Destination::Graph,
+        Destination::Scenarios,
+        Destination::Brief,
+    ];
+
+    /// The same after the overview, for a navigation in which one
+    /// destination is always chosen.
+    pub const ALL: [Destination; 9] = [
+        Destination::Overview,
+        Destination::Entry,
+        Destination::Rules,
+        Destination::Import,
+        Destination::Export,
+        Destination::Payments,
+        Destination::Graph,
+        Destination::Scenarios,
+        Destination::Brief,
+    ];
+
+    /// The button's label in the QML while its panel is closed
+    /// (shell.qml:440, :448, :467, :476, :485, :496, :505, :512). The
+    /// overview has no button there, so its label is this window's.
+    pub fn label(self) -> &'static str {
+        match self {
+            Destination::Overview => "overview",
+            Destination::Entry => "+ payment",
+            Destination::Rules => "recurring",
+            Destination::Import => "import",
+            Destination::Export => "back up",
+            Destination::Payments => "payments",
+            Destination::Graph => "graph",
+            Destination::Scenarios => "what if",
+            Destination::Brief => "brief",
+        }
+    }
+
+    /// The panel the destination opens.
+    pub fn panel(self) -> Panel {
+        match self {
+            Destination::Overview => Panel::Overview,
+            Destination::Entry => Panel::Entry,
+            Destination::Rules => Panel::Rules,
+            Destination::Import => Panel::Import,
+            Destination::Export => Panel::Export,
+            Destination::Payments => Panel::Payments,
+            Destination::Graph => Panel::Graph,
+            Destination::Scenarios => Panel::Scenarios,
+            Destination::Brief => Panel::Brief,
+        }
+    }
+}
+
+/// What the core answered to the requests the window makes as it opens
+/// ([`AppState::refresh`]), each as the JSON it came as, and `None` until
+/// its first answer. A request that fails keeps what was there, and shows
+/// only in the header's error line, as in the QML (shell.qml:137-153).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Loaded {
+    /// `account.balances`: the open accounts with their balances as of
+    /// today (`accounts`, shell.qml:32).
+    pub balances: Option<Value>,
+    /// `account.history`: each open account's balance over the year before
+    /// today (`history`, shell.qml:87).
+    pub history: Option<Value>,
+    /// `scenario.list` (`scenarios`, shell.qml:96).
+    pub scenarios: Option<Value>,
+    /// `account.list`: every account, the closed ones too (`allAccounts`,
+    /// shell.qml:33).
+    pub accounts: Option<Value>,
+    /// `currency.list` (`currencies`, shell.qml:70).
+    pub currencies: Option<Value>,
+    /// `forecast.project`: what is coming in the year after today
+    /// (`projection`, shell.qml:79).
+    pub projection: Option<Value>,
+}
+
+/// What a line says of a request the core has not answered yet.
+pub const NO_ANSWER: &str = "no answer yet";
+
+/// How many things a list the core answered with holds, in words: "2
+/// accounts", "1 scenario".
+fn counted(list: Option<&Value>, one: &str, many: &str) -> String {
+    match list.and_then(Value::as_array).map(Vec::len) {
+        Some(1) => format!("1 {one}"),
+        Some(count) => format!("{count} {many}"),
+        None => "an answer that is no list".into(),
+    }
+}
+
+impl Loaded {
+    /// What each of the six requests answered, as a line: the method, and
+    /// how much came back. It stands where the overview will, so a window
+    /// with no view of the book yet still shows that it reads one.
+    pub fn lines(&self) -> [(&'static str, String); 6] {
+        let of = |answer: &Option<Value>, one, many| match answer {
+            None => NO_ANSWER.to_owned(),
+            Some(list) => counted(Some(list), one, many),
+        };
+        let projection = match &self.projection {
+            None => NO_ANSWER.to_owned(),
+            Some(projection) => format!(
+                "{}, {}",
+                counted(projection.get("occurrences"), "occurrence", "occurrences"),
+                counted(projection.get("balances"), "balance", "balances"),
+            ),
+        };
+        [
+            ("account.balances", of(&self.balances, "open account", "open accounts")),
+            ("account.history", of(&self.history, "history", "histories")),
+            ("scenario.list", of(&self.scenarios, "scenario", "scenarios")),
+            ("account.list", of(&self.accounts, "account", "accounts")),
+            ("currency.list", of(&self.currencies, "currency", "currencies")),
+            ("forecast.project", projection),
+        ]
+    }
+}
+
+/// The window's state: signals, so it is `Copy` and every view reads the
+/// same ones.
+#[derive(Clone, Copy)]
+pub struct AppState {
+    /// The panel that shows.
+    pub panel: Signal<Panel>,
+    /// Where the navigation is.
+    pub nav: Nav,
+    /// The local date, which everything shown is as of (`asOf`,
+    /// shell.qml:80). The window keeps it the clock's (`today::follow`); a
+    /// picture and a test set it.
+    pub today: Signal<NaiveDate>,
+    /// What the header shows of the core, and the revision that every
+    /// write bumps.
+    pub core: Status,
+    /// What the core answered as the window opened, and after every write
+    /// and every turn of the date since.
+    pub loaded: Signal<Loaded>,
+    /// The book that is open, or none: the header shows it, and with none
+    /// the window is the page that says no book was named.
+    book: Signal<Option<BookPath>>,
+    /// Where a call goes ([`AppState::request`]).
+    calls: Signal<Rc<Core>>,
+}
+
+impl AppState {
+    /// Makes the state for a window over `book`, as of `today`, showing the
+    /// overview, with no core yet: until one is attached every call fails
+    /// at once. Call it in the window's root: the signals then belong to
+    /// the window and not to a panel.
+    pub fn new(nav: Nav, book: Option<BookPath>, today: NaiveDate) -> AppState {
+        let core = Status::new();
+        AppState {
+            panel: signal(Panel::default()),
+            nav,
+            today: signal(today),
+            core,
+            loaded: signal(Loaded::default()),
+            book: signal(book),
+            calls: signal(Core::none(core)),
+        }
+    }
+
+    /// The book that is open. It is the same for as long as the window is.
+    pub fn book(self) -> Option<BookPath> {
+        self.book.get_untracked()
+    }
+
+    /// Sets where the calls go: the window gives its core, a picture the
+    /// book it draws, and a test its stand-in. The core is made with this
+    /// state's [`Status`] (`self.core`).
+    pub fn attach(self, core: Rc<Core>) {
+        self.calls.update_untracked(|calls| *calls = core);
+    }
+
+    fn calls(self) -> Rc<Core> {
+        self.calls.with_untracked(Rc::clone)
+    }
+
+    /// A load (`Core::request`): the core's refusal shows in the header.
+    pub fn request(self, method: &str, params: Value, on_reply: impl FnOnce(Reply) + 'static) {
+        self.calls().request(method, params, on_reply);
+    }
+
+    /// A call whose refusal is expected (`Core::quiet`): the header is not
+    /// touched.
+    // No panel is built yet, so only the tests make one.
+    #[allow(dead_code)]
+    pub fn quiet(self, method: &str, params: Value, on_reply: impl FnOnce(Reply) + 'static) {
+        self.calls().quiet(method, params, on_reply);
+    }
+
+    /// A write (`Core::write`): when the core answers it the revision is
+    /// bumped, and what shows the book asks again.
+    // No panel is built yet, so only the tests make one.
+    #[allow(dead_code)]
+    pub fn write(self, method: &str, params: Value, on_reply: impl FnOnce(Reply) + 'static) {
+        self.calls().write(method, params, on_reply);
+    }
+
+    /// The destination that is lit. Tracked.
+    pub fn lit(self) -> Destination {
+        self.panel.get().destination()
+    }
+
+    /// Shows a panel.
+    pub fn open(self, panel: Panel) {
+        self.panel.set_if_changed(panel);
+    }
+
+    /// Goes to a destination, for a navigation in which one is always
+    /// chosen: its panel shows, unless a panel of that destination shows
+    /// already, which then stays.
+    pub fn show(self, to: Destination) {
+        if self.panel.get_untracked().destination() != to {
+            self.open(to.panel());
+        }
+    }
+
+    /// What one of the QML's header buttons does: its panel opens, or, if
+    /// the button is the lit one, what shows closes and the overview is
+    /// back, whichever of the button's panels it was (shell.qml:442,
+    /// :449-455, :468, :477, :486, :497, :506, :513).
+    pub fn toggle(self, button: Destination) {
+        if self.panel.get_untracked().destination() == button {
+            self.open(Panel::Overview);
+        } else {
+            self.open(button.panel());
+        }
+    }
+
+    /// The panel that shows is done with: what it goes back to shows
+    /// ([`Panel::closes_to`]).
+    // No panel is built yet, so only the tests close one.
+    #[allow(dead_code)]
+    pub fn close(self) {
+        self.open(self.panel.get_untracked().closes_to());
+    }
+
+    /// Asks the book for what the window shows, as the QML's `refresh`
+    /// does (shell.qml:133-154): the same six requests with the same
+    /// parameters, in its order. The balances are as of today and not the
+    /// sum of everything ever dated, and the projection starts from the
+    /// same day, so the two agree. No scenario is switched on yet, so the
+    /// projection is asked for with none.
+    pub fn refresh(self) {
+        let as_of = AsOf::of(self.today.get_untracked());
+        let (today, horizon, from) = (iso(as_of.today), iso(as_of.horizon), iso(as_of.history_from));
+        let loaded = self.loaded;
+        let keep = move |slot: fn(&mut Loaded) -> &mut Option<Value>| {
+            move |reply: Reply| {
+                if let Ok(answer) = reply {
+                    loaded.update(|loaded| *slot(loaded) = Some(answer));
+                }
+            }
+        };
+        self.request(
+            "account.balances",
+            json!({ "as_of": today }),
+            keep(|loaded| &mut loaded.balances),
+        );
+        self.request(
+            "account.history",
+            json!({ "from": from, "to": today }),
+            keep(|loaded| &mut loaded.history),
+        );
+        self.request("scenario.list", json!({}), keep(|loaded| &mut loaded.scenarios));
+        self.request("account.list", json!({}), keep(|loaded| &mut loaded.accounts));
+        self.request("currency.list", json!({}), keep(|loaded| &mut loaded.currencies));
+        self.request(
+            "forecast.project",
+            json!({ "as_of": today, "horizon": horizon, "scenarios": [] }),
+            keep(|loaded| &mut loaded.projection),
+        );
+    }
+
+    /// Asks the book now, and again whenever it was written to or the date
+    /// has turned: when the QML asks (shell.qml:175-178, :197-202). Call
+    /// it in the window's root, once the core is attached.
+    pub fn follow_book(self) {
+        let (today, revision) = (self.today, self.core.revision);
+        effect(move || {
+            // Read so that this runs again when either moves.
+            today.get();
+            revision.get();
+            untrack(|| self.refresh());
+        });
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::core::{Failed, State};
+    use crate::today::tests::day;
+    use std::cell::RefCell;
+
+    /// Every call a stand-in core was asked, with its parameters.
+    pub(crate) type Asked = Rc<RefCell<Vec<(String, Value)>>>;
+
+    /// A state over a stand-in core that keeps what it is asked and answers
+    /// every method with an empty list, but `forecast.project`, which it
+    /// answers as the core does for a book with nothing coming, and
+    /// `account.create`, which it refuses for the name "Opening balances".
+    pub(crate) fn over_a_stand_in(nav: Nav) -> (AppState, Asked) {
+        let state = AppState::new(
+            nav,
+            Some(crate::core::tests::book()),
+            day(2026, 12, 5),
+        );
+        let asked = Asked::default();
+        let kept = asked.clone();
+        state.attach(Core::local(state.core, move |method, params| {
+            kept.borrow_mut().push((method.to_owned(), params.clone()));
+            match method {
+                "forecast.project" => Ok(json!({ "occurrences": [], "balances": [] })),
+                "account.create" if params["name"] == "Opening balances" => Err(json!({
+                    "code": "reserved_name",
+                    "message": "Opening balances is the book's own name",
+                })),
+                "account.create" => Ok(json!({ "id": 9 })),
+                _ => Ok(json!([])),
+            }
+        }));
+        (state, asked)
+    }
+
+    fn methods(asked: &Asked) -> Vec<String> {
+        asked.borrow().iter().map(|(method, _)| method.clone()).collect()
+    }
+
+    /// The six requests of a refresh, in the QML's order.
+    pub(crate) const FIRST: [&str; 6] = [
+        "account.balances",
+        "account.history",
+        "scenario.list",
+        "account.list",
+        "currency.list",
+        "forecast.project",
+    ];
+
+    #[test]
+    fn every_destination_opens_its_panel_and_is_lit_by_it() {
+        for to in Destination::ALL {
+            assert_eq!(to.panel().destination(), to, "{to:?}");
+        }
+        // The buttons are the destinations but the overview, in the QML's
+        // order, with its labels.
+        assert_eq!(Destination::ALL[0], Destination::Overview);
+        assert_eq!(Destination::ALL[1..], Destination::BUTTONS);
+        assert_eq!(
+            Destination::BUTTONS.map(Destination::label),
+            ["+ payment", "recurring", "import", "back up", "payments", "graph", "what if", "brief"]
+        );
+    }
+
+    #[test]
+    fn every_panel_has_a_name_of_its_own_and_a_title() {
+        for (i, panel) in Panel::ALL.into_iter().enumerate() {
+            assert_eq!(Panel::named(panel.id()), Some(panel));
+            assert!(!Panel::ALL[..i].iter().any(|other| other.id() == panel.id()));
+            assert!(!panel.title().is_empty());
+        }
+        assert_eq!(Panel::named("nowhere"), None);
+        assert_eq!(Panel::default(), Panel::Overview);
+    }
+
+    #[test]
+    fn every_panel_is_in_the_list_once() {
+        // The panels, named here once more, each in brackets: as the arms
+        // of a match with no arm for the rest, and as a list. A panel
+        // added to `Panel` does not compile here until it is named, and
+        // once it is named it has to be in `Panel::ALL`. A panel left out
+        // of that list would never be built (`frame::panels`), and
+        // `--panel` could not name it.
+        macro_rules! every {
+            ($(($($panel:tt)+)),+ $(,)?) => {{
+                let _: fn(Panel) = |panel| match panel {
+                    $($($panel)+ => {})+
+                };
+                [$($($panel)+),+]
+            }};
+        }
+        let every = every![
+            (Panel::Overview),
+            (Panel::Entry),
+            (Panel::Rules),
+            (Panel::Series(SeriesFrom::Rules)),
+            (Panel::Series(SeriesFrom::Scenario)),
+            (Panel::Import),
+            (Panel::Export),
+            (Panel::Payments),
+            (Panel::Graph),
+            (Panel::Scenarios),
+            (Panel::Brief),
+            (Panel::Currencies),
+            (Panel::Danger),
+        ];
+        for panel in every {
+            let listed = Panel::ALL.iter().filter(|other| **other == panel).count();
+            assert_eq!(listed, 1, "{panel:?} is in Panel::ALL {listed} times");
+        }
+        assert_eq!(Panel::ALL.len(), every.len());
+    }
+
+    #[test]
+    fn a_panel_closes_to_the_overview_but_the_new_rule_form_opened_from_the_rules() {
+        for panel in Panel::ALL {
+            let back = match panel {
+                Panel::Series(SeriesFrom::Rules) => Panel::Rules,
+                _ => Panel::Overview,
+            };
+            assert_eq!(panel.closes_to(), back, "{panel:?}");
+        }
+        let (state, _) = over_a_stand_in(Nav::Toggles);
+        // Rules, "+ new", cancel: back at the rules, then at the overview.
+        state.open(Panel::Rules);
+        state.open(Panel::Series(SeriesFrom::Rules));
+        state.close();
+        assert_eq!(state.panel.get_untracked(), Panel::Rules);
+        state.close();
+        assert_eq!(state.panel.get_untracked(), Panel::Overview);
+        // What if, "Add a payment", saved: the overview.
+        state.open(Panel::Scenarios);
+        state.open(Panel::Series(SeriesFrom::Scenario));
+        state.close();
+        assert_eq!(state.panel.get_untracked(), Panel::Overview);
+    }
+
+    #[test]
+    fn the_form_for_a_new_rule_lights_recurring_and_the_overviews_own_panels_the_overview() {
+        for from in [SeriesFrom::Rules, SeriesFrom::Scenario] {
+            assert_eq!(Panel::Series(from).destination(), Destination::Rules);
+        }
+        assert_eq!(Panel::Currencies.destination(), Destination::Overview);
+        assert_eq!(Panel::Danger.destination(), Destination::Overview);
+    }
+
+    #[test]
+    fn a_button_opens_its_panel_and_the_lit_one_closes_to_the_overview() {
+        let (state, _) = over_a_stand_in(Nav::Toggles);
+        state.toggle(Destination::Payments);
+        assert_eq!(state.panel.get_untracked(), Panel::Payments);
+        // Another button: its panel takes the place of the one that showed.
+        state.toggle(Destination::Graph);
+        assert_eq!(state.panel.get_untracked(), Panel::Graph);
+        state.toggle(Destination::Graph);
+        assert_eq!(state.panel.get_untracked(), Panel::Overview);
+        // "recurring" is lit by the form too, and closes it to the
+        // overview, not to the rules (shell.qml:449-455).
+        state.open(Panel::Series(SeriesFrom::Rules));
+        state.toggle(Destination::Rules);
+        assert_eq!(state.panel.get_untracked(), Panel::Overview);
+    }
+
+    #[test]
+    fn going_to_a_destination_shows_its_panel_and_leaves_one_of_its_own_showing() {
+        let (state, _) = over_a_stand_in(Nav::Tabs);
+        state.show(Destination::Import);
+        assert_eq!(state.panel.get_untracked(), Panel::Import);
+        state.show(Destination::Import);
+        assert_eq!(state.panel.get_untracked(), Panel::Import);
+        state.open(Panel::Series(SeriesFrom::Rules));
+        state.show(Destination::Rules);
+        assert_eq!(
+            state.panel.get_untracked(),
+            Panel::Series(SeriesFrom::Rules),
+            "the form stays"
+        );
+        state.show(Destination::Overview);
+        assert_eq!(state.panel.get_untracked(), Panel::Overview);
+    }
+
+    #[test]
+    fn a_refresh_is_the_qmls_six_requests_as_of_today() {
+        let (state, asked) = over_a_stand_in(Nav::Toggles);
+        state.refresh();
+        assert_eq!(methods(&asked), FIRST);
+        let asked = asked.borrow();
+        assert_eq!(asked[0].1, json!({ "as_of": "2026-12-05" }));
+        assert_eq!(asked[1].1, json!({ "from": "2025-12-05", "to": "2026-12-05" }));
+        assert_eq!(asked[2].1, json!({}));
+        assert_eq!(asked[3].1, json!({}));
+        assert_eq!(asked[4].1, json!({}));
+        assert_eq!(
+            asked[5].1,
+            json!({ "as_of": "2026-12-05", "horizon": "2027-12-05", "scenarios": [] })
+        );
+        // Each answer is kept.
+        let loaded = state.loaded.get_untracked();
+        assert_eq!(loaded.balances, Some(json!([])));
+        assert_eq!(
+            loaded.projection,
+            Some(json!({ "occurrences": [], "balances": [] }))
+        );
+    }
+
+    #[test]
+    fn the_book_is_asked_as_the_window_opens_after_a_write_and_when_the_date_turns() {
+        let (state, asked) = over_a_stand_in(Nav::Toggles);
+        state.follow_book();
+        assert_eq!(methods(&asked), FIRST, "as it opens");
+
+        // A write that is answered: asked again, after the write.
+        state.write("account.create", json!({ "name": "Savings" }), |reply| {
+            assert!(reply.is_ok());
+        });
+        assert_eq!(asked.borrow().len(), 13);
+        assert_eq!(asked.borrow()[6].0, "account.create");
+        assert_eq!(methods(&asked)[7..], FIRST);
+
+        // One that is refused changes nothing, so nothing is asked.
+        state.write("account.create", json!({ "name": "Opening balances" }), |reply| {
+            assert!(matches!(reply, Err(Failed::Refused { .. })));
+        });
+        assert_eq!(asked.borrow().len(), 14);
+        assert_eq!(
+            state.core.error.get_untracked(),
+            "Opening balances is the book's own name"
+        );
+        // Nor does a load or a quiet call ask again.
+        state.request("account.list", json!({}), |_| {});
+        state.quiet("account.list", json!({}), |_| {});
+        assert_eq!(asked.borrow().len(), 16);
+
+        // The date turns: asked again, as of the new day.
+        state.today.set(day(2026, 12, 6));
+        assert_eq!(asked.borrow().len(), 22);
+        assert_eq!(
+            asked.borrow()[16],
+            ("account.balances".to_owned(), json!({ "as_of": "2026-12-06" }))
+        );
+        assert_eq!(
+            asked.borrow()[21].1,
+            json!({ "as_of": "2026-12-06", "horizon": "2027-12-06", "scenarios": [] })
+        );
+    }
+
+    #[test]
+    fn a_request_that_fails_keeps_what_was_there() {
+        let state = AppState::new(Nav::Toggles, Some(crate::core::tests::book()), day(2026, 12, 5));
+        let fails = Rc::new(std::cell::Cell::new(false));
+        let failing = fails.clone();
+        state.attach(Core::local(state.core, move |method, _| {
+            if failing.get() && method == "account.balances" {
+                Err(json!({ "code": "sql", "message": "disk I/O error" }))
+            } else if method == "account.balances" {
+                Ok(json!([{ "account_id": 1 }]))
+            } else {
+                Ok(json!([]))
+            }
+        }));
+        state.refresh();
+        assert_eq!(state.loaded.get_untracked().balances, Some(json!([{ "account_id": 1 }])));
+        fails.set(true);
+        state.refresh();
+        assert_eq!(
+            state.loaded.get_untracked().balances,
+            Some(json!([{ "account_id": 1 }])),
+            "the balances that were read are still shown"
+        );
+        // The later requests of the same refresh were answered, so the
+        // header's line is clear again: the QML's rule (Ledger.qml:44).
+        assert_eq!(state.core.error.get_untracked(), "");
+    }
+
+    #[test]
+    fn with_no_core_attached_every_call_fails_at_once() {
+        let state = AppState::new(Nav::Toggles, None, day(2026, 12, 5));
+        assert_eq!(state.book(), None);
+        let heard = Rc::new(RefCell::new(Vec::new()));
+        let kept = heard.clone();
+        state.request("account.list", json!({}), move |reply| kept.borrow_mut().push(reply));
+        assert_eq!(*heard.borrow(), [Err(Failed::NotRunning)]);
+        assert_eq!(state.core.state.get_untracked(), State::None);
+        assert_eq!(state.loaded.get_untracked(), Loaded::default());
+    }
+
+    #[test]
+    fn what_was_answered_is_said_a_line_to_a_request() {
+        let empty = Loaded::default();
+        assert!(empty.lines().iter().all(|(_, said)| said == NO_ANSWER));
+        assert_eq!(empty.lines().map(|(method, _)| method), FIRST);
+        let loaded = Loaded {
+            balances: Some(json!([{}, {}])),
+            history: Some(json!([{}])),
+            scenarios: Some(json!([])),
+            accounts: Some(json!([{}, {}, {}])),
+            currencies: Some(json!({ "not": "a list" })),
+            projection: Some(json!({ "occurrences": [{}], "balances": [{}, {}] })),
+        };
+        assert_eq!(
+            loaded.lines().map(|(_, said)| said),
+            [
+                "2 open accounts",
+                "1 history",
+                "0 scenarios",
+                "3 accounts",
+                "an answer that is no list",
+                "1 occurrence, 2 balances",
+            ]
+        );
+    }
+
+    #[test]
+    fn the_navigations_are_named_as_nav_takes_them() {
+        assert_eq!(Nav::default(), Nav::Toggles);
+        for (name, nav) in Nav::ALL {
+            assert_eq!(Nav::named(name), Some(nav));
+        }
+        assert_eq!(Nav::named("rail"), None);
+        assert_eq!(Nav::names(), "toggles, tabs, drawer");
+    }
+}
