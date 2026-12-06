@@ -1,0 +1,927 @@
+//! The core's answers to the window's six first requests
+//! (`AppState::refresh`, shell.qml:137-153), as types.
+//!
+//! A reply is read strictly. A field the core always writes has to be
+//! there, with its type. A field the core writes as null may be null or
+//! absent, as the QML took either (`!== null && !== undefined`,
+//! shell.qml:222-223), and is an `Option`. A reply that does not read is an
+//! [`Unreadable`], which names the method and where in its answer the fault
+//! is, and none of that reply is used; the other replies are read all the
+//! same ([`Replies`]). A field the model does not know is passed over.
+//!
+//! Amounts are read as the core writes them, whole numbers of minor units
+//! in an i64, and dates as the core writes them, `2026-12-05`.
+
+use crate::state::Loaded;
+use crate::today::from_iso;
+use chrono::NaiveDate;
+use minka_ledger::money::{MAX_MINOR_DIGITS, Minor};
+use serde_json::{Map, Value};
+use std::fmt;
+
+/// The six methods, as `AppState::refresh` asks them.
+pub const BALANCES: &str = "account.balances";
+pub const HISTORY: &str = "account.history";
+pub const SCENARIOS: &str = "scenario.list";
+pub const ACCOUNTS: &str = "account.list";
+pub const CURRENCIES: &str = "currency.list";
+pub const PROJECTION: &str = "forecast.project";
+
+/// A reply that could not be read: the method that was answered, and what
+/// in its answer is wrong, as a path into it (`occurrences[3].value_on`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unreadable {
+    pub method: &'static str,
+    pub why: String,
+}
+
+impl fmt::Display for Unreadable {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: {}", self.method, self.why)
+    }
+}
+
+impl std::error::Error for Unreadable {}
+
+/// One open account and what it holds as of the day asked, from real
+/// payments only: a row of `account.balances` (the core's
+/// `entry::balances`), in the core's order, by kind and then name. The
+/// QML's `accounts` (shell.qml:32).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Balance {
+    pub account_id: i64,
+    pub name: String,
+    pub kind: String,
+    pub currency: String,
+    pub balance_minor: Minor,
+}
+
+/// A balance on a day: a point of an account's history, and of a line of
+/// the chart (`{ on, balance_minor }`, shell.qml:323-337).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Point {
+    pub on: NaiveDate,
+    pub balance_minor: Minor,
+}
+
+/// One open account's balance over the window asked: what it carried in
+/// from before `from`, and a point on each day it moved up to `to`. A row
+/// of `account.history` (the core's `entry::history`); the QML's
+/// `history` (shell.qml:87).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct History {
+    pub account_id: i64,
+    pub name: String,
+    pub kind: String,
+    pub currency: String,
+    pub opening_minor: Minor,
+    pub points: Vec<Point>,
+}
+
+/// A what-if, a row of `scenario.list` (`scenarios`, shell.qml:96).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Scenario {
+    pub id: i64,
+    pub name: String,
+    pub note: Option<String>,
+    /// The changes it makes, a recurring chain counted once.
+    pub series_count: i64,
+    /// How many of them cancel a payment of the book's own.
+    pub supersedes_count: i64,
+}
+
+/// Every account, the closed ones too, with what refers to it: a row of
+/// `account.list` (`allAccounts`, shell.qml:33).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Account {
+    pub id: i64,
+    pub name: String,
+    pub kind: String,
+    pub currency: String,
+    pub parent_id: Option<i64>,
+    pub system: bool,
+    pub closed: bool,
+    pub postings: i64,
+    pub series: i64,
+    pub rules: i64,
+    pub imports: i64,
+    pub children: i64,
+}
+
+/// A currency of the book and its scale: a row of `currency.list`
+/// (`currencies`, shell.qml:70; services/Money.qml:24-34).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Currency {
+    pub code: String,
+    /// How many of its minor units make one: 0 to 8, as the book's schema
+    /// holds it.
+    pub minor_digits: u32,
+    pub name: String,
+    pub accounts: i64,
+    pub postings: i64,
+    pub is_display: bool,
+}
+
+/// One leg of a payment the projection counts: a slot of a recurring
+/// payment, a real payment dated after the day asked, or a leg a rule made
+/// (the core's `forecast::Occurrence`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Occurrence {
+    /// What made it: "series", "real", "interest" or "payment".
+    pub kind: String,
+    /// The recurring payment it is a slot of; for a real payment the slot
+    /// it fills (0 for none); for a rule's leg the rule's id negated. An
+    /// interest rule and a payment rule can have the same id.
+    pub series_id: i64,
+    /// The slot, before a weekend moved it.
+    pub occurrence_on: NaiveDate,
+    /// The day the money moves.
+    pub value_on: NaiveDate,
+    pub description: String,
+    pub account_id: i64,
+    pub account: String,
+    pub currency: String,
+    pub amount_minor: Minor,
+    pub chain_id: Option<i64>,
+    pub chain_seq: Option<i64>,
+    pub chain_len: Option<i64>,
+    /// The payment, when it is one in the book already.
+    pub txn_id: Option<i64>,
+    /// The what-if it belongs to, when it is not the book's own.
+    pub scenario_id: Option<i64>,
+    pub amended: bool,
+}
+
+/// An account's projected balance at the end of a day it moves (the
+/// core's `forecast::BalancePoint`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BalancePoint {
+    pub account_id: i64,
+    pub account: String,
+    pub currency: String,
+    pub on: NaiveDate,
+    pub balance_minor: Minor,
+}
+
+/// What `forecast.project` answers: what is coming from the day asked to
+/// the horizon (`projection`, shell.qml:79).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Projection {
+    pub occurrences: Vec<Occurrence>,
+    pub balances: Vec<BalancePoint>,
+    pub as_of: NaiveDate,
+    pub horizon: NaiveDate,
+}
+
+/// The six first replies, read, each on its own: `None` until its first
+/// answer, then what it reads as, or why it does not. A reply that does not
+/// read leaves the other five as they are, as each of the QML's six
+/// requests sets its own property and nothing else (shell.qml:137-153).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Replies {
+    pub balances: Option<Result<Vec<Balance>, Unreadable>>,
+    pub history: Option<Result<Vec<History>, Unreadable>>,
+    pub scenarios: Option<Result<Vec<Scenario>, Unreadable>>,
+    pub accounts: Option<Result<Vec<Account>, Unreadable>>,
+    pub currencies: Option<Result<Vec<Currency>, Unreadable>>,
+    pub projection: Option<Result<Projection, Unreadable>>,
+}
+
+impl Replies {
+    /// Reads each reply that has come, of those `state::Loaded` keeps as
+    /// JSON, apart from the others.
+    pub fn read(loaded: &Loaded) -> Replies {
+        Replies {
+            balances: loaded.balances.as_ref().map(balances),
+            history: loaded.history.as_ref().map(history),
+            scenarios: loaded.scenarios.as_ref().map(scenarios),
+            accounts: loaded.accounts.as_ref().map(accounts),
+            currencies: loaded.currencies.as_ref().map(currencies),
+            projection: loaded.projection.as_ref().map(projection),
+        }
+    }
+}
+
+/// Reads `account.balances`.
+pub fn balances(reply: &Value) -> Result<Vec<Balance>, Unreadable> {
+    each(BALANCES, "", list(BALANCES, reply)?, |row| {
+        Ok(Balance {
+            account_id: row.int("account_id")?,
+            name: row.text("name")?,
+            kind: row.text("kind")?,
+            currency: row.text("currency")?,
+            balance_minor: row.int("balance_minor")?,
+        })
+    })
+}
+
+/// Reads `account.history`.
+pub fn history(reply: &Value) -> Result<Vec<History>, Unreadable> {
+    each(HISTORY, "", list(HISTORY, reply)?, |row| {
+        Ok(History {
+            account_id: row.int("account_id")?,
+            name: row.text("name")?,
+            kind: row.text("kind")?,
+            currency: row.text("currency")?,
+            opening_minor: row.int("opening_minor")?,
+            points: each(HISTORY, &row.path("points"), row.list("points")?, |point| {
+                Ok(Point {
+                    on: point.date("on")?,
+                    balance_minor: point.int("balance_minor")?,
+                })
+            })?,
+        })
+    })
+}
+
+/// Reads `scenario.list`.
+pub fn scenarios(reply: &Value) -> Result<Vec<Scenario>, Unreadable> {
+    each(SCENARIOS, "", list(SCENARIOS, reply)?, |row| {
+        Ok(Scenario {
+            id: row.int("id")?,
+            name: row.text("name")?,
+            note: row.opt_text("note")?,
+            series_count: row.int("series_count")?,
+            supersedes_count: row.int("supersedes_count")?,
+        })
+    })
+}
+
+/// Reads `account.list`.
+pub fn accounts(reply: &Value) -> Result<Vec<Account>, Unreadable> {
+    each(ACCOUNTS, "", list(ACCOUNTS, reply)?, |row| {
+        Ok(Account {
+            id: row.int("id")?,
+            name: row.text("name")?,
+            kind: row.text("kind")?,
+            currency: row.text("currency")?,
+            parent_id: row.opt_int("parent_id")?,
+            system: row.flag("system")?,
+            closed: row.flag("closed")?,
+            postings: row.int("postings")?,
+            series: row.int("series")?,
+            rules: row.int("rules")?,
+            imports: row.int("imports")?,
+            children: row.int("children")?,
+        })
+    })
+}
+
+/// Reads `currency.list`. A scale outside 0 to 8, which the book's schema
+/// does not let in, is a fault: every amount of that currency would be
+/// shown wrong.
+pub fn currencies(reply: &Value) -> Result<Vec<Currency>, Unreadable> {
+    each(CURRENCIES, "", list(CURRENCIES, reply)?, |row| {
+        let digits = row.int("minor_digits")?;
+        let minor_digits = u32::try_from(digits)
+            .ok()
+            .filter(|digits| *digits <= MAX_MINOR_DIGITS)
+            .ok_or_else(|| {
+                row.wrong(
+                    "minor_digits",
+                    &format!("is {digits}, outside 0 to {MAX_MINOR_DIGITS}"),
+                )
+            })?;
+        Ok(Currency {
+            code: row.text("code")?,
+            minor_digits,
+            name: row.text("name")?,
+            accounts: row.int("accounts")?,
+            postings: row.int("postings")?,
+            is_display: row.flag("is_display")?,
+        })
+    })
+}
+
+/// Reads `forecast.project`.
+pub fn projection(reply: &Value) -> Result<Projection, Unreadable> {
+    let answer = Fields::of(PROJECTION, String::new(), reply)?;
+    Ok(Projection {
+        occurrences: each(
+            PROJECTION,
+            "occurrences",
+            answer.list("occurrences")?,
+            |leg| {
+                Ok(Occurrence {
+                    kind: leg.text("kind")?,
+                    series_id: leg.int("series_id")?,
+                    occurrence_on: leg.date("occurrence_on")?,
+                    value_on: leg.date("value_on")?,
+                    description: leg.text("description")?,
+                    account_id: leg.int("account_id")?,
+                    account: leg.text("account")?,
+                    currency: leg.text("currency")?,
+                    amount_minor: leg.int("amount_minor")?,
+                    chain_id: leg.opt_int("chain_id")?,
+                    chain_seq: leg.opt_int("chain_seq")?,
+                    chain_len: leg.opt_int("chain_len")?,
+                    txn_id: leg.opt_int("txn_id")?,
+                    scenario_id: leg.opt_int("scenario_id")?,
+                    amended: leg.flag("amended")?,
+                })
+            },
+        )?,
+        balances: each(PROJECTION, "balances", answer.list("balances")?, |point| {
+            Ok(BalancePoint {
+                account_id: point.int("account_id")?,
+                account: point.text("account")?,
+                currency: point.text("currency")?,
+                on: point.date("on")?,
+                balance_minor: point.int("balance_minor")?,
+            })
+        })?,
+        as_of: answer.date("as_of")?,
+        horizon: answer.date("horizon")?,
+    })
+}
+
+/// A reply that is a list, as five of the six are.
+fn list<'a>(method: &'static str, reply: &'a Value) -> Result<&'a [Value], Unreadable> {
+    reply
+        .as_array()
+        .map(Vec::as_slice)
+        .ok_or_else(|| Unreadable {
+            method,
+            why: "the answer is not a list".to_owned(),
+        })
+}
+
+/// Reads every object of a list, `at` being where the list is.
+fn each<'a, T>(
+    method: &'static str,
+    at: &str,
+    items: &'a [Value],
+    read: impl Fn(&Fields<'a>) -> Result<T, Unreadable>,
+) -> Result<Vec<T>, Unreadable> {
+    items
+        .iter()
+        .enumerate()
+        .map(|(i, item)| read(&Fields::of(method, format!("{at}[{i}]"), item)?))
+        .collect()
+}
+
+/// The fields of one object of a reply, and where it is in it.
+struct Fields<'a> {
+    method: &'static str,
+    at: String,
+    fields: &'a Map<String, Value>,
+}
+
+impl<'a> Fields<'a> {
+    fn of(method: &'static str, at: String, value: &'a Value) -> Result<Fields<'a>, Unreadable> {
+        match value.as_object() {
+            Some(fields) => Ok(Fields { method, at, fields }),
+            None if at.is_empty() => Err(Unreadable {
+                method,
+                why: "the answer is not an object".to_owned(),
+            }),
+            None => Err(Unreadable {
+                method,
+                why: format!("{at} is not an object"),
+            }),
+        }
+    }
+
+    fn path(&self, name: &str) -> String {
+        if self.at.is_empty() {
+            name.to_owned()
+        } else {
+            format!("{}.{name}", self.at)
+        }
+    }
+
+    fn wrong(&self, name: &str, what: &str) -> Unreadable {
+        Unreadable {
+            method: self.method,
+            why: format!("{} {what}", self.path(name)),
+        }
+    }
+
+    fn given(&self, name: &str) -> Result<&'a Value, Unreadable> {
+        self.fields
+            .get(name)
+            .ok_or_else(|| self.wrong(name, "is missing"))
+    }
+
+    /// A whole number in i64's range, as every id, count and amount is.
+    fn int(&self, name: &str) -> Result<i64, Unreadable> {
+        self.given(name)?
+            .as_i64()
+            .ok_or_else(|| self.wrong(name, "is not a whole number in i64's range"))
+    }
+
+    fn opt_int(&self, name: &str) -> Result<Option<i64>, Unreadable> {
+        match self.fields.get(name) {
+            None | Some(Value::Null) => Ok(None),
+            Some(value) => value
+                .as_i64()
+                .map(Some)
+                .ok_or_else(|| self.wrong(name, "is not a whole number in i64's range")),
+        }
+    }
+
+    fn text(&self, name: &str) -> Result<String, Unreadable> {
+        self.given(name)?
+            .as_str()
+            .map(str::to_owned)
+            .ok_or_else(|| self.wrong(name, "is not text"))
+    }
+
+    fn opt_text(&self, name: &str) -> Result<Option<String>, Unreadable> {
+        match self.fields.get(name) {
+            None | Some(Value::Null) => Ok(None),
+            Some(value) => value
+                .as_str()
+                .map(|text| Some(text.to_owned()))
+                .ok_or_else(|| self.wrong(name, "is not text")),
+        }
+    }
+
+    fn flag(&self, name: &str) -> Result<bool, Unreadable> {
+        self.given(name)?
+            .as_bool()
+            .ok_or_else(|| self.wrong(name, "is not true or false"))
+    }
+
+    fn date(&self, name: &str) -> Result<NaiveDate, Unreadable> {
+        let text = self.given(name)?;
+        text.as_str()
+            .and_then(from_iso)
+            .ok_or_else(|| self.wrong(name, "is not a date written YYYY-MM-DD"))
+    }
+
+    fn list(&self, name: &str) -> Result<&'a [Value], Unreadable> {
+        self.given(name)?
+            .as_array()
+            .map(Vec::as_slice)
+            .ok_or_else(|| self.wrong(name, "is not a list"))
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::today::tests::day;
+    use serde_json::json;
+
+    /// A leg of a projection as the core writes one, with what a test
+    /// changes laid over it.
+    pub(crate) fn leg(over: Value) -> Value {
+        let mut leg = json!({
+            "kind": "series", "series_id": 4, "occurrence_on": "2026-12-12",
+            "value_on": "2026-12-12", "description": "Rent", "account_id": 1,
+            "account": "Current", "currency": "GBP", "amount_minor": -90_000,
+            "chain_id": null, "chain_seq": null, "chain_len": null, "txn_id": null,
+            "scenario_id": null, "amended": false,
+        });
+        for (name, value) in over.as_object().unwrap() {
+            leg[name] = value.clone();
+        }
+        leg
+    }
+
+    #[test]
+    fn balances_are_read_as_the_core_writes_them() {
+        let read = balances(&json!([
+            { "account_id": 1, "name": "Current", "kind": "asset", "currency": "GBP",
+              "balance_minor": 303_851 },
+            { "account_id": 7, "name": "Card", "kind": "liability", "currency": "GBP",
+              "balance_minor": -12_000 },
+        ]))
+        .unwrap();
+        assert_eq!(
+            read,
+            [
+                Balance {
+                    account_id: 1,
+                    name: "Current".into(),
+                    kind: "asset".into(),
+                    currency: "GBP".into(),
+                    balance_minor: 303_851,
+                },
+                Balance {
+                    account_id: 7,
+                    name: "Card".into(),
+                    kind: "liability".into(),
+                    currency: "GBP".into(),
+                    balance_minor: -12_000,
+                },
+            ]
+        );
+        assert_eq!(balances(&json!([])).unwrap(), []);
+    }
+
+    #[test]
+    fn a_history_is_its_opening_and_its_points() {
+        let read = history(&json!([
+            { "account_id": 1, "name": "Current", "kind": "asset", "currency": "GBP",
+              "opening_minor": 1_000,
+              "points": [{ "on": "2026-11-01", "balance_minor": 151_000 },
+                         { "on": "2026-12-04", "balance_minor": 149_101 }] },
+            { "account_id": 2, "name": "Salary", "kind": "income", "currency": "GBP",
+              "opening_minor": 0, "points": [] },
+        ]))
+        .unwrap();
+        assert_eq!(read.len(), 2);
+        assert_eq!(read[0].opening_minor, 1_000);
+        assert_eq!(
+            read[0].points,
+            [
+                Point {
+                    on: day(2026, 11, 1),
+                    balance_minor: 151_000
+                },
+                Point {
+                    on: day(2026, 12, 4),
+                    balance_minor: 149_101
+                },
+            ]
+        );
+        assert_eq!(read[1].points, []);
+    }
+
+    #[test]
+    fn a_scenarios_note_may_be_null_or_absent() {
+        let read = scenarios(&json!([
+            { "id": 1, "name": "A cheaper flat", "note": null, "series_count": 0,
+              "supersedes_count": 0 },
+            { "id": 2, "name": "New job", "series_count": 2, "supersedes_count": 1 },
+            { "id": 3, "name": "Sabbatical", "note": "six months", "series_count": 1,
+              "supersedes_count": 0 },
+        ]))
+        .unwrap();
+        assert_eq!(
+            read.iter().map(|s| s.note.as_deref()).collect::<Vec<_>>(),
+            [None, None, Some("six months")]
+        );
+        assert_eq!((read[1].series_count, read[1].supersedes_count), (2, 1));
+    }
+
+    #[test]
+    fn every_account_is_read_with_its_counts_and_a_parent_that_may_be_null() {
+        let read = accounts(&json!([
+            { "id": 3, "name": "Conversion:GBP", "kind": "conversion", "currency": "GBP",
+              "parent_id": null, "system": true, "closed": false, "postings": 4, "series": 0,
+              "rules": 0, "imports": 0, "children": 0 },
+            { "id": 9, "name": "Old ISA", "kind": "asset", "currency": "GBP", "parent_id": 1,
+              "system": false, "closed": true, "postings": 12, "series": 1, "rules": 2,
+              "imports": 3, "children": 4 },
+        ]))
+        .unwrap();
+        assert_eq!(
+            read[1],
+            Account {
+                id: 9,
+                name: "Old ISA".into(),
+                kind: "asset".into(),
+                currency: "GBP".into(),
+                parent_id: Some(1),
+                system: false,
+                closed: true,
+                postings: 12,
+                series: 1,
+                rules: 2,
+                imports: 3,
+                children: 4,
+            }
+        );
+        assert_eq!(read[0].parent_id, None);
+        assert!(read[0].system);
+    }
+
+    #[test]
+    fn a_currency_is_read_with_its_scale() {
+        let read = currencies(&json!([
+            { "code": "GBP", "minor_digits": 2, "name": "Pound sterling", "accounts": 3,
+              "postings": 20, "is_display": true },
+            { "code": "JPY", "minor_digits": 0, "name": "Yen", "accounts": 0, "postings": 0,
+              "is_display": false },
+            { "code": "BTC", "minor_digits": 8, "name": "Bitcoin", "accounts": 1,
+              "postings": 2, "is_display": false },
+        ]))
+        .unwrap();
+        assert_eq!(
+            read.iter().map(|c| c.minor_digits).collect::<Vec<_>>(),
+            [2, 0, 8]
+        );
+        assert!(read[0].is_display);
+        assert_eq!(read[0].name, "Pound sterling");
+    }
+
+    #[test]
+    fn a_scale_outside_0_to_8_is_refused() {
+        for digits in [json!(9), json!(-1), json!(4_294_967_298_i64)] {
+            let refused = currencies(&json!([
+                { "code": "XXX", "minor_digits": digits, "name": "?", "accounts": 0,
+                  "postings": 0, "is_display": false },
+            ]))
+            .unwrap_err();
+            assert_eq!(refused.method, CURRENCIES);
+            assert!(refused.why.starts_with("[0].minor_digits is "), "{refused}");
+            assert!(refused.why.ends_with("outside 0 to 8"), "{refused}");
+        }
+    }
+
+    #[test]
+    fn a_projection_is_its_legs_its_balances_and_its_two_dates() {
+        let read = projection(&json!({
+            "occurrences": [leg(json!({})), leg(json!({
+                "kind": "real", "series_id": 0, "txn_id": 31, "chain_id": 2, "chain_seq": 1,
+                "chain_len": 3, "scenario_id": 5, "amended": true,
+                "occurrence_on": "2026-12-12", "value_on": "2026-12-14",
+            }))],
+            "balances": [{ "account_id": 1, "account": "Current", "currency": "GBP",
+                           "on": "2026-12-12", "balance_minor": 213_851 }],
+            "as_of": "2026-12-05",
+            "horizon": "2027-12-05",
+        }))
+        .unwrap();
+        assert_eq!(read.as_of, day(2026, 12, 5));
+        assert_eq!(read.horizon, day(2027, 12, 5));
+        assert_eq!(
+            read.occurrences[0],
+            Occurrence {
+                kind: "series".into(),
+                series_id: 4,
+                occurrence_on: day(2026, 12, 12),
+                value_on: day(2026, 12, 12),
+                description: "Rent".into(),
+                account_id: 1,
+                account: "Current".into(),
+                currency: "GBP".into(),
+                amount_minor: -90_000,
+                chain_id: None,
+                chain_seq: None,
+                chain_len: None,
+                txn_id: None,
+                scenario_id: None,
+                amended: false,
+            }
+        );
+        let other = &read.occurrences[1];
+        assert_eq!(
+            (
+                other.chain_id,
+                other.chain_seq,
+                other.chain_len,
+                other.txn_id,
+                other.scenario_id
+            ),
+            (Some(2), Some(1), Some(3), Some(31), Some(5))
+        );
+        assert_eq!(other.value_on, day(2026, 12, 14));
+        assert!(other.amended);
+        assert_eq!(
+            read.balances,
+            [BalancePoint {
+                account_id: 1,
+                account: "Current".into(),
+                currency: "GBP".into(),
+                on: day(2026, 12, 12),
+                balance_minor: 213_851,
+            }]
+        );
+    }
+
+    #[test]
+    fn a_legs_ids_that_may_be_null_are_none_when_absent_too() {
+        let mut bare = leg(json!({}));
+        for name in [
+            "chain_id",
+            "chain_seq",
+            "chain_len",
+            "txn_id",
+            "scenario_id",
+        ] {
+            bare.as_object_mut().unwrap().remove(name);
+        }
+        let read = projection(&json!({
+            "occurrences": [bare], "balances": [], "as_of": "2026-12-05",
+            "horizon": "2027-12-05",
+        }))
+        .unwrap();
+        let leg = &read.occurrences[0];
+        assert_eq!(
+            (
+                leg.chain_id,
+                leg.chain_seq,
+                leg.chain_len,
+                leg.txn_id,
+                leg.scenario_id
+            ),
+            (None, None, None, None, None)
+        );
+    }
+
+    #[test]
+    fn an_amount_past_2_53_is_read_to_the_unit() {
+        // 2^53 + 1, the first whole number a JavaScript number cannot hold:
+        // the QML read it as 2^53 (MinkaLink's NdjsonRpc.qml:63).
+        let read = balances(&json!([
+            { "account_id": 1, "name": "Vault", "kind": "asset", "currency": "BTC",
+              "balance_minor": 9_007_199_254_740_993_i64 },
+            { "account_id": 2, "name": "Floor", "kind": "asset", "currency": "BTC",
+              "balance_minor": i64::MIN },
+        ]))
+        .unwrap();
+        assert_eq!(read[0].balance_minor, 9_007_199_254_740_993);
+        assert_eq!(read[1].balance_minor, i64::MIN);
+    }
+
+    #[test]
+    fn an_amount_that_is_not_a_whole_number_in_i64s_range_is_refused() {
+        for amount in [
+            json!(1.5),
+            json!("1200"),
+            json!(u64::MAX),
+            json!(null),
+            json!(true),
+        ] {
+            let refused = balances(&json!([
+                { "account_id": 1, "name": "Current", "kind": "asset", "currency": "GBP",
+                  "balance_minor": amount },
+            ]))
+            .unwrap_err();
+            assert_eq!(
+                refused.to_string(),
+                "account.balances: [0].balance_minor is not a whole number in i64's range",
+                "{amount}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_date_that_is_not_written_as_the_core_writes_one_is_refused() {
+        for on in ["5/12/2026", "2026-02-30", "", "today"] {
+            let refused = history(&json!([
+                { "account_id": 1, "name": "Current", "kind": "asset", "currency": "GBP",
+                  "opening_minor": 0, "points": [{ "on": on, "balance_minor": 1 }] },
+            ]))
+            .unwrap_err();
+            assert_eq!(
+                refused.to_string(),
+                "account.history: [0].points[0].on is not a date written YYYY-MM-DD",
+                "{on}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_missing_field_is_named_with_the_method_and_where_it_is() {
+        let refused = balances(&json!([
+            { "account_id": 1, "name": "Current", "kind": "asset", "currency": "GBP",
+              "balance_minor": 1 },
+            { "account_id": 2, "name": "Savings", "kind": "asset", "currency": "GBP" },
+        ]))
+        .unwrap_err();
+        assert_eq!(
+            refused.to_string(),
+            "account.balances: [1].balance_minor is missing"
+        );
+
+        let mut no_kind = leg(json!({}));
+        no_kind.as_object_mut().unwrap().remove("kind");
+        let refused = projection(&json!({
+            "occurrences": [leg(json!({})), no_kind], "balances": [],
+            "as_of": "2026-12-05", "horizon": "2027-12-05",
+        }))
+        .unwrap_err();
+        assert_eq!(
+            refused.to_string(),
+            "forecast.project: occurrences[1].kind is missing"
+        );
+
+        let refused = projection(&json!({ "occurrences": [], "balances": [] })).unwrap_err();
+        assert_eq!(refused.to_string(), "forecast.project: as_of is missing");
+
+        let refused = scenarios(&json!([
+            { "id": 1, "name": 7, "series_count": 0, "supersedes_count": 0 },
+        ]))
+        .unwrap_err();
+        assert_eq!(refused.to_string(), "scenario.list: [0].name is not text");
+
+        let refused = accounts(&json!([
+            { "id": 1, "name": "A", "kind": "asset", "currency": "GBP", "parent_id": "1",
+              "system": false, "closed": false, "postings": 0, "series": 0, "rules": 0,
+              "imports": 0, "children": 0 },
+        ]))
+        .unwrap_err();
+        assert_eq!(
+            refused.to_string(),
+            "account.list: [0].parent_id is not a whole number in i64's range"
+        );
+
+        let refused = currencies(&json!([
+            { "code": "GBP", "minor_digits": 2, "name": "Pound", "accounts": 0, "postings": 0,
+              "is_display": 1 },
+        ]))
+        .unwrap_err();
+        assert_eq!(
+            refused.to_string(),
+            "currency.list: [0].is_display is not true or false"
+        );
+    }
+
+    #[test]
+    fn an_answer_of_the_wrong_shape_is_refused() {
+        for (read, method) in [
+            (balances(&json!({})).map(drop), BALANCES),
+            (history(&json!(null)).map(drop), HISTORY),
+            (scenarios(&json!("none")).map(drop), SCENARIOS),
+            (accounts(&json!(3)).map(drop), ACCOUNTS),
+            (currencies(&json!({ "GBP": 2 })).map(drop), CURRENCIES),
+        ] {
+            assert_eq!(
+                read,
+                Err(Unreadable {
+                    method,
+                    why: "the answer is not a list".into()
+                })
+            );
+        }
+        assert_eq!(
+            projection(&json!([])).unwrap_err().to_string(),
+            "forecast.project: the answer is not an object"
+        );
+        assert_eq!(
+            balances(&json!([1])).unwrap_err().to_string(),
+            "account.balances: [0] is not an object"
+        );
+        assert_eq!(
+            projection(
+                &json!({ "occurrences": {}, "balances": [], "as_of": "2026-12-05",
+                                "horizon": "2027-12-05" })
+            )
+            .unwrap_err()
+            .to_string(),
+            "forecast.project: occurrences is not a list"
+        );
+    }
+
+    #[test]
+    fn a_field_the_model_does_not_know_is_passed_over() {
+        let read = balances(&json!([
+            { "account_id": 1, "name": "Current", "kind": "asset", "currency": "GBP",
+              "balance_minor": 5, "colour": "red", "pinned": true },
+        ]))
+        .unwrap();
+        assert_eq!(read[0].balance_minor, 5);
+    }
+
+    #[test]
+    fn what_has_been_answered_is_read_and_the_rest_stays_none() {
+        assert_eq!(Replies::read(&Loaded::default()), Replies::default());
+        let loaded = Loaded {
+            balances: Some(json!([])),
+            currencies: Some(json!([
+                { "code": "GBP", "minor_digits": 2, "name": "Pound", "accounts": 0,
+                  "postings": 0, "is_display": true },
+            ])),
+            projection: Some(json!({
+                "occurrences": [], "balances": [], "as_of": "2026-12-05",
+                "horizon": "2027-12-05",
+            })),
+            ..Loaded::default()
+        };
+        let read = Replies::read(&loaded);
+        assert_eq!(read.balances, Some(Ok(vec![])));
+        assert_eq!(read.history, None);
+        assert_eq!(read.scenarios, None);
+        assert_eq!(read.accounts, None);
+        assert_eq!(read.currencies.unwrap().unwrap()[0].code, "GBP");
+        assert_eq!(read.projection.unwrap().unwrap().horizon, day(2027, 12, 5));
+    }
+
+    #[test]
+    fn a_reply_that_does_not_read_is_its_own_error_and_the_others_are_read() {
+        // shell.qml:137-153: each request sets its own property, so an
+        // answer the window cannot use leaves the others as they are.
+        let loaded = Loaded {
+            balances: Some(json!([
+                { "account_id": 1, "name": "Current", "kind": "asset", "currency": "GBP",
+                  "balance_minor": 303_851 },
+            ])),
+            scenarios: Some(json!([{ "id": 1 }])),
+            currencies: Some(json!([
+                { "code": "GBP", "minor_digits": 2, "name": "Pound", "accounts": 1,
+                  "postings": 0, "is_display": true },
+            ])),
+            projection: Some(json!({ "occurrences": [], "balances": [] })),
+            ..Loaded::default()
+        };
+        let read = Replies::read(&loaded);
+        // Each that does not read is its own error, naming its method.
+        assert_eq!(
+            read.scenarios.unwrap().unwrap_err().to_string(),
+            "scenario.list: [0].name is missing"
+        );
+        assert_eq!(
+            read.projection.unwrap().unwrap_err().to_string(),
+            "forecast.project: as_of is missing"
+        );
+        // The others are as they would be alone: two read, two not come.
+        assert_eq!(read.balances.unwrap().unwrap()[0].balance_minor, 303_851);
+        assert_eq!(read.currencies.unwrap().unwrap()[0].minor_digits, 2);
+        assert_eq!((read.history, read.accounts), (None, None));
+    }
+}
