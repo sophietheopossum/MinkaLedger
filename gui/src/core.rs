@@ -442,10 +442,10 @@ impl Core {
 pub(crate) mod tests {
     use super::*;
     use anti_webui::core::channel::pump;
-    use minka_ipc::fake::until;
+    use minka_ipc::fake::{self, until};
     use serde_json::json;
     use std::cell::Cell;
-    use std::path::{Path, PathBuf};
+    use std::path::Path;
 
     thread_local! {
         /// How many cores this thread has started as a process, or tried
@@ -459,16 +459,17 @@ pub(crate) mod tests {
     /// core that has stopped shows too.
     pub(crate) use crate::shot::CANNOT_OPEN;
 
-    /// A core for the tests, a /bin/sh script. It writes down what it was
-    /// started with, in the directory it is in, one argument to a line, and
-    /// adds a line to `starts` each time it is started and one to `methods`
-    /// for each request it reads. It answers `account.list` and
-    /// `account.create` with a result, `forecast.project` with a projection
-    /// of nothing, any other method with an empty list, `account.rename`
-    /// and `link.create` with a refusal, `odd` with a refusal that has no
-    /// message. It says nothing to `wait`, and at `die` it ends as the real
-    /// core does when it cannot open its book, with [`CANNOT_OPEN`] for its
-    /// last line.
+    /// A core for the tests, a /bin/sh script after MinkaIPC's helpers
+    /// (`fake::SCRIPT_HELPERS`), with which it reads a request's id and
+    /// method. It writes down what it was started with, in the directory it
+    /// is in, one argument to a line, and adds a line to `starts` each time
+    /// it is started and one to `methods` for each request it reads. It
+    /// answers `account.list` and `account.create` with a result,
+    /// `forecast.project` with a projection of nothing, any other method
+    /// with an empty list, `account.rename` and `link.create` with a
+    /// refusal, `odd` with a refusal that has no message. It says nothing to
+    /// `wait`, and at `die` it ends as the real core does when it cannot
+    /// open its book, with [`CANNOT_OPEN`] for its last line.
     const FAKE_CORE: &str = r#"
 here=${0%/*}
 printf '%s\n' "$@" > "$here/args"
@@ -476,8 +477,8 @@ printf '%s\n' "$MINKA_LEDGER_DB" > "$here/env"
 echo started >> "$here/starts"
 echo 'minka-ledger: book at a stand-in (schema v0)' >&2
 while IFS= read -r line; do
-    id=${line#*\"id\":}; id=${id%%,*}
-    method=${line#*\"method\":\"}; method=${method%%\"*}
+    id=$(id_of "$line")
+    method=$(method_of "$line")
     printf '%s\n' "$method" >> "$here/methods"
     case $method in
         account.list) printf '{"id":%s,"result":[{"id":1,"name":"Current"}]}\n' "$id" ;;
@@ -494,19 +495,19 @@ while IFS= read -r line; do
 done
 "#;
 
-    /// The fake core's directory, under the temporary directory, removed
-    /// when the test is over.
-    pub(crate) struct Scratch(pub(crate) PathBuf);
+    /// The fake core's directory, under the temporary directory, with every
+    /// link in its path followed, as a process started there is told it is,
+    /// and removed when the test is over: MinkaIPC's, named after
+    /// MinkaLedger. Its path is `.0`, through MinkaIPC's.
+    pub(crate) struct Scratch {
+        dir: fake::Scratch,
+    }
 
     impl Scratch {
         pub(crate) fn new(name: &str) -> Scratch {
-            let dir = std::env::temp_dir()
-                .join(format!("minkaledger-test-{}-{name}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&dir);
-            std::fs::create_dir_all(&dir).unwrap();
-            // With every link in it followed, as a process started there
-            // is told it is.
-            Scratch(dir.canonicalize().unwrap())
+            Scratch {
+                dir: fake::Scratch::canonical("minkaledger-test", name),
+            }
         }
 
         /// The lines of a file the fake core wrote here.
@@ -519,20 +520,19 @@ done
         }
     }
 
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
+    impl std::ops::Deref for Scratch {
+        type Target = fake::Scratch;
+
+        fn deref(&self) -> &fake::Scratch {
+            &self.dir
         }
     }
 
     /// The program a fake core is: /bin/sh running [`FAKE_CORE`] from
     /// `scratch`.
     pub(crate) fn fake_program(scratch: &Scratch) -> Command {
-        let script = scratch.0.join("core.sh");
-        std::fs::write(&script, FAKE_CORE.replace("@CANNOT_OPEN@", CANNOT_OPEN)).unwrap();
-        let mut sh = Command::new("/bin/sh");
-        sh.arg(script);
-        sh
+        let core = FAKE_CORE.replace("@CANNOT_OPEN@", CANNOT_OPEN);
+        fake::sh(&fake::script(&scratch.0, "core.sh", &core))
     }
 
     /// The book the tests name. Nothing opens it: the fake core only writes

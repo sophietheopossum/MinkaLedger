@@ -701,6 +701,7 @@ mod tests {
     use crate::theme::{RED, color};
     use crate::today::tests::day;
     use anti_webui::core::geometry::RectI;
+    use minka_ipc::fake::names_in;
     use std::cell::Cell;
     use std::ffi::OsString;
     use std::os::unix::fs::symlink;
@@ -767,16 +768,6 @@ mod tests {
         ]
         .map(OsString::from);
         crate::cli::run_as(&args, world, || panic!("claimed"), |_| panic!("opened"))
-    }
-
-    /// What is in a directory, by name, sorted.
-    fn names_in(dir: &Path) -> Vec<String> {
-        let mut names: Vec<String> = std::fs::read_dir(dir)
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-            .collect();
-        names.sort();
-        names
     }
 
     #[test]
