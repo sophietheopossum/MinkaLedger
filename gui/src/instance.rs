@@ -49,16 +49,14 @@ const RAISE_WAIT: Duration = Duration::from_secs(2);
 
 /// What a launch says when a MinkaLedger is already open, and it ends: the
 /// options it was given, if any, were not used, since the open window
-/// keeps the book and the navigation it was started with. Nor was
-/// `$MINKA_LEDGER_DB`, which is named with them when it names a book
-/// (`variable`) and `--db` was not given: the launch would have opened
-/// that book.
+/// keeps the book it was started with. Nor was `$MINKA_LEDGER_DB`, which
+/// is named with them when it names a book (`variable`) and `--db` was not
+/// given: the launch would have opened that book.
 pub fn already_open(options: &Options, variable: bool) -> String {
     let given: Vec<&str> = [
         ("--db", options.db.is_some()),
         (LEDGER_DB, variable && options.db.is_none()),
         ("--default-book", options.default_book),
-        ("--nav", options.nav.is_some()),
     ]
     .into_iter()
     .filter_map(|(flag, given)| given.then_some(flag))
@@ -111,7 +109,6 @@ mod tests {
     use crate::core::tests::Scratch;
     use crate::frame::Opening;
     use crate::rail::{Rail, World};
-    use crate::state::Nav;
     use minka_ipc::fake::{Fake, until};
     use serde_json::{Value, json};
     use std::cell::Cell;
@@ -135,37 +132,28 @@ mod tests {
             already_open(&Options::default(), false),
             "a MinkaLedger is already open and raises its window, so this launch ends"
         );
-        let said = |db: bool, default_book, nav: bool, variable| {
+        let said = |db: bool, default_book, variable| {
             already_open(
                 &Options {
                     db: db.then(|| "book.db".into()),
                     default_book,
-                    nav: nav.then_some(Nav::Tabs),
                 },
                 variable,
             )
         };
-        assert!(said(true, false, false, false).ends_with("launch ends; --db was not used"));
-        assert!(
-            said(false, true, false, false).ends_with("launch ends; --default-book was not used")
-        );
-        assert!(
-            said(true, false, true, false).ends_with("launch ends; --db and --nav were not used")
-        );
+        assert!(said(true, false, false).ends_with("launch ends; --db was not used"));
+        assert!(said(false, true, false).ends_with("launch ends; --default-book was not used"));
         // The variable is named when it names a book, since the launch
         // would have opened that one: alone, and before the default book
         // it goes before.
+        assert!(said(false, false, true).ends_with("launch ends; MINKA_LEDGER_DB was not used"));
         assert!(
-            said(false, false, false, true).ends_with("launch ends; MINKA_LEDGER_DB was not used")
-        );
-        assert!(
-            said(false, true, true, true).ends_with(
-                "launch ends; MINKA_LEDGER_DB, --default-book and --nav were not used"
-            )
+            said(false, true, true)
+                .ends_with("launch ends; MINKA_LEDGER_DB and --default-book were not used")
         );
         // With --db it would not have been used by this launch either, so
         // only the flag is named.
-        assert!(said(true, false, false, true).ends_with("launch ends; --db was not used"));
+        assert!(said(true, false, true).ends_with("launch ends; --db was not used"));
     }
 
     #[test]

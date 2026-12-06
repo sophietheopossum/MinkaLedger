@@ -16,41 +16,6 @@ use chrono::NaiveDate;
 use serde_json::{Value, json};
 use std::rc::Rc;
 
-/// Where the window's navigation is. Three are built while Sophie picks
-/// one from their pictures; the window runs with the QML's arrangement
-/// until she has.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Nav {
-    /// A row of toggle buttons in the header, as the QML has
-    /// (shell.qml:439-517).
-    #[default]
-    Toggles,
-    /// Tabs under the header.
-    Tabs,
-    /// A column of drawer items on the left, as MinkaConf has.
-    Drawer,
-}
-
-impl Nav {
-    /// Every arrangement, with the name `--nav` takes for it.
-    pub const ALL: [(&'static str, Nav); 3] = [
-        ("toggles", Nav::Toggles),
-        ("tabs", Nav::Tabs),
-        ("drawer", Nav::Drawer),
-    ];
-
-    pub fn named(name: &str) -> Option<Nav> {
-        Nav::ALL
-            .iter()
-            .find_map(|&(known, nav)| (known == name).then_some(nav))
-    }
-
-    /// The names `--nav` takes, for a usage error.
-    pub fn names() -> String {
-        Nav::ALL.map(|(name, _)| name).join(", ")
-    }
-}
-
 /// Where the form for a new recurring payment was opened from, which is
 /// where it goes back to (`seriesFromRules`, shell.qml:102).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -194,8 +159,8 @@ impl Panel {
         }
     }
 
-    /// Which destination of the navigation is lit while the panel shows.
-    /// The form for a new recurring payment lights "recurring", whichever
+    /// Which destination's tab is chosen while the panel shows. The form
+    /// for a new recurring payment lights "recurring", whichever
     /// way it was opened (shell.qml:448). The currencies and emptying the
     /// book have no button in the QML, and are reached from the overview
     /// and go back to it, so they light the overview.
@@ -230,20 +195,8 @@ pub enum Destination {
 }
 
 impl Destination {
-    /// The QML's eight, in its order (shell.qml:439-517).
-    pub const BUTTONS: [Destination; 8] = [
-        Destination::Entry,
-        Destination::Rules,
-        Destination::Import,
-        Destination::Export,
-        Destination::Payments,
-        Destination::Graph,
-        Destination::Scenarios,
-        Destination::Brief,
-    ];
-
-    /// The same after the overview, for a navigation in which one
-    /// destination is always chosen.
+    /// Every destination, in the order of the tabs: the overview, then the
+    /// QML's eight in its order (shell.qml:439-517).
     pub const ALL: [Destination; 9] = [
         Destination::Overview,
         Destination::Entry,
@@ -256,7 +209,7 @@ impl Destination {
         Destination::Brief,
     ];
 
-    /// The button's label in the QML while its panel is closed
+    /// The tab's label: the QML button's while its panel is closed
     /// (shell.qml:440, :448, :467, :476, :485, :496, :505, :512). The
     /// overview has no button there, so its label is this window's.
     pub fn label(self) -> &'static str {
@@ -360,8 +313,6 @@ impl Loaded {
 pub struct AppState {
     /// The panel that shows.
     pub panel: Signal<Panel>,
-    /// Where the navigation is.
-    pub nav: Nav,
     /// The local date, which everything shown is as of (`asOf`,
     /// shell.qml:80). The window keeps it the clock's (`today::follow`); a
     /// picture and a test set it.
@@ -384,11 +335,10 @@ impl AppState {
     /// overview, with no core yet: until one is attached every call fails
     /// at once. Call it in the window's root: the signals then belong to
     /// the window and not to a panel.
-    pub fn new(nav: Nav, book: Option<BookPath>, today: NaiveDate) -> AppState {
+    pub fn new(book: Option<BookPath>, today: NaiveDate) -> AppState {
         let core = Status::new();
         AppState {
             panel: signal(Panel::default()),
-            nav,
             today: signal(today),
             core,
             loaded: signal(Loaded::default()),
@@ -434,7 +384,7 @@ impl AppState {
         self.calls().write(method, params, on_reply);
     }
 
-    /// The destination that is lit. Tracked.
+    /// The destination whose tab is chosen. Tracked.
     pub fn lit(self) -> Destination {
         self.panel.get().destination()
     }
@@ -444,25 +394,22 @@ impl AppState {
         self.panel.set_if_changed(panel);
     }
 
-    /// Goes to a destination, for a navigation in which one is always
-    /// chosen: its panel shows, unless a panel of that destination shows
-    /// already, which then stays.
+    /// What a click on a destination's tab does: its own panel shows. A
+    /// panel of another destination gives way to it, and so does a panel
+    /// that lights this tab without being its own: CURRENCIES and EMPTY
+    /// THIS BOOK lead back to the overview, and the form for a new
+    /// recurring payment to the rules. On the tab's own panel nothing
+    /// changes.
+    ///
+    /// The QML's "recurring" button closed that form to the overview, as it
+    /// closed the rules, and dropped the scenario the form was for
+    /// (shell.qml:448-455). A tab stays chosen when it is clicked, so here
+    /// the form gives way to the rules, whichever way it was opened. For
+    /// the form opened from the rules that is also where it goes back to
+    /// when it is done with ([`Panel::closes_to`]); the one opened from a
+    /// scenario goes back to the overview.
     pub fn show(self, to: Destination) {
-        if self.panel.get_untracked().destination() != to {
-            self.open(to.panel());
-        }
-    }
-
-    /// What one of the QML's header buttons does: its panel opens, or, if
-    /// the button is the lit one, what shows closes and the overview is
-    /// back, whichever of the button's panels it was (shell.qml:442,
-    /// :449-455, :468, :477, :486, :497, :506, :513).
-    pub fn toggle(self, button: Destination) {
-        if self.panel.get_untracked().destination() == button {
-            self.open(Panel::Overview);
-        } else {
-            self.open(button.panel());
-        }
+        self.open(to.panel());
     }
 
     /// The panel that shows is done with: what it goes back to shows
@@ -538,12 +485,8 @@ pub(crate) mod tests {
     /// every method with an empty list, but `forecast.project`, which it
     /// answers as the core does for a book with nothing coming, and
     /// `account.create`, which it refuses for the name "Opening balances".
-    pub(crate) fn over_a_stand_in(nav: Nav) -> (AppState, Asked) {
-        let state = AppState::new(
-            nav,
-            Some(crate::core::tests::book()),
-            day(2026, 12, 5),
-        );
+    pub(crate) fn over_a_stand_in() -> (AppState, Asked) {
+        let state = AppState::new(Some(crate::core::tests::book()), day(2026, 12, 5));
         let asked = Asked::default();
         let kept = asked.clone();
         state.attach(Core::local(state.core, move |method, params| {
@@ -580,13 +523,20 @@ pub(crate) mod tests {
         for to in Destination::ALL {
             assert_eq!(to.panel().destination(), to, "{to:?}");
         }
-        // The buttons are the destinations but the overview, in the QML's
-        // order, with its labels.
-        assert_eq!(Destination::ALL[0], Destination::Overview);
-        assert_eq!(Destination::ALL[1..], Destination::BUTTONS);
+        // The overview, then the QML's eight in its order, with its labels.
         assert_eq!(
-            Destination::BUTTONS.map(Destination::label),
-            ["+ payment", "recurring", "import", "back up", "payments", "graph", "what if", "brief"]
+            Destination::ALL.map(Destination::label),
+            [
+                "overview",
+                "+ payment",
+                "recurring",
+                "import",
+                "back up",
+                "payments",
+                "graph",
+                "what if",
+                "brief",
+            ]
         );
     }
 
@@ -648,7 +598,7 @@ pub(crate) mod tests {
             };
             assert_eq!(panel.closes_to(), back, "{panel:?}");
         }
-        let (state, _) = over_a_stand_in(Nav::Toggles);
+        let (state, _) = over_a_stand_in();
         // Rules, "+ new", cancel: back at the rules, then at the overview.
         state.open(Panel::Rules);
         state.open(Panel::Series(SeriesFrom::Rules));
@@ -673,43 +623,97 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_button_opens_its_panel_and_the_lit_one_closes_to_the_overview() {
-        let (state, _) = over_a_stand_in(Nav::Toggles);
-        state.toggle(Destination::Payments);
-        assert_eq!(state.panel.get_untracked(), Panel::Payments);
-        // Another button: its panel takes the place of the one that showed.
-        state.toggle(Destination::Graph);
-        assert_eq!(state.panel.get_untracked(), Panel::Graph);
-        state.toggle(Destination::Graph);
-        assert_eq!(state.panel.get_untracked(), Panel::Overview);
-        // "recurring" is lit by the form too, and closes it to the
-        // overview, not to the rules (shell.qml:449-455).
-        state.open(Panel::Series(SeriesFrom::Rules));
-        state.toggle(Destination::Rules);
-        assert_eq!(state.panel.get_untracked(), Panel::Overview);
+    fn a_tab_shows_its_destinations_own_panel_from_any_panel() {
+        let (state, _) = over_a_stand_in();
+        // From every panel: the overview, a destination's own, and those
+        // that are reached from one.
+        for from in Panel::ALL {
+            for to in Destination::ALL {
+                state.open(from);
+                state.show(to);
+                assert_eq!(
+                    state.panel.get_untracked(),
+                    to.panel(),
+                    "{to:?} from {from:?}"
+                );
+            }
+        }
     }
 
     #[test]
-    fn going_to_a_destination_shows_its_panel_and_leaves_one_of_its_own_showing() {
-        let (state, _) = over_a_stand_in(Nav::Tabs);
-        state.show(Destination::Import);
-        assert_eq!(state.panel.get_untracked(), Panel::Import);
-        state.show(Destination::Import);
-        assert_eq!(state.panel.get_untracked(), Panel::Import);
-        state.open(Panel::Series(SeriesFrom::Rules));
-        state.show(Destination::Rules);
+    fn the_lit_tab_leads_back_from_the_panels_that_light_it_and_on_its_own_does_nothing() {
+        // The panels that light a tab whose own panel they are not: these
+        // four, and no other.
+        let lighting: Vec<Panel> = Panel::ALL
+            .into_iter()
+            .filter(|panel| panel.destination().panel() != *panel)
+            .collect();
         assert_eq!(
-            state.panel.get_untracked(),
-            Panel::Series(SeriesFrom::Rules),
-            "the form stays"
+            lighting,
+            [
+                Panel::Series(SeriesFrom::Rules),
+                Panel::Series(SeriesFrom::Scenario),
+                Panel::Currencies,
+                Panel::Danger,
+            ]
         );
-        state.show(Destination::Overview);
-        assert_eq!(state.panel.get_untracked(), Panel::Overview);
+        let (state, _) = over_a_stand_in();
+        // How many times the panel that shows has been set.
+        let changes = Rc::new(std::cell::Cell::new(0));
+        let counted = changes.clone();
+        let panel = state.panel;
+        effect(move || {
+            panel.get();
+            counted.set(counted.get() + 1);
+        });
+        for (from, lit, back) in [
+            // Reached from the overview, and back to it (shell.qml:927, :935).
+            (Panel::Currencies, Destination::Overview, Panel::Overview),
+            (Panel::Danger, Destination::Overview, Panel::Overview),
+            // The form for a new recurring payment lights "recurring",
+            // which leads to the rules, whichever way it was opened.
+            (
+                Panel::Series(SeriesFrom::Rules),
+                Destination::Rules,
+                Panel::Rules,
+            ),
+            (
+                Panel::Series(SeriesFrom::Scenario),
+                Destination::Rules,
+                Panel::Rules,
+            ),
+        ] {
+            state.open(from);
+            assert_eq!(state.lit(), lit, "{from:?}");
+            state.show(lit);
+            assert_eq!(state.panel.get_untracked(), back, "{from:?}");
+            assert_eq!(state.lit(), lit, "{from:?}: the same tab is chosen");
+        }
+        // That is where each goes back to when it is done with, but the
+        // form opened from a scenario, which goes back to the overview: its
+        // tab is "recurring", and a tab leads to its own panel.
+        for panel in lighting {
+            let same = panel.closes_to() == panel.destination().panel();
+            assert_eq!(
+                same,
+                panel != Panel::Series(SeriesFrom::Scenario),
+                "{panel:?}"
+            );
+        }
+        // On a destination's own panel its tab changes nothing: the panel
+        // is not set again.
+        for to in Destination::ALL {
+            state.open(to.panel());
+            let before = changes.get();
+            state.show(to);
+            assert_eq!(state.panel.get_untracked(), to.panel(), "{to:?}");
+            assert_eq!(changes.get(), before, "{to:?}");
+        }
     }
 
     #[test]
     fn a_refresh_is_the_qmls_six_requests_as_of_today() {
-        let (state, asked) = over_a_stand_in(Nav::Toggles);
+        let (state, asked) = over_a_stand_in();
         state.refresh();
         assert_eq!(methods(&asked), FIRST);
         let asked = asked.borrow();
@@ -733,7 +737,7 @@ pub(crate) mod tests {
 
     #[test]
     fn the_book_is_asked_as_the_window_opens_after_a_write_and_when_the_date_turns() {
-        let (state, asked) = over_a_stand_in(Nav::Toggles);
+        let (state, asked) = over_a_stand_in();
         state.follow_book();
         assert_eq!(methods(&asked), FIRST, "as it opens");
 
@@ -774,7 +778,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_request_that_fails_keeps_what_was_there() {
-        let state = AppState::new(Nav::Toggles, Some(crate::core::tests::book()), day(2026, 12, 5));
+        let state = AppState::new(Some(crate::core::tests::book()), day(2026, 12, 5));
         let fails = Rc::new(std::cell::Cell::new(false));
         let failing = fails.clone();
         state.attach(Core::local(state.core, move |method, _| {
@@ -802,7 +806,7 @@ pub(crate) mod tests {
 
     #[test]
     fn with_no_core_attached_every_call_fails_at_once() {
-        let state = AppState::new(Nav::Toggles, None, day(2026, 12, 5));
+        let state = AppState::new(None, day(2026, 12, 5));
         assert_eq!(state.book(), None);
         let heard = Rc::new(RefCell::new(Vec::new()));
         let kept = heard.clone();
@@ -836,15 +840,5 @@ pub(crate) mod tests {
                 "1 occurrence, 2 balances",
             ]
         );
-    }
-
-    #[test]
-    fn the_navigations_are_named_as_nav_takes_them() {
-        assert_eq!(Nav::default(), Nav::Toggles);
-        for (name, nav) in Nav::ALL {
-            assert_eq!(Nav::named(name), Some(nav));
-        }
-        assert_eq!(Nav::named("rail"), None);
-        assert_eq!(Nav::names(), "toggles, tabs, drawer");
     }
 }

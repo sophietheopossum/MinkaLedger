@@ -1,5 +1,5 @@
-//! The window and its frame: the header, the navigation and, under them,
-//! the panels, one showing at a time.
+//! The window and its frame: the header, the tabs and, under them, the
+//! panels, one showing at a time.
 //!
 //! The QML's `shell.qml` is a column with 14 around it and 12 between its
 //! parts (shell.qml:417-421): a header row with the app's name, the core's
@@ -7,35 +7,31 @@
 //! then the overview or a panel. This keeps those, and adds to the header
 //! what the QML never showed: which book is open.
 //!
-//! The header is three lines here. The first is the QML's row: the name,
-//! the navigation when it is the row of buttons, and "core up" or "core
-//! down". The second is the book's absolute path. The third is the error
-//! line, which takes no room while there is nothing to say: in the QML it
-//! stood in the row, between the name and the buttons, where a line as
-//! long as the core's "cannot open ..." has no room.
+//! The header is three lines here. The first is the QML's row but for its
+//! buttons: the name, and "core up" or "core down". The second is the
+//! book's absolute path. The third is the error line, which takes no room
+//! while there is nothing to say: in the QML it stood in the row, between
+//! the name and the buttons, where a line as long as the core's "cannot
+//! open ..." has no room.
+//!
+//! The QML's eight buttons are md3e's tabs here, under the header, with
+//! one more for the overview ([`tabs`]).
 //!
 //! No panel has anything in it yet but its title. The overview stands in
 //! with what the core answered to the window's first requests, so the
 //! window shows that it reads the book it names.
-//!
-//! The navigation is built three ways while Sophie picks one from their
-//! pictures (`state::Nav`), each in a function of its own: [`toggles`],
-//! [`tabs`] and [`drawer`]. Each is md3e's control in its compact size, and
-//! each marks the destination that shows as md3e marks it.
 //!
 //! Sizes are logical pixels. One that is the QML's has its line in
 //! `shell.qml`.
 
 use crate::core::{Core, State, Status};
 use crate::rail::{BookPath, Rail};
-use crate::state::{AppState, Destination, Nav, Panel};
+use crate::state::{AppState, Destination, Panel};
 use crate::theme::*;
 use crate::today::{self, AsOf, Clock, iso};
 use anti_webui::prelude::*;
-use anti_webui_md3e::components::{
-    ButtonSize, ButtonStyle, DrawerItemStyle, TabsStyle, styled_drawer_item, styled_tabs,
-    styled_toggle_button, tab, vertical_divider,
-};
+use anti_webui_md3e::components::{TabsStyle, styled_tabs, tab};
+use anti_webui_md3e::typography::TextStyle;
 use std::ffi::OsString;
 use std::rc::Rc;
 
@@ -72,19 +68,15 @@ const PANEL_GAP: f32 = 8.0;
 /// The corners of a panel's box (modules/PaymentsPanel.qml:36).
 const PANEL_RADIUS: f32 = 8.0;
 
-/// The drawer's items are this wide, and this far apart, as MinkaConf's
-/// are apart. The longest label is 63 wide at md3e's compact 13 px, after
-/// 12 and before 16, which leaves it 33 to spare.
-const DRAWER_ITEM_W: f32 = 124.0;
-const DRAWER_GAP: f32 = 4.0;
+/// What md3e keeps either side of a tab's label (anti-webui-md3e's
+/// components/tabs.rs:288).
+const TAB_SIDE: f32 = 16.0;
 
 /// What the window is opened with.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Opening {
     /// The book the rail gave, or none.
     pub rail: Rail,
-    /// Where the navigation is.
-    pub nav: Nav,
     /// `$MINKA_LEDGER_BIN`: another core to run, if it is set.
     pub bin: Option<OsString>,
 }
@@ -94,14 +86,14 @@ pub struct Opening {
 /// end of its stdin and exits by itself. The error is the toolkit's: no
 /// compositor to open a window on, or no GPU to draw with.
 pub fn open(opening: Opening) -> Result<(), String> {
-    let Opening { rail, nav, bin } = opening;
+    let Opening { rail, bin } = opening;
     App::new()
         .title(TITLE)
         .app_id(APP_ID)
         .size(WIDTH, HEIGHT)
         .run(move || {
             let start = move |status, book: &BookPath| Core::start(status, book, bin);
-            window(rail, nav, Rc::new(today::local), start).1
+            window(rail, Rc::new(today::local), start).1
         })
         .map_err(|e| format!("the window could not run: {e}"))
 }
@@ -115,7 +107,6 @@ pub fn open(opening: Opening) -> Result<(), String> {
 /// asked: the window is the page that says no book was named.
 fn window(
     rail: Rail,
-    nav: Nav,
     clock: Clock,
     start: impl FnOnce(Status, &BookPath) -> Rc<Core>,
 ) -> (AppState, Div) {
@@ -124,7 +115,7 @@ fn window(
         Rail::Book(book) => Some(book),
         Rail::Refused => None,
     };
-    let state = AppState::new(nav, book.clone(), clock());
+    let state = AppState::new(book.clone(), clock());
     if let Some(book) = &book {
         state.attach(start(state.core, book));
         state.follow_book();
@@ -151,33 +142,17 @@ pub fn root(state: AppState) -> Div {
         .line_height(LineHeight::Normal)
         .select_none();
     if state.book().is_none() {
-        return frame.child(header(state, None)).child(refusal());
+        return frame.child(header(state)).child(refusal());
     }
-    match state.nav {
-        Nav::Toggles => frame
-            .child(header(state, Some(toggles(state))))
-            .child(panels(state)),
-        Nav::Tabs => frame
-            .child(header(state, None))
-            .child(tabs(state))
-            .child(panels(state)),
-        Nav::Drawer => frame.child(header(state, None)).child(
-            div()
-                .flex_1()
-                .min_h(0.0_f32)
-                .flex()
-                .flex_row()
-                .gap(GAP)
-                .child(drawer(state))
-                .child(panels(state)),
-        ),
-    }
+    frame
+        .child(header(state))
+        .child(tabs(state))
+        .child(panels(state))
 }
 
-/// The header: the app's name and whether the core runs, with `buttons`
-/// between them when the navigation is the row of buttons; under them the
+/// The header: the app's name and whether the core runs; under them the
 /// book that is open; and under that the error line, while there is one.
-fn header(state: AppState, buttons: Option<Div>) -> Div {
+fn header(state: AppState) -> Div {
     div()
         .flex_none()
         .flex()
@@ -196,7 +171,6 @@ fn header(state: AppState, buttons: Option<Div>) -> Div {
                 .child(ui_text(TITLE, FONT_SIZE + 4.0, TEXT).flex_none())
                 // What takes the room between (shell.qml:431).
                 .child(div().flex_1())
-                .children(buttons)
                 .child(core_state(state.core)),
         )
         .child(book_line(state.book()))
@@ -278,36 +252,35 @@ fn error_line(core: Status) -> Div {
         .child(small_mono(move || error.get(), RED))
 }
 
-/// Candidate `toggles`: the QML's arrangement, a row of buttons in the
-/// header (shell.qml:439-517), each md3e's tonal toggle button in its
-/// smallest compact size, 28 high. A button opens its panel, and the one
-/// that is lit closes what shows. The lit one is filled `red` with a
-/// `ground` label; the others are `line` with a `text` label.
+/// md3e's tabs under the header, 36 high in the compact size: one for the
+/// overview and one for each of the QML's eight buttons, in its order
+/// (shell.qml:439-517). The tab that shows has a `red` label and a `red`
+/// bar under it: md3e's tabs have no fill.
 ///
 /// What the QML's buttons did otherwise: the lit one read "Close" in place
 /// of its name (shell.qml:440), and "+ payment" was filled `purpleDim`
-/// while closed, as the one primary button (shell.qml:441). Here the fill
-/// says which is open and every label stays its name.
-fn toggles(state: AppState) -> Div {
-    div()
-        .flex_none()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(HEADER_ROW_GAP)
-        .children(Destination::BUTTONS.map(|to| {
-            styled_toggle_button(
-                to.label(),
-                Binding::new(move || state.lit() == to, move |_| state.toggle(to)),
-                ButtonStyle::tonal().size(ButtonSize::ExtraSmall),
-            )
-        }))
-}
-
-/// Candidate `tabs`: md3e's tabs under the header, 36 high in the compact
-/// size, one for the overview and one for each of the QML's eight, all of
-/// one width. The tab that shows has a `red` label and a `red` bar under
-/// it: md3e's tabs have no fill.
+/// while closed, as the one primary button (shell.qml:441). Here every
+/// label stays its name, and none is marked apart.
+///
+/// A click on a tab shows its destination's own panel
+/// ([`AppState::show`]). md3e hands the window every click on a tab, one
+/// on the tab that is chosen already included: the tab sets the binding to
+/// its index whatever the binding holds (anti-webui-widgets'
+/// structure.rs:82-86, `TabsState::tab`), and a binding of two functions
+/// hands every value it is set to to its setter (anti-webui-core's
+/// reactive.rs:671-676). So the lit tab leads back from a panel that
+/// lights it, and on its own panel changes nothing. md3e's Home and End
+/// keys set the binding the same way, so Home with the overview's tab
+/// chosen leads back to the overview too.
+///
+/// While the strip has room for nine tabs of one width, each with its
+/// label and md3e's 16 either side ([`fixed_tabs_need`]), they share it
+/// equally, as at the window's first size. In a narrower window they
+/// would squeeze their labels together, so there md3e's scrollable tabs
+/// take their place: each as wide as its label needs, in a row that
+/// scrolls to the chosen tab. The strip is as wide as the window inside
+/// its margins, whichever of the two it holds, so the width the choice is
+/// made by does not move when it is made.
 fn tabs(state: AppState) -> Div {
     let index = move || {
         let lit = state.lit();
@@ -316,42 +289,51 @@ fn tabs(state: AppState) -> Div {
             .position(|to| *to == lit)
             .unwrap_or(0)
     };
-    styled_tabs(
-        Destination::ALL.map(|to| tab(to.label())).to_vec(),
-        Binding::new(index, move |at: usize| {
-            if let Some(to) = Destination::ALL.get(at) {
-                state.show(*to);
-            }
-        }),
-        TabsStyle::primary(),
-    )
-}
-
-/// Candidate `drawer`: a column on the left, as MinkaConf has, of md3e's
-/// drawer items in their compact size, 36 high, for the overview and each
-/// of the QML's eight, with md3e's line down its right side. The one that
-/// shows is filled `red` with a `ground` label; the others' labels are
-/// `textMuted`.
-fn drawer(state: AppState) -> Div {
+    let go = move |at: usize| {
+        if let Some(to) = Destination::ALL.get(at) {
+            state.show(*to);
+        }
+    };
+    // How wide the strip is, once it has been laid out. Until then the
+    // tabs are the ones of one width, which the window's first size has
+    // room for.
+    let room = signal(None::<f32>);
+    let scrolls = memo(move || room.get().is_some_and(|room| room < fixed_tabs_need()));
     div()
         .flex_none()
         .flex()
-        .flex_row()
-        .gap(GAP)
-        .child(
-            div()
-                .w(DRAWER_ITEM_W)
-                .flex_none()
-                .flex()
-                .flex_col()
-                .gap(DRAWER_GAP)
-                .whitespace_nowrap()
-                .children(Destination::ALL.map(|to| {
-                    styled_drawer_item(to.label(), move || state.lit() == to, DrawerItemStyle::new())
-                        .on_click(move |_| state.show(to))
-                })),
-        )
-        .child(vertical_divider())
+        .flex_col()
+        .on_resized(move |width, _| room.set_if_changed(Some(width)))
+        .child(dyn_view(move || {
+            let style = if scrolls.get() {
+                TabsStyle::primary().scrollable()
+            } else {
+                TabsStyle::primary()
+            };
+            // Built untracked, so that the tabs are built again only when
+            // the choice between the two changes, whatever building them
+            // reads.
+            untrack(|| {
+                styled_tabs(
+                    Destination::ALL.map(|to| tab(to.label())).to_vec(),
+                    Binding::new(index, go),
+                    style,
+                )
+            })
+        }))
+}
+
+/// How wide nine tabs of one width have to be so that none squeezes its
+/// label: nine times the widest label, with md3e's 16 either side of it.
+/// The labels are measured in the style md3e sets them in at the compact
+/// size (tabs.rs:229-233), each to the whole pixel above.
+fn fixed_tabs_need() -> f32 {
+    let style = TextStyle::COMPACT_LABEL.apply(Style::default());
+    let widest = Destination::ALL
+        .iter()
+        .map(|to| svg::measure_text(to.label(), &style).0.ceil())
+        .fold(0.0, f32::max);
+    Destination::ALL.len() as f32 * (widest + 2.0 * TAB_SIDE)
 }
 
 /// Under the header: every panel, each as big as this, one showing. They
@@ -565,11 +547,16 @@ pub(crate) mod tests {
         }
 
         /// The window at its first size over a stand-in core that answers
-        /// at once, with the navigation `nav`.
-        pub(crate) fn over_a_stand_in(nav: Nav, scale: f64) -> Open {
-            Open::built(scale, WIDTH, HEIGHT, move || {
+        /// at once.
+        pub(crate) fn over_a_stand_in(scale: f64) -> Open {
+            Open::over_a_stand_in_at(scale, WIDTH)
+        }
+
+        /// The same in a window `width` logical pixels wide.
+        pub(crate) fn over_a_stand_in_at(scale: f64, width: i32) -> Open {
+            Open::built(scale, width, HEIGHT, move || {
                 install();
-                let (state, _) = over_a_stand_in(nav);
+                let (state, _) = over_a_stand_in();
                 state.follow_book();
                 (state, root(state))
             })
@@ -606,25 +593,6 @@ pub(crate) mod tests {
                 .collect();
             assert_eq!(found.len(), 1, "{line:?} shows {} times", found.len());
             found[0]
-        }
-
-        /// The box a text that says `line` is the label of: what it is
-        /// directly in.
-        pub(crate) fn control(&mut self, line: &str) -> RectI {
-            self.ui.update();
-            with_doc(|d| {
-                let label = d
-                    .nodes
-                    .iter()
-                    .find(|(_, node)| {
-                        node.visible
-                            && matches!(&node.kind, NodeKind::Text(text) if text.text == line)
-                    })
-                    .map(|(id, _)| id)
-                    .expect("the label");
-                let parent = d.nodes[label].parent.expect("it is in something");
-                d.window_rect(parent).expect("laid out")
-            })
         }
 
         /// Clicks the middle of `rect`, which is in physical pixels.
@@ -751,11 +719,15 @@ pub(crate) mod tests {
         widest - narrowest
     }
 
+    /// How high md3e's tabs are in the compact size (anti-webui-md3e's
+    /// components/tabs.rs:84-89).
+    const TABS_H: i32 = 36;
+
     /// The window with no book named, `width` logical pixels wide.
     fn refused(scale: f64, width: i32) -> Open {
         let clock = Hand::at(day(2026, 12, 5)).clock();
         Open::built(scale, width, HEIGHT, move || {
-            window(Rail::Refused, Nav::Toggles, clock, |_, _| {
+            window(Rail::Refused, clock, |_, _| {
                 panic!("a core would have been started")
             })
         })
@@ -779,7 +751,7 @@ pub(crate) mod tests {
         let hand = Hand::at(day(2026, 12, 5));
         let clock = hand.clock();
         let mut o = Open::built(1.0, WIDTH, HEIGHT, move || {
-            window(Rail::Refused, Nav::Toggles, clock, |_, _| {
+            window(Rail::Refused, clock, |_, _| {
                 panic!("a core would have been started")
             })
         });
@@ -834,7 +806,7 @@ pub(crate) mod tests {
         let hand = Hand::at(day(2026, 12, 5));
         let clock = hand.clock();
         let mut o = Open::built(1.0, WIDTH, HEIGHT, move || {
-            window(Rail::Book(book()), Nav::Toggles, clock, move |status, book| {
+            window(Rail::Book(book()), clock, move |status, book| {
                 Core::start_from(status, book, program)
             })
         });
@@ -875,7 +847,7 @@ pub(crate) mod tests {
 
     #[test]
     fn the_header_is_the_name_the_book_and_the_cores_state() {
-        let mut o = Open::over_a_stand_in(Nav::Toggles, 1.0);
+        let mut o = Open::over_a_stand_in(1.0);
         // The name starts at the margin, and the state ends at the other.
         let name = o.text(TITLE);
         assert_eq!(name.x, MARGIN as i32);
@@ -890,11 +862,14 @@ pub(crate) mod tests {
         let file = o.text("/book.db");
         assert_eq!(directory.y, label.y);
         assert_eq!(file.x, directory.x + directory.width, "the name follows");
-        // No error, so its line takes no room: the panel starts a gap
-        // under the book's line.
+        // No error, so its line takes no room: the tabs start a gap under
+        // the book's line, and the panel a gap under them.
         let title = o.text("OVERVIEW");
         let book_end = label.y + label.height;
-        assert_eq!(title.y, book_end + GAP as i32 + 1 + PANEL_MARGIN as i32);
+        assert_eq!(
+            title.y,
+            book_end + GAP as i32 + TABS_H + GAP as i32 + 1 + PANEL_MARGIN as i32
+        );
         // In the tokens: the name `text`, the state `textFaint`, the path
         // `textMuted`.
         assert_eq!(o.drawn_in(name), token(TEXT));
@@ -904,7 +879,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_refusal_and_the_cores_end_show_in_the_header_in_red() {
-        let mut o = Open::over_a_stand_in(Nav::Toggles, 1.0);
+        let mut o = Open::over_a_stand_in(1.0);
         let before = o.text("OVERVIEW").y;
         // A refused write: the header says why, and the panel is a line
         // lower.
@@ -947,8 +922,7 @@ pub(crate) mod tests {
         let view = move || {
             install();
             let path = BookPath::of(Path::new(deep), || unreachable!()).unwrap();
-            // The drawer, so the header's first line is short at any width.
-            let state = AppState::new(Nav::Drawer, Some(path), day(2026, 12, 5));
+            let state = AppState::new(Some(path), day(2026, 12, 5));
             (state, root(state))
         };
         // Wide enough: all of it shows, uncut.
@@ -989,7 +963,7 @@ pub(crate) mod tests {
 
     #[test]
     fn each_panel_shows_its_title_and_no_other() {
-        let mut o = Open::over_a_stand_in(Nav::Toggles, 1.0);
+        let mut o = Open::over_a_stand_in(1.0);
         for panel in Panel::ALL {
             o.state.open(panel);
             let shown = o.texts();
@@ -1023,101 +997,8 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_toggles_are_the_qmls_eight_buttons_and_the_lit_one_closes() {
-        let mut o = Open::over_a_stand_in(Nav::Toggles, 1.0);
-        // Eight, in the QML's order from left to right, in the header's
-        // first line, each md3e's smallest compact button.
-        let mut at = 0;
-        for to in Destination::BUTTONS {
-            let button = o.control(to.label());
-            assert_eq!(button.height, 28, "{}", to.label());
-            assert!(button.x >= at, "{} is after the one before", to.label());
-            assert!(button.y >= MARGIN as i32 && button.y + 28 <= (MARGIN + HEADER_ROW_H) as i32);
-            at = button.x + button.width;
-        }
-        assert!(!o.says("overview"), "the overview has no button");
-        // They end before the core's state, inside the window.
-        let state = o.text("core up");
-        assert_eq!(at + HEADER_ROW_GAP as i32, state.x);
-        // None is lit over the overview: every label is `text`.
-        for to in Destination::BUTTONS {
-            let label = o.text(to.label());
-            assert_eq!(o.drawn_in(label), token(TEXT), "{}", to.label());
-        }
-
-        // A click opens the panel and lights the button: its label is
-        // `ground`, on `red`.
-        let graph = o.control("graph");
-        o.click(graph);
-        assert_eq!(o.state.panel.get_untracked(), Panel::Graph);
-        assert!(o.says("GRAPH"));
-        let label = o.text("graph");
-        assert_eq!(o.drawn_in(label), token(GROUND));
-        let label = o.text("payments");
-        assert_eq!(o.drawn_in(label), token(TEXT));
-        // Another button: its panel takes the place.
-        let payments = o.control("payments");
-        o.click(payments);
-        assert_eq!(o.state.panel.get_untracked(), Panel::Payments);
-        let label = o.text("graph");
-        assert_eq!(o.drawn_in(label), token(TEXT));
-        // The lit one closes it.
-        let payments = o.control("payments");
-        o.click(payments);
-        assert_eq!(o.state.panel.get_untracked(), Panel::Overview);
-        // "recurring" is lit by the form for a new rule as well.
-        o.state.open(Panel::Series(SeriesFrom::Rules));
-        let label = o.text("recurring");
-        assert_eq!(o.drawn_in(label), token(GROUND));
-    }
-
-    #[test]
-    fn a_lit_toggle_is_filled_red_and_the_others_line() {
-        // What each of the eight buttons is filled with, in a settled
-        // frame: the colour of the one box that is where the button is.
-        fn fills(o: &mut Open) -> Vec<(Destination, Color)> {
-            let scene = o.settled();
-            Destination::BUTTONS
-                .into_iter()
-                .map(|to| {
-                    let button = o.control(to.label());
-                    let filled: Vec<Quad> = quads(&scene)
-                        .into_iter()
-                        .filter(|q| q.rect == button)
-                        .collect();
-                    assert_eq!(filled.len(), 1, "{}: {filled:?}", to.label());
-                    (to, filled[0].background)
-                })
-                .collect()
-        }
-        let lit_is = |o: &mut Open, lit: Option<Destination>| {
-            for (to, fill) in fills(o) {
-                let wanted = if Some(to) == lit { RED } else { LINE };
-                assert_eq!(fill, token(wanted), "{} while {lit:?} is lit", to.label());
-            }
-        };
-        let mut o = Open::over_a_stand_in(Nav::Toggles, 1.0);
-        // Over the overview none is lit: each is `line`.
-        lit_is(&mut o, None);
-        // The one whose panel shows is `red`, and only that one.
-        let graph = o.control("graph");
-        o.click(graph);
-        lit_is(&mut o, Some(Destination::Graph));
-        let payments = o.control("payments");
-        o.click(payments);
-        lit_is(&mut o, Some(Destination::Payments));
-        // The form for a new rule lights "recurring".
-        o.state.open(Panel::Series(SeriesFrom::Rules));
-        lit_is(&mut o, Some(Destination::Rules));
-        // Closed by its own button, none is lit again.
-        let recurring = o.control("recurring");
-        o.click(recurring);
-        lit_is(&mut o, None);
-    }
-
-    #[test]
     fn what_is_monospace_in_the_qml_is_monospace_here_and_the_rest_is_roboto_flex() {
-        let mut o = Open::over_a_stand_in(Nav::Toggles, 1.0);
+        let mut o = Open::over_a_stand_in(1.0);
         // A refused write, so the header's error line shows.
         let error = "Opening balances is the book's own name";
         o.state.write(
@@ -1134,8 +1015,8 @@ pub(crate) mod tests {
         // The two fonts, each from a text long enough to tell by how its
         // letters are set. In monospace every letter is as wide as the
         // next (positions are not rounded, so the steps differ by a hair).
-        // The label of an md3e button is md3e's own Roboto Flex, whose
-        // letters differ by pixels.
+        // The label of an md3e tab is md3e's own Roboto Flex, whose letters
+        // differ by pixels.
         let mono = run_of(&mut o, "core up");
         assert!(spread(&mono) < 0.05, "{}", spread(&mono));
         let flex = run_of(&mut o, "+ payment");
@@ -1164,10 +1045,12 @@ pub(crate) mod tests {
             assert!(spread(&run) < 0.05, "{line:?}: {}", spread(&run));
         }
         // Roboto Flex: the name, 17 px (shell.qml:425-430), a panel's title,
-        // 11 px (modules/EntryForm.qml:334-339), and every button's label.
+        // 11 px (modules/EntryForm.qml:334-339), and every tab's label, in
+        // md3e's compact label style, 13 px (anti-webui-md3e's
+        // typography.rs:35).
         for (line, size) in [(TITLE, 17.0), ("OVERVIEW", 11.0)]
             .into_iter()
-            .chain(Destination::BUTTONS.map(|to| (to.label(), 12.0)))
+            .chain(Destination::ALL.map(|to| (to.label(), 13.0)))
         {
             let run = run_of(&mut o, line);
             assert!(run.font == flex.font, "{line:?} is not in Roboto Flex");
@@ -1264,7 +1147,7 @@ pub(crate) mod tests {
 
     #[test]
     fn the_tabs_are_the_overview_and_the_eight_and_the_one_that_shows_is_red() {
-        let mut o = Open::over_a_stand_in(Nav::Tabs, 1.0);
+        let mut o = Open::over_a_stand_in(1.0);
         // Nine of one width across the window inside its margins, under
         // the header.
         let book = o.text("book");
@@ -1334,75 +1217,16 @@ pub(crate) mod tests {
         assert_eq!(o.state.panel.get_untracked(), Panel::Overview);
     }
 
-    #[test]
-    fn the_drawer_is_the_overview_and_the_eight_down_the_left_and_the_one_that_shows_is_filled_red() {
-        let mut o = Open::over_a_stand_in(Nav::Drawer, 1.0);
-        // Nine items, 36 high and 4 apart, from the margin, under the
-        // header.
-        let book = o.text("book");
-        let top = book.y + book.height + GAP as i32;
-        for (i, to) in Destination::ALL.into_iter().enumerate() {
-            let item = o.control(to.label());
-            assert_eq!(
-                item,
-                RectI::new(MARGIN as i32, top + i as i32 * 40, DRAWER_ITEM_W as i32, 36),
-                "{}",
-                to.label()
-            );
-        }
-        // The overview shows: its item is filled `red`, its label `ground`.
-        let scene = o.settled();
-        let lit: Vec<RectI> = of(&scene, RED).into_iter().filter(|r| r.height == 36).collect();
-        assert_eq!(lit, [o.control("overview")]);
-        let label = o.text("overview");
-        assert_eq!(o.drawn_in(label), token(GROUND));
-        let label = o.text("graph");
-        assert_eq!(o.drawn_in(label), token(TEXT_MUTED));
-        // A click on an item shows its panel, right of the column.
-        let graph = o.control("graph");
-        o.click(graph);
-        assert_eq!(o.state.panel.get_untracked(), Panel::Graph);
-        let title = o.text("GRAPH");
-        assert!(title.x > MARGIN as i32 + DRAWER_ITEM_W as i32 + 2 * GAP as i32);
-        let scene = o.settled();
-        let lit: Vec<RectI> = of(&scene, RED).into_iter().filter(|r| r.height == 36).collect();
-        assert_eq!(lit, [o.control("graph")]);
-        let overview = o.control("overview");
-        o.click(overview);
-        assert_eq!(o.state.panel.get_untracked(), Panel::Overview);
-    }
-
-    /// What each navigation takes of the window at its first size, at
-    /// scales 1 and 1.25: every destination is there and inside the
-    /// window. The numbers are printed for whoever runs this test with
+    /// What the tabs take of the window at its first size, at scales 1 and
+    /// 1.25: nine of one width, each wider than its label with md3e's 16
+    /// either side. The numbers are printed for whoever runs this test with
     /// `--nocapture`.
     #[test]
-    fn every_navigation_fits_the_window_at_its_first_size() {
+    fn the_tabs_fit_the_window_at_its_first_size() {
         for scale in [1.0, 1.25] {
             let edge = (WIDTH as f64 * scale).round() as i32;
             let margin = (MARGIN as f64 * scale).round() as i32;
-
-            let mut o = Open::over_a_stand_in(Nav::Toggles, scale);
-            let first = o.control("+ payment");
-            let last = o.control("brief");
-            let state = o.text("core up");
-            let name = o.text(TITLE);
-            let row = last.x + last.width - first.x;
-            let spare = first.x - (name.x + name.width);
-            assert!(spare > 0, "the buttons do not reach the name: {spare}");
-            assert!(state.x + state.width <= edge - margin + 1);
-            let panel_top = o.text("OVERVIEW").y;
-            println!(
-                "toggles at {scale}: row {:.1} wide ({:.1} to {:.1} of {WIDTH}), {:.1} spare \
-                 after the name, first panel title at {:.1}",
-                o.logical(row),
-                o.logical(first.x),
-                o.logical(last.x + last.width),
-                o.logical(spare),
-                o.logical(panel_top),
-            );
-
-            let mut o = Open::over_a_stand_in(Nav::Tabs, scale);
+            let mut o = Open::over_a_stand_in(scale);
             let tab_width = (edge - 2 * margin) as f64 / 9.0;
             let mut tightest = f64::MAX;
             for to in Destination::ALL {
@@ -1416,6 +1240,7 @@ pub(crate) mod tests {
                 // is room for them.
                 tightest = tightest.min(tab_width - label.width as f64 - 32.0 * scale);
             }
+            assert!(tightest >= 0.0, "at {scale}: {tightest}");
             let panel_top = o.text("OVERVIEW").y;
             println!(
                 "tabs at {scale}: nine tabs of {:.1}, the tightest label has {:.1} to spare \
@@ -1424,28 +1249,202 @@ pub(crate) mod tests {
                 tightest / scale,
                 o.logical(panel_top),
             );
+        }
+    }
 
-            let mut o = Open::over_a_stand_in(Nav::Drawer, scale);
-            let last = o.control("brief");
-            let mut tightest = f64::MAX;
-            for to in Destination::ALL {
-                let (item, label) = (o.control(to.label()), o.text(to.label()));
-                // md3e's compact item ends 16 after its label.
-                let room = (item.x + item.width - label.x - label.width) as f64 - 16.0 * scale;
-                assert!(room >= 0.0, "{} does not fit its item: {room}", to.label());
-                tightest = tightest.min(room);
+    /// The panels that light a tab whose own panel they are not, each with
+    /// the tab it lights and that tab's own panel.
+    const LIGHTING: [(Panel, Destination, Panel); 4] = [
+        // Reached from the overview, and back to it (shell.qml:927, :935).
+        (Panel::Currencies, Destination::Overview, Panel::Overview),
+        (Panel::Danger, Destination::Overview, Panel::Overview),
+        // The form for a new recurring payment, whichever way it was
+        // opened (shell.qml:448).
+        (
+            Panel::Series(SeriesFrom::Rules),
+            Destination::Rules,
+            Panel::Rules,
+        ),
+        (
+            Panel::Series(SeriesFrom::Scenario),
+            Destination::Rules,
+            Panel::Rules,
+        ),
+    ];
+
+    #[test]
+    fn a_click_on_the_lit_tab_leads_back_from_a_panel_that_lights_it_and_on_its_own_does_nothing() {
+        let mut o = Open::over_a_stand_in(1.0);
+        // How many times the panel that shows has been set.
+        let changes = Rc::new(Cell::new(0));
+        let counted = changes.clone();
+        let panel = o.state.panel;
+        effect(move || {
+            panel.get();
+            counted.set(counted.get() + 1);
+        });
+        for (from, lit, back) in LIGHTING {
+            o.state.open(from);
+            assert!(o.says(from.title()), "{from:?}");
+            // The tab it lights is the chosen one, in red.
+            let label = o.text(lit.label());
+            assert_eq!(o.drawn_in(label), token(RED), "{from:?}");
+            // A click on it: the tab's own panel, and the same tab chosen.
+            o.click(label);
+            assert_eq!(o.state.panel.get_untracked(), back, "{from:?}");
+            assert!(o.says(back.title()), "{from:?}");
+            assert!(!o.says(from.title()), "{from:?}");
+            let label = o.text(lit.label());
+            assert_eq!(o.drawn_in(label), token(RED), "{from:?}");
+            // Again, on its own panel: the panel is not set again.
+            let before = changes.get();
+            o.click(label);
+            assert_eq!(o.state.panel.get_untracked(), back, "{from:?}");
+            assert_eq!(changes.get(), before, "{from:?}");
+        }
+        // The same on the own panel of every destination.
+        for to in Destination::ALL {
+            o.state.open(to.panel());
+            let before = changes.get();
+            let label = o.text(to.label());
+            o.click(label);
+            assert_eq!(o.state.panel.get_untracked(), to.panel(), "{to:?}");
+            assert_eq!(changes.get(), before, "{to:?}");
+        }
+    }
+
+    /// Where the labels of the tabs are, left to right, with the runs of
+    /// text that start in each, in a settled frame.
+    fn labels(o: &mut Open) -> Vec<(RectI, Vec<GlyphRun>)> {
+        let scene = o.settled();
+        Destination::ALL
+            .into_iter()
+            .map(|to| {
+                let at = o.text(to.label());
+                (at, runs_in(&scene, at))
+            })
+            .collect()
+    }
+
+    /// Whether the labels are each as wide and as high as `whole` has
+    /// them, one run each with as many glyphs and no other label's run
+    /// starting in it, and each at least md3e's 16 and 16 from the one
+    /// before: whole, and not squeezed together. Why not, if not.
+    fn uncut(
+        labels: &[(RectI, Vec<GlyphRun>)],
+        whole: &[(RectI, Vec<GlyphRun>)],
+    ) -> Result<(), String> {
+        let glyphs =
+            |runs: &[GlyphRun]| runs.iter().map(|run| run.glyphs.len()).collect::<Vec<_>>();
+        let mut end = None;
+        for (to, ((at, runs), (first, wanted))) in
+            Destination::ALL.into_iter().zip(labels.iter().zip(whole))
+        {
+            let label = to.label();
+            if (at.width, at.height) != (first.width, first.height) {
+                return Err(format!("{label} is {at:?}, not as {first:?}"));
             }
-            let title = o.text("OVERVIEW");
-            assert!(last.y + last.height <= (HEIGHT as f64 * scale) as i32 - margin);
-            println!(
-                "drawer at {scale}: items {:.1} wide ending {:.1} down of {HEIGHT}, the \
-                 tightest label has {:.1} to spare, first panel title at x {:.1} y {:.1}",
-                o.logical(last.width),
-                o.logical(last.y + last.height),
-                tightest / scale,
-                o.logical(title.x),
-                o.logical(title.y),
-            );
+            if glyphs(runs) != glyphs(wanted) {
+                return Err(format!(
+                    "{label} is runs of {:?}, not {:?}",
+                    glyphs(runs),
+                    glyphs(wanted)
+                ));
+            }
+            if let Some(end) = end
+                && at.x - end < 2 * TAB_SIDE as i32
+            {
+                return Err(format!(
+                    "{label} at {at:?} is {} after the label before",
+                    at.x - end
+                ));
+            }
+            end = Some(at.x + at.width);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn in_a_window_too_narrow_for_tabs_of_one_width_the_tabs_scroll_and_keep_their_labels_whole() {
+        // At the first size each label is one run, with its room.
+        let mut wide = Open::over_a_stand_in(1.0);
+        let whole = labels(&mut wide);
+        assert!(whole.iter().all(|(_, runs)| runs.len() == 1));
+        assert_eq!(uncut(&whole, &whole), Ok(()));
+        for width in [700, 500] {
+            let mut o = Open::over_a_stand_in_at(1.0, width);
+            let strip = (MARGIN as i32, width - MARGIN as i32);
+            // Each tab chosen in turn, from the first to the last and back.
+            for chosen in Destination::ALL
+                .into_iter()
+                .chain(Destination::ALL.into_iter().rev())
+            {
+                o.state.show(chosen);
+                let place = format!("{width} wide, {chosen:?} chosen");
+                let now = labels(&mut o);
+                assert_eq!(uncut(&now, &whole), Ok(()), "{place}");
+                // The chosen tab is in view: its label, and the bar under
+                // it, inside the strip.
+                let label = o.text(chosen.label());
+                assert!(
+                    label.x >= strip.0 && label.x + label.width <= strip.1,
+                    "{place}: {label:?}"
+                );
+                let scene = o.settled();
+                let bars: Vec<RectI> = of(&scene, RED)
+                    .into_iter()
+                    .filter(|r| r.height == 3)
+                    .collect();
+                assert_eq!(bars.len(), 1, "{place}: {bars:?}");
+                assert!(
+                    bars[0].x >= strip.0 && bars[0].x + bars[0].width <= strip.1,
+                    "{place}: {bars:?}"
+                );
+                let middle = |rect: RectI| rect.x + rect.width / 2;
+                assert!(
+                    (middle(bars[0]) - middle(label)).abs() <= 2,
+                    "{place}: {bars:?} is not under {label:?}"
+                );
+                assert_eq!(o.drawn_in(label), token(RED), "{place}");
+            }
+            // A click on a tab in view shows its panel: the overview's is
+            // chosen now, and the next tab is beside it.
+            let entry = o.text("+ payment");
+            o.click(entry);
+            assert_eq!(o.state.panel.get_untracked(), Panel::Entry, "{width}");
+        }
+    }
+
+    #[test]
+    fn the_tabs_are_of_one_width_while_the_strip_has_room_for_them_and_scroll_in_less() {
+        let mut o = Open::over_a_stand_in(1.0);
+        let need = fixed_tabs_need();
+        // Nine times the widest label, "+ payment", with md3e's 16 either
+        // side of it.
+        let widest = o.text("+ payment").width as f32;
+        assert!(
+            (9.0 * (widest + 2.0 * TAB_SIDE)..=9.0 * (widest + 1.0 + 2.0 * TAB_SIDE))
+                .contains(&need),
+            "{need} for {widest}"
+        );
+        let whole = labels(&mut o);
+        // The narrowest window they have room in, and a pixel narrower.
+        let fits = need.ceil() as i32 + 2 * MARGIN as i32;
+        for (width, one_width) in [(WIDTH, true), (fits, true), (fits - 1, false)] {
+            let mut o = Open::over_a_stand_in_at(1.0, width);
+            let now = labels(&mut o);
+            assert_eq!(uncut(&now, &whole), Ok(()), "{width}");
+            // Tabs of one width have each label in the middle of its ninth
+            // of the strip, from the margin; the scrolling ones start 52
+            // in (tabs.rs:14).
+            let strip = width - 2 * MARGIN as i32;
+            let even = now.iter().enumerate().all(|(i, (at, _))| {
+                let middle = at.x + at.width / 2;
+                let ninth = MARGIN as i32 + (2 * i as i32 + 1) * strip / 18;
+                (middle - ninth).abs() <= 2
+            });
+            let middles: Vec<i32> = now.iter().map(|(at, _)| at.x + at.width / 2).collect();
+            assert_eq!(even, one_width, "{width} wide: {middles:?}");
         }
     }
 }

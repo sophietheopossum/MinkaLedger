@@ -23,7 +23,7 @@ use crate::frame::{self, Opening};
 use crate::instance;
 use crate::rail::{self, Rail, World};
 use crate::shot::{self, SCALES, Shot, View};
-use crate::state::{Nav, Panel};
+use crate::state::Panel;
 use crate::today;
 use chrono::NaiveDate;
 use minka_instance::Claim;
@@ -33,8 +33,8 @@ use std::path::PathBuf;
 
 /// The usage text, but for the panels' names: [`usage`] is the whole of it.
 const USAGE: &str = "\
-usage: minkaledger [--db <file> | --default-book] [--nav <kind>]
-       minkaledger --shot <view> <file.png> [--scale <n>] [--nav <kind>]
+usage: minkaledger [--db <file> | --default-book]
+       minkaledger --shot <view> <file.png> [--scale <n>]
                    [--panel <name>] [--book <file>] [--today <date>]
        minkaledger --help
 
@@ -70,11 +70,6 @@ $XDG_RUNTIME_DIR/minkaledger.lock. Started while one is open, minkaledger
 ends at once with status 0 and that window comes to the front, with the
 book it has; the options this one was given are not used, which it says.
 --shot and --help open no window, so they run beside one that is open.
-
-  --nav <kind>      where the navigation is: toggles (a row of toggle
-                    buttons in the header; the one used when this is left
-                    out), tabs (tabs under the header) or drawer (a column
-                    on the left)
 
 --shot draws the window into a PNG file and exits, for checking the look.
 It opens no window, starts no ledger core, claims no lock and talks to no
@@ -155,9 +150,6 @@ pub struct Options {
     pub db: Option<PathBuf>,
     /// `--default-book`: the default book, if nothing else names one.
     pub default_book: bool,
-    /// `--nav`: where the navigation is, in place of the QML's row of
-    /// toggle buttons.
-    pub nav: Option<Nav>,
 }
 
 /// What the arguments ask for.
@@ -207,13 +199,6 @@ pub fn parse(args: &[OsString]) -> Result<Request, String> {
             Some("--default-book") => {
                 once(options.default_book, "--default-book")?;
                 options.default_book = true;
-            }
-            Some("--nav") => {
-                once(options.nav.is_some(), "--nav")?;
-                let name = text(value("--nav", "a kind of navigation")?, "kind of navigation")?;
-                options.nav = Some(Nav::named(&name).ok_or_else(|| {
-                    format!("no navigation is named {name:?}; they are: {}", Nav::names())
-                })?);
             }
             Some("--shot") => {
                 once(shot.is_some(), "--shot")?;
@@ -307,7 +292,6 @@ pub fn parse(args: &[OsString]) -> Result<Request, String> {
         view,
         file: png,
         scale: scale.unwrap_or(1.0),
-        nav: options.nav.unwrap_or_default(),
         panel: panel.unwrap_or_default(),
         book,
         today,
@@ -434,7 +418,6 @@ pub(crate) fn opening(options: &Options, world: &World) -> Result<Opening, Strin
     }
     Ok(Opening {
         rail,
-        nav: options.nav.unwrap_or_default(),
         bin: (world.var)(core::LEDGER_BIN),
     })
 }
@@ -460,7 +443,6 @@ mod tests {
             view,
             file: file.into(),
             scale: 1.0,
-            nav: Nav::Toggles,
             panel: Panel::Overview,
             book: None,
             today: None,
@@ -475,7 +457,7 @@ mod tests {
     }
 
     #[test]
-    fn the_book_and_the_navigation_are_carried_to_the_window() {
+    fn the_book_is_carried_to_the_window() {
         assert_eq!(
             parsed(&["--db", "try.db"]),
             Ok(Request::Window(Options {
@@ -484,18 +466,16 @@ mod tests {
             }))
         );
         assert_eq!(
-            parsed(&["--default-book", "--nav", "drawer"]),
+            parsed(&["--default-book"]),
             Ok(Request::Window(Options {
                 default_book: true,
-                nav: Some(Nav::Drawer),
                 ..Options::default()
             }))
         );
         assert_eq!(
-            parsed(&["--nav", "tabs", "--db", "-"]),
+            parsed(&["--db", "-"]),
             Ok(Request::Window(Options {
                 db: Some("-".into()),
-                nav: Some(Nav::Tabs),
                 ..Options::default()
             }))
         );
@@ -557,11 +537,37 @@ mod tests {
     }
 
     #[test]
+    fn there_is_no_choice_of_navigation_and_nav_is_a_usage_error() {
+        for list in [
+            &["--nav", "tabs"][..],
+            &["--nav", "toggles"][..],
+            &["--db", "try.db", "--nav", "drawer"][..],
+            &["--default-book", "--nav", "tabs"][..],
+            &["--shot", "seeded", "a.png", "--nav", "tabs"][..],
+        ] {
+            assert_eq!(
+                parsed(list),
+                Err("unknown argument \"--nav\"".to_owned()),
+                "{list:?}"
+            );
+            // With status 2, and nothing claimed, opened or asked for.
+            let (world, asked) = world(None);
+            assert_eq!(
+                run_as(&args(list), &world, || panic!("claimed"), |_| panic!("opened")),
+                2,
+                "{list:?}"
+            );
+            assert_eq!(asked.get(), 0, "{list:?}");
+        }
+        assert!(!usage().contains("--nav"));
+        assert!(!usage().contains("navigation"));
+    }
+
+    #[test]
     fn a_flag_given_twice_is_an_error() {
         for list in [
             &["--db", "a.db", "--db", "b.db"][..],
             &["--default-book", "--default-book"][..],
-            &["--nav", "tabs", "--nav", "tabs"][..],
             &["--shot", "empty", "a.png", "--shot", "empty", "b.png"][..],
             &["--shot", "empty", "a.png", "--scale", "1", "--scale", "2"][..],
             &["--shot", "empty", "a.png", "--panel", "graph", "--panel", "graph"][..],
@@ -586,7 +592,6 @@ mod tests {
         }
         let all = Shot {
             scale: 1.25,
-            nav: Nav::Drawer,
             panel: Panel::Graph,
             book: Some("b.db".into()),
             today: Some(day(2026, 12, 5)),
@@ -594,15 +599,15 @@ mod tests {
         };
         assert_eq!(
             parsed(&[
-                "--shot", "seeded", "a.png", "--scale", "1.25", "--nav", "drawer", "--panel",
-                "graph", "--book", "b.db", "--today", "2026-12-05",
+                "--shot", "seeded", "a.png", "--scale", "1.25", "--panel", "graph", "--book",
+                "b.db", "--today", "2026-12-05",
             ]),
             Ok(Request::Shot(all.clone()))
         );
         assert_eq!(
             parsed(&[
-                "--today", "2026-12-05", "--book", "b.db", "--panel", "graph", "--nav", "drawer",
-                "--scale", "1.25", "--shot", "seeded", "a.png",
+                "--today", "2026-12-05", "--book", "b.db", "--panel", "graph", "--scale", "1.25",
+                "--shot", "seeded", "a.png",
             ]),
             Ok(Request::Shot(all))
         );
@@ -645,13 +650,10 @@ mod tests {
     }
 
     #[test]
-    fn the_usage_names_every_view_panel_and_navigation_and_the_rail() {
+    fn the_usage_names_every_view_and_panel_and_the_rail() {
         let usage = usage();
         for (name, _) in View::ALL {
             assert!(usage.contains(&format!("{name}: ")), "{name}");
-        }
-        for (name, _) in Nav::ALL {
-            assert!(usage.contains(name), "{name}");
         }
         // The panels' names are `Panel::names()`, wherever the lines break.
         assert!(!usage.contains(PANELS));
@@ -734,7 +736,6 @@ mod tests {
     fn with_no_book_named_the_window_opens_on_the_refusal_and_asks_for_no_default() {
         let (world, asked) = world(None);
         assert_eq!(opened(&[], &world).rail, Rail::Refused);
-        assert_eq!(opened(&["--nav", "tabs"], &world).rail, Rail::Refused);
         assert_eq!(asked.get(), 0);
         let (empty, asked) = self::world(Some(""));
         assert_eq!(opened(&[], &empty).rail, Rail::Refused);
@@ -763,10 +764,8 @@ mod tests {
     }
 
     #[test]
-    fn the_navigation_is_the_qmls_unless_another_is_asked_for_and_the_core_is_the_variables() {
+    fn the_cores_program_is_the_variables_when_it_is_set() {
         let mut world = world(None).0;
-        assert_eq!(opened(&[], &world).nav, Nav::Toggles);
-        assert_eq!(opened(&["--nav", "drawer"], &world).nav, Nav::Drawer);
         assert_eq!(opened(&[], &world).bin, None);
         world.var = Box::new(|key| match key {
             core::LEDGER_BIN => Some("/opt/try/minka-ledger".into()),

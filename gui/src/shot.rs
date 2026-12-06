@@ -36,7 +36,7 @@
 use crate::core::{Core, Failed as CoreFailed};
 use crate::frame;
 use crate::rail::{BookPath, World};
-use crate::state::{AppState, Nav, Panel};
+use crate::state::{AppState, Panel};
 use crate::theme;
 use crate::today;
 use anti_webui::app::headless;
@@ -110,8 +110,6 @@ pub struct Shot {
     pub file: PathBuf,
     /// The output's scale: physical pixels to a logical one.
     pub scale: f64,
-    /// Where the navigation is.
-    pub nav: Nav,
     /// The panel that shows.
     pub panel: Panel,
     /// `--book`: where the picture's book is made and kept, in place of
@@ -391,29 +389,29 @@ enum Drawn {
 }
 
 /// The window's view tree for a picture.
-fn view(drawn: Drawn, nav: Nav, panel: Panel, today: NaiveDate) -> Div {
-    frame::root(state_for(drawn, nav, panel, today))
+fn view(drawn: Drawn, panel: Panel, today: NaiveDate) -> Div {
+    frame::root(state_for(drawn, panel, today))
 }
 
 /// The window's state for a picture, settled: every request the window
 /// makes as it opens is answered before this returns.
-fn state_for(drawn: Drawn, nav: Nav, panel: Panel, today: NaiveDate) -> AppState {
+fn state_for(drawn: Drawn, panel: Panel, today: NaiveDate) -> AppState {
     theme::install();
     let state = match drawn {
-        Drawn::Refusal => AppState::new(nav, None, today),
+        Drawn::Refusal => AppState::new(None, today),
         Drawn::Stopped => {
             // As the core's news would leave it (`core::Status::told`).
             // The book is only named: nothing opens it.
             let nowhere = BookPath::of(Path::new(NOWHERE), || Ok(PathBuf::new()))
                 .expect("an absolute path");
-            let state = AppState::new(nav, Some(nowhere), today);
+            let state = AppState::new(Some(nowhere), today);
             state.core.started();
             state.core.told(News::Stderr(CANNOT_OPEN.into()));
             state.core.told(News::Exited);
             state
         }
         Drawn::Book(path, book) => {
-            let state = AppState::new(nav, Some(path), today);
+            let state = AppState::new(Some(path), today);
             state.attach(Core::local(state.core, move |method, params| {
                 match book.borrow_mut().as_mut() {
                     Some(book) => book
@@ -509,8 +507,8 @@ pub fn write(shot: &Shot, world: &World) -> Result<(), Failed> {
         (_, None) => return Err(Failed::Drawing("the picture's book was not made".into())),
     };
     let (width, height, scale) = size(shot.scale);
-    let (nav, panel) = (shot.nav, shot.panel);
-    let rendered = headless::render_rgba(width, height, scale, move || view(drawn, nav, panel, today))
+    let panel = shot.panel;
+    let rendered = headless::render_rgba(width, height, scale, move || view(drawn, panel, today))
         .map_err(|e| format!("the {} view could not be drawn: {e}", shot.view.name()));
     // The book is closed before its file is removed or left for the
     // window, so SQLite has folded its log into the one file.
@@ -563,15 +561,20 @@ mod tests {
         place
     }
 
+    /// The day every picture here is as of, so two pictures of one view
+    /// are the same whatever day the tests run on.
+    fn as_of() -> NaiveDate {
+        day(2026, 12, 5)
+    }
+
     fn shot(view: View, file: PathBuf) -> Shot {
         Shot {
             view,
             file,
             scale: 1.0,
-            nav: Nav::Toggles,
             panel: Panel::Overview,
             book: None,
-            today: Some(day(2026, 12, 5)),
+            today: Some(as_of()),
         }
     }
 
@@ -583,10 +586,19 @@ mod tests {
         bytes
     }
 
-    /// `--shot <view> <file>` as the command line runs it, in `world`: the
-    /// exit status.
+    /// `--shot <view> <file> --today <date>` as the command line runs it,
+    /// in `world`: the exit status. As of the day `shot` gives, so what it
+    /// draws can be compared with what `write` drew.
     fn status_of(world: &World, view: View, file: &Path) -> u8 {
-        let args = ["--shot", view.name(), file.to_str().unwrap()].map(OsString::from);
+        let today = crate::today::iso(as_of());
+        let args = [
+            "--shot",
+            view.name(),
+            file.to_str().unwrap(),
+            "--today",
+            today.as_str(),
+        ]
+        .map(OsString::from);
         crate::cli::run_as(&args, world, || panic!("claimed"), |_| panic!("opened"))
     }
 
@@ -1081,7 +1093,7 @@ mod tests {
     /// The view of a picture on a `Ui` with no GPU, to read what it shows.
     fn shown(drawn: impl FnOnce() -> Drawn + 'static, panel: Panel) -> Open {
         Open::built(1.0, frame::WIDTH, frame::HEIGHT, move || {
-            let state = state_for(drawn(), Nav::Toggles, panel, day(2026, 12, 5));
+            let state = state_for(drawn(), panel, day(2026, 12, 5));
             (state, frame::root(state))
         })
     }
