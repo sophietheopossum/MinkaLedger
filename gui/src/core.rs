@@ -289,15 +289,7 @@ pub struct Core {
 /// `$MINKA_LEDGER_BIN`, when it is set and not empty, else this binary
 /// under the name `minka-ledger`.
 pub fn program(bin: Option<OsString>) -> Command {
-    use std::os::unix::process::CommandExt;
-    match bin.filter(|bin| !bin.is_empty()) {
-        Some(bin) => Command::new(bin),
-        None => {
-            let mut core = Command::new("/proc/self/exe");
-            core.arg0("minka-ledger");
-            core
-        }
-    }
+    child::program(bin, "minka-ledger")
 }
 
 /// `program` told which book to open, both ways the core can be told:
@@ -619,20 +611,13 @@ done
                 "{bin:?}"
             );
         }
-        // The variable names the program when it is set and not empty.
+        // Without the variable it is this binary under the core's name
+        // (MinkaIPC's `child::program` has the rule and its tests): under the
+        // window's own it would be a second window.
         assert_eq!(
-            program(Some("/opt/try/minka-ledger".into())).get_program(),
-            "/opt/try/minka-ledger"
+            format!("{:?}", program(None)),
+            r#"["/proc/self/exe"] "minka-ledger""#
         );
-        // Otherwise it is this binary under the core's name: MinkaDE's one
-        // binary picks the app by that name, and under the window's own it
-        // would be a second window. std has no getter for the name, so
-        // this reads how it prints a command whose name is not its program.
-        for bin in [None, Some(OsString::new())] {
-            let own = program(bin);
-            assert_eq!(own.get_program(), "/proc/self/exe");
-            assert_eq!(format!("{own:?}"), r#"["/proc/self/exe"] "minka-ledger""#);
-        }
     }
 
     #[test]
