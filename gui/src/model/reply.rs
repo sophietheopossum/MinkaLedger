@@ -7,12 +7,12 @@
 //! shell.qml:222-223), and is an `Option`. A reply that does not read is an
 //! [`Unreadable`], which names the method and where in its answer the fault
 //! is, and none of that reply is used; the other replies are read all the
-//! same ([`Replies`]). A field the model does not know is passed over.
+//! same, each on its own (`overview::Read`). A field the model does not
+//! know is passed over.
 //!
 //! Amounts are read as the core writes them, whole numbers of minor units
 //! in an i64, and dates as the core writes them, `2026-12-05`.
 
-use crate::state::Loaded;
 use crate::today::from_iso;
 use chrono::NaiveDate;
 use minka_ledger::money::{MAX_MINOR_DIGITS, Minor};
@@ -23,6 +23,9 @@ use std::fmt;
 pub const BALANCES: &str = "account.balances";
 pub const HISTORY: &str = "account.history";
 pub const SCENARIOS: &str = "scenario.list";
+// `account.list` is the accounts' editor's, which is still to come: only
+// the tests read it yet, here and in `Account` and `accounts`.
+#[cfg_attr(not(test), allow(dead_code))]
 pub const ACCOUNTS: &str = "account.list";
 pub const CURRENCIES: &str = "currency.list";
 pub const PROJECTION: &str = "forecast.project";
@@ -93,6 +96,7 @@ pub struct Scenario {
 /// Every account, the closed ones too, with what refers to it: a row of
 /// `account.list` (`allAccounts`, shell.qml:33).
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub struct Account {
     pub id: i64,
     pub name: String,
@@ -173,35 +177,6 @@ pub struct Projection {
     pub horizon: NaiveDate,
 }
 
-/// The six first replies, read, each on its own: `None` until its first
-/// answer, then what it reads as, or why it does not. A reply that does not
-/// read leaves the other five as they are, as each of the QML's six
-/// requests sets its own property and nothing else (shell.qml:137-153).
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Replies {
-    pub balances: Option<Result<Vec<Balance>, Unreadable>>,
-    pub history: Option<Result<Vec<History>, Unreadable>>,
-    pub scenarios: Option<Result<Vec<Scenario>, Unreadable>>,
-    pub accounts: Option<Result<Vec<Account>, Unreadable>>,
-    pub currencies: Option<Result<Vec<Currency>, Unreadable>>,
-    pub projection: Option<Result<Projection, Unreadable>>,
-}
-
-impl Replies {
-    /// Reads each reply that has come, of those `state::Loaded` keeps as
-    /// JSON, apart from the others.
-    pub fn read(loaded: &Loaded) -> Replies {
-        Replies {
-            balances: loaded.balances.as_ref().map(balances),
-            history: loaded.history.as_ref().map(history),
-            scenarios: loaded.scenarios.as_ref().map(scenarios),
-            accounts: loaded.accounts.as_ref().map(accounts),
-            currencies: loaded.currencies.as_ref().map(currencies),
-            projection: loaded.projection.as_ref().map(projection),
-        }
-    }
-}
-
 /// Reads `account.balances`.
 pub fn balances(reply: &Value) -> Result<Vec<Balance>, Unreadable> {
     each(BALANCES, "", list(BALANCES, reply)?, |row| {
@@ -248,6 +223,7 @@ pub fn scenarios(reply: &Value) -> Result<Vec<Scenario>, Unreadable> {
 }
 
 /// Reads `account.list`.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn accounts(reply: &Value) -> Result<Vec<Account>, Unreadable> {
     each(ACCOUNTS, "", list(ACCOUNTS, reply)?, |row| {
         Ok(Account {
@@ -866,62 +842,5 @@ pub(crate) mod tests {
         ]))
         .unwrap();
         assert_eq!(read[0].balance_minor, 5);
-    }
-
-    #[test]
-    fn what_has_been_answered_is_read_and_the_rest_stays_none() {
-        assert_eq!(Replies::read(&Loaded::default()), Replies::default());
-        let loaded = Loaded {
-            balances: Some(json!([])),
-            currencies: Some(json!([
-                { "code": "GBP", "minor_digits": 2, "name": "Pound", "accounts": 0,
-                  "postings": 0, "is_display": true },
-            ])),
-            projection: Some(json!({
-                "occurrences": [], "balances": [], "as_of": "2026-12-05",
-                "horizon": "2027-12-05",
-            })),
-            ..Loaded::default()
-        };
-        let read = Replies::read(&loaded);
-        assert_eq!(read.balances, Some(Ok(vec![])));
-        assert_eq!(read.history, None);
-        assert_eq!(read.scenarios, None);
-        assert_eq!(read.accounts, None);
-        assert_eq!(read.currencies.unwrap().unwrap()[0].code, "GBP");
-        assert_eq!(read.projection.unwrap().unwrap().horizon, day(2027, 12, 5));
-    }
-
-    #[test]
-    fn a_reply_that_does_not_read_is_its_own_error_and_the_others_are_read() {
-        // shell.qml:137-153: each request sets its own property, so an
-        // answer the window cannot use leaves the others as they are.
-        let loaded = Loaded {
-            balances: Some(json!([
-                { "account_id": 1, "name": "Current", "kind": "asset", "currency": "GBP",
-                  "balance_minor": 303_851 },
-            ])),
-            scenarios: Some(json!([{ "id": 1 }])),
-            currencies: Some(json!([
-                { "code": "GBP", "minor_digits": 2, "name": "Pound", "accounts": 1,
-                  "postings": 0, "is_display": true },
-            ])),
-            projection: Some(json!({ "occurrences": [], "balances": [] })),
-            ..Loaded::default()
-        };
-        let read = Replies::read(&loaded);
-        // Each that does not read is its own error, naming its method.
-        assert_eq!(
-            read.scenarios.unwrap().unwrap_err().to_string(),
-            "scenario.list: [0].name is missing"
-        );
-        assert_eq!(
-            read.projection.unwrap().unwrap_err().to_string(),
-            "forecast.project: as_of is missing"
-        );
-        // The others are as they would be alone: two read, two not come.
-        assert_eq!(read.balances.unwrap().unwrap()[0].balance_minor, 303_851);
-        assert_eq!(read.currencies.unwrap().unwrap()[0].minor_digits, 2);
-        assert_eq!((read.history, read.accounts), (None, None));
     }
 }

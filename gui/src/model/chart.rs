@@ -36,6 +36,12 @@ pub const PAD_TOP: f64 = 10.0;
 /// (`unitTop`, ForecastChart.qml:101-102).
 pub const UNIT_TOP: f64 = 1.06;
 
+/// The two dates' baseline is this far above the chart's bottom
+/// (ForecastChart.qml:258, :260), and "today"'s this far under the plot's
+/// top (:274).
+pub const DATE_ABOVE: f64 = 6.0;
+pub const TODAY_BELOW: f64 = 9.0;
+
 /// The chart's size, in pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Plot {
@@ -57,6 +63,18 @@ impl Plot {
     /// The plot's floor: where zero is drawn when nothing is below it.
     pub fn floor(self) -> f64 {
         PAD_TOP + self.h()
+    }
+
+    /// The plot's right end, where the zero axis stops and the last date
+    /// ends (`right`, ForecastChart.qml:241).
+    pub fn right(self) -> f64 {
+        PAD_LEFT + self.w()
+    }
+
+    /// The baseline the two dates are written on (ForecastChart.qml:258,
+    /// :260).
+    pub fn date_baseline(self) -> f64 {
+        self.height - DATE_ABOVE
     }
 }
 
@@ -214,6 +232,9 @@ impl<'a> Chart<'a> {
         }
     }
 
+    // Only the tests read this and `unit_lo`: the chart draws through the
+    // places they give.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn dates(&self) -> &[NaiveDate] {
         &self.dates
     }
@@ -230,6 +251,7 @@ impl<'a> Chart<'a> {
         self.scales.get(&group_of(line, self.fallback)).copied()
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn unit_lo(&self) -> f64 {
         self.unit_lo
     }
@@ -318,6 +340,43 @@ impl<'a> Chart<'a> {
         (past, future)
     }
 
+    /// A stroke's points where they are drawn (`stroke`,
+    /// ForecastChart.qml:215-229): each at its date's x and at the height
+    /// of its balance on `line`.
+    pub fn placed(&self, line: &Line, points: &[Point], plot: Plot) -> Vec<(f64, f64)> {
+        points
+            .iter()
+            .map(|point| (self.x(point.on, plot), self.y(line, point.balance_minor, plot)))
+            .collect()
+    }
+
+    /// Where the `i`th line ends, and its dot's colour there
+    /// (ForecastChart.qml:301-306). None for a line with no points.
+    pub fn end_dot(&self, i: usize, plot: Plot) -> Option<(f64, f64, u32)> {
+        let line = self.lines.get(i)?;
+        let end = line.points.last()?;
+        Some((
+            self.x(end.on, plot),
+            self.y(line, end.balance_minor, plot),
+            self.end_colour(i)?,
+        ))
+    }
+
+    /// The dots on the crosshair on `day` (ForecastChart.qml:320-330): on
+    /// the day's x, one on each line that had begun by then, at the balance
+    /// it held, in the line's own colour.
+    pub fn marks(&self, day: NaiveDate, plot: Plot) -> Vec<(f64, f64, u32)> {
+        let x = self.x(day, plot);
+        self.lines
+            .iter()
+            .enumerate()
+            .filter_map(|(i, line)| {
+                let held = balance_on(line, day)?;
+                Some((x, self.y(line, held, plot), self.colour(i)))
+            })
+            .collect()
+    }
+
     /// The `i`th line's own colour: the palette's, by its place, round
     /// again after six; the faint text colour for no line
     /// (`colourOf`, ForecastChart.qml:138-143).
@@ -403,6 +462,18 @@ impl<'a> Chart<'a> {
             })
             .collect()
     }
+}
+
+/// Where the readout's box goes, as `(x, y)` in the chart, for the pointer
+/// at `pointer` and a box of `size`, in a chart of `room`
+/// (ForecastChart.qml:347-348): 12 to the right of the pointer and 12
+/// under it, and never less than 4 inside the chart's edges.
+pub fn readout_at(pointer: (f64, f64), size: (f64, f64), room: (f64, f64)) -> (f64, f64) {
+    let along = |pointer: f64, size: f64, room: f64| (pointer + 12.0).min(room - size - 4.0).max(4.0);
+    (
+        along(pointer.0, size.0, room.0),
+        along(pointer.1, size.1, room.1),
+    )
 }
 
 #[cfg(test)]
@@ -1031,6 +1102,76 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_stroke_and_the_dot_at_its_end_are_where_its_dates_and_balances_place_them() {
+        // ForecastChart.qml:215-229, :301-306.
+        let lines = [gbp(), eur_negative()];
+        let chart = Chart::of(&lines, today());
+        let placed = chart.placed(&lines[0], &lines[0].points, PLOT);
+        assert_eq!(placed.len(), 3);
+        for (at, p) in placed.iter().zip(&lines[0].points) {
+            assert_eq!(*at, (chart.x(p.on, PLOT), chart.y(&lines[0], p.balance_minor, PLOT)));
+        }
+        // The pounds end on 6/9 at their own colour; the euros end below
+        // zero, so their dot is red though their line is purple.
+        let last = chart.end_dot(0, PLOT).unwrap();
+        assert_eq!(last, (placed[2].0, placed[2].1, OK_GREEN));
+        let (x, y, colour) = chart.end_dot(1, PLOT).unwrap();
+        assert_eq!(x, chart.x(day(2026, 9, 20), PLOT));
+        assert_eq!(y, chart.y(&lines[1], -2_006, PLOT));
+        assert_eq!(colour, RED);
+        assert_eq!(chart.end_dot(2, PLOT), None);
+        let empty = [line("New", "asset", "GBP", &[])];
+        assert_eq!(Chart::of(&empty, today()).end_dot(0, PLOT), None);
+    }
+
+    #[test]
+    fn the_crosshairs_dots_are_on_the_days_x_at_each_lines_held_balance() {
+        // ForecastChart.qml:310-330: the euros have not begun on 5/8, so
+        // only the pounds have a dot; on 22/8 both, each at what it held.
+        let lines = [gbp(), eur()];
+        let chart = Chart::of(&lines, today());
+        let early = day(2026, 8, 5);
+        assert_eq!(
+            chart.marks(early, PLOT),
+            [(
+                chart.x(early, PLOT),
+                chart.y(&lines[0], 500_000, PLOT),
+                OK_GREEN
+            )]
+        );
+        let later = day(2026, 8, 22);
+        assert_eq!(
+            chart.marks(later, PLOT),
+            [
+                (
+                    chart.x(later, PLOT),
+                    chart.y(&lines[0], 812_345, PLOT),
+                    OK_GREEN
+                ),
+                (chart.x(later, PLOT), chart.y(&lines[1], 1_500, PLOT), PURPLE),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_readout_is_12_past_the_pointer_and_4_inside_the_chart() {
+        // ForecastChart.qml:347-348.
+        let room = (400.0, 200.0);
+        assert_eq!(readout_at((100.0, 50.0), (150.0, 60.0), room), (112.0, 62.0));
+        // Near the right and the bottom it turns back inside.
+        assert_eq!(readout_at((350.0, 180.0), (150.0, 60.0), room), (246.0, 136.0));
+        // Bigger than the chart, it starts 4 in.
+        assert_eq!(readout_at((10.0, 10.0), (500.0, 300.0), room), (4.0, 4.0));
+    }
+
+    #[test]
+    fn the_dates_are_written_6_above_the_bottom_at_the_plots_two_ends() {
+        // ForecastChart.qml:241, :258-260.
+        assert_eq!(PLOT.right(), 390.0);
+        assert_eq!(PLOT.date_baseline(), 194.0);
     }
 
     #[test]

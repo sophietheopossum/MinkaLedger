@@ -1,6 +1,9 @@
 //! The balance chart's lines (shell.qml:308-391), with the figures beside
-//! and over it: the sidebar's balances (shell.qml:722-763), the dates over
-//! the chart (shell.qml:798) and the legend (shell.qml:805-847).
+//! and over it: the sidebar's balances (shell.qml:722-763) and what its copy
+//! menu offers (shell.qml:45-53), the dates over the chart (shell.qml:798)
+//! and the legend (shell.qml:805-847). And which accounts it draws: the
+//! selection a click and a shift-click make (shell.qml:297-306), and what
+//! BALANCE says of it (shell.qml:786-789).
 //!
 //! A line is an account's balance over the window: its history up to
 //! today, a point on today, then its projection. The sidebar, the history
@@ -283,6 +286,63 @@ pub fn legend(lines: &[Line], selected: &[i64], scales: &Scales) -> Vec<LegendCh
             }
         })
         .collect()
+}
+
+/// `list` with `id` taken out, or put at its end when it is not in it:
+/// what a shift-click does to the selection (`pickAccount`,
+/// shell.qml:300-305), and what a scenario's chip does to the scenarios
+/// that are on (`toggleScenario`, shell.qml:114-119).
+pub fn toggled(list: &[i64], id: i64) -> Vec<i64> {
+    let mut next = list.to_vec();
+    match next.iter().position(|&had| had == id) {
+        Some(at) => {
+            next.remove(at);
+        }
+        None => next.push(id),
+    }
+    next
+}
+
+/// The selection after a click on account `id` (`pickAccount`,
+/// shell.qml:297-306): that account alone, or, for a shift-click
+/// (`extend`), the selection with it added at the end or taken out.
+pub fn picked(selected: &[i64], id: i64, extend: bool) -> Vec<i64> {
+    if extend {
+        toggled(selected, id)
+    } else {
+        vec![id]
+    }
+}
+
+/// The selection once the balances have been read again: an account that
+/// went away takes its selection with it (shell.qml:140-143).
+pub fn kept(selected: &[i64], balances: &[Balance]) -> Vec<i64> {
+    selected
+        .iter()
+        .copied()
+        .filter(|id| balances.iter().any(|account| account.account_id == *id))
+        .collect()
+}
+
+/// What BALANCE says beside its name: how the selection is made, or how it
+/// is changed and left (shell.qml:786-789).
+pub fn balance_hint(selected: &[i64]) -> &'static str {
+    if selected.is_empty() {
+        "totals · click an account, shift-click for more"
+    } else {
+        "shift-click to add or remove, Esc for totals"
+    }
+}
+
+/// What the copy menu of an account offers (`copyMenuForms`,
+/// shell.qml:45-53): its balance as the sidebar writes it, for a
+/// spreadsheet's cell; with its currency, for a chat; and after its name,
+/// for notes. Each item shows the text it copies.
+pub fn copy_forms(account: &Balance, scales: &Scales) -> [String; 3] {
+    let amount = scales.format(account.balance_minor, &account.currency);
+    let with_code = format!("{amount} {}", account.currency);
+    let named = format!("{}  {with_code}", account.name);
+    [amount, with_code, named]
 }
 
 #[cfg(test)]
@@ -880,6 +940,64 @@ pub(crate) mod tests {
                 point(day(2026, 12, 4), 300),
                 point(day(2026, 12, 6), 280),
             ]
+        );
+    }
+
+    #[test]
+    fn a_click_picks_one_account_and_a_shift_click_adds_or_takes_one_away() {
+        // shell.qml:297-306.
+        assert_eq!(picked(&[], 4, false), [4]);
+        assert_eq!(picked(&[1, 4], 7, false), [7]);
+        assert_eq!(picked(&[1, 4], 4, false), [4]);
+        // Added at the end, so the chart's lines are in the order picked.
+        assert_eq!(picked(&[4], 1, true), [4, 1]);
+        assert_eq!(picked(&[4, 1, 9], 1, true), [4, 9]);
+        assert_eq!(picked(&[4], 4, true), [0_i64; 0]);
+        assert_eq!(picked(&[], 4, true), [4]);
+        // A chip does the same to the scenarios that are on
+        // (shell.qml:114-119).
+        assert_eq!(toggled(&[2], 5), [2, 5]);
+        assert_eq!(toggled(&[2, 5], 2), [5]);
+    }
+
+    #[test]
+    fn an_account_that_went_away_leaves_the_selection() {
+        // shell.qml:140-143, in the selection's order.
+        let balances = [current(), balance(7, "Card", "liability", "GBP", -12_000)];
+        assert_eq!(kept(&[7, 3, 1], &balances), [7, 1]);
+        assert_eq!(kept(&[3], &balances), [0_i64; 0]);
+        assert_eq!(kept(&[1, 7], &[]), [0_i64; 0]);
+    }
+
+    #[test]
+    fn balance_says_how_to_choose_and_how_to_go_back_to_the_totals() {
+        // shell.qml:786-789.
+        assert_eq!(
+            balance_hint(&[]),
+            "totals · click an account, shift-click for more"
+        );
+        assert_eq!(
+            balance_hint(&[1]),
+            "shift-click to add or remove, Esc for totals"
+        );
+    }
+
+    #[test]
+    fn the_copy_menu_offers_the_amount_with_its_code_and_named() {
+        // shell.qml:45-53: Money.format, the same text with " " and the
+        // code, and the name with two spaces before that.
+        let scales = scales(&[("GBP", 2), ("JPY", 0)]);
+        assert_eq!(
+            copy_forms(&balance(1, "Current", "asset", "GBP", 303_851), &scales),
+            ["3038.51", "3038.51 GBP", "Current  3038.51 GBP"]
+        );
+        assert_eq!(
+            copy_forms(&balance(7, "Card", "liability", "GBP", -12_000), &scales),
+            ["-120.00", "-120.00 GBP", "Card  -120.00 GBP"]
+        );
+        assert_eq!(
+            copy_forms(&balance(8, "Yen", "asset", "JPY", 12_345), &scales),
+            ["12345", "12345 JPY", "Yen  12345 JPY"]
         );
     }
 }

@@ -87,7 +87,6 @@ pub fn total(amounts: impl IntoIterator<Item = Minor>) -> Minor {
 pub(crate) mod tests {
     use super::chart::Chart;
     use super::lines::{Sources, chart_account_ids, legend, sidebar};
-    use super::reply::Replies;
     use super::upcoming::{Tone, group_upcoming};
     use super::*;
     use crate::core::Core;
@@ -230,12 +229,12 @@ pub(crate) mod tests {
     #[test]
     fn a_books_first_answers_read_by_the_model_give_the_cores_own_figures() {
         // A book of its own, in this test's directory: the seeded picture's
-        // (`shot::seed`: a current account in pounds and a travel card in
-        // euros, payments before and after 5/12/2026, the rent each month
-        // from January and a what-if), and a savings account opened before
-        // the chart's window starts, so it carries a balance into it, yen
-        // in cash, whose scale is 0 digits, a card owed on and paid off in
-        // part on the 20th, and a cheaper rent in the what-if.
+        // (`shot::seed`: a current account in pounds, a travel card in
+        // euros, savings opened before the chart's window starts, so they
+        // carry a balance into it, a card owed on and paid off in part on
+        // the 20th, payments before and after 5/12/2026, the rent each month
+        // from January and a cheaper rent in a what-if), and yen in cash,
+        // whose scale is 0 digits.
         let scratch = Scratch::new("model-book");
         let file = scratch.0.join("book.db");
         let mut book = Book::open(file.to_str().unwrap()).unwrap();
@@ -249,38 +248,8 @@ pub(crate) mod tests {
                             "opening_minor": opening, "opening_on": on }),
                 ))
             };
-        account(&mut book, "Savings", "asset", "GBP", 50_000, "2025-06-01");
         account(&mut book, "Yen", "asset", "JPY", 12_345, "2026-11-20");
-        let card = account(&mut book, "Card", "liability", "GBP", -12_000, "2026-10-15");
-        let accounts = call(&mut book, "account.list", json!({}));
-        let id_named = |name: &str| -> i64 {
-            accounts
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|a| a["name"] == name)
-                .and_then(|a| a["id"].as_i64())
-                .unwrap()
-        };
-        let (current, rent) = (id_named("Current"), id_named("Rent"));
-        call(
-            &mut book,
-            "txn.create",
-            json!({ "occurred_on": "2026-12-20", "description": "Card payment",
-                    "postings": [{ "account_id": current, "amount_minor": -5_000 },
-                                 { "account_id": card, "amount_minor": 5_000 }] }),
-        );
         let what_if = id_of(&call(&mut book, "scenario.list", json!({}))[0]);
-        call(
-            &mut book,
-            "series.create",
-            json!({ "description": "Cheaper rent", "rrule": "FREQ=MONTHLY;BYMONTHDAY=1",
-                    "dtstart": "2027-01-01", "scenario_id": what_if,
-                    "postings": [
-                        { "account_id": current, "amount_minor": -70_000, "role": "primary" },
-                        { "account_id": rent, "amount_minor": 70_000, "role": "balancing" },
-                    ] }),
-        );
 
         // Asked as the window asks, as of 5/12/2026: AppState::refresh's
         // six requests, each answered by the book through Book::call.
@@ -302,22 +271,31 @@ pub(crate) mod tests {
             "every request was answered"
         );
         let loaded = state.loaded.get_untracked();
-        let read = Replies::read(&loaded);
+        let answer = |reply: &Option<Value>| reply.clone().expect("answered");
 
         // Every reply is read, a row to a row.
-        let balances = read.balances.unwrap().unwrap();
-        let history = read.history.unwrap().unwrap();
-        let currencies = read.currencies.unwrap().unwrap();
-        let projection = read.projection.unwrap().unwrap();
-        let scenarios = read.scenarios.unwrap().unwrap();
+        let balances = reply::balances(&answer(&loaded.balances)).unwrap();
+        let history = reply::history(&answer(&loaded.history)).unwrap();
+        let currencies = reply::currencies(&answer(&loaded.currencies)).unwrap();
+        let projection = reply::projection(&answer(&loaded.projection)).unwrap();
+        let scenarios = reply::scenarios(&answer(&loaded.scenarios)).unwrap();
         assert_eq!(balances.len(), listed(&loaded.balances).len());
         assert_eq!(history.len(), listed(&loaded.history).len());
         assert_eq!(
-            read.accounts.unwrap().unwrap().len(),
+            reply::accounts(&answer(&loaded.accounts)).unwrap().len(),
             listed(&loaded.accounts).len()
         );
         assert_eq!(currencies.len(), listed(&loaded.currencies).len());
-        assert_eq!((scenarios.len(), scenarios[0].series_count), (1, 1));
+        // The what-if has one payment of its own, the cheaper rent, and puts
+        // it in the place of one of the book's, the rent.
+        assert_eq!(
+            (
+                scenarios.len(),
+                scenarios[0].series_count,
+                scenarios[0].supersedes_count
+            ),
+            (1, 1, 1)
+        );
         let raw = loaded.projection.as_ref().unwrap();
         assert_eq!(
             projection.occurrences.len(),
@@ -365,7 +343,7 @@ pub(crate) mod tests {
         };
         assert_eq!(
             ["Current", "Travel card", "Savings", "Yen", "Card"].map(figure),
-            ["3038.51", "196.20", "500.00", "12345", "-120.00"]
+            ["3038.51", "196.20", "1250.00", "12345", "-120.00"]
         );
 
         // Each account's line is account.history's points, then today at
@@ -465,7 +443,7 @@ pub(crate) mod tests {
                 .iter()
                 .map(|chip| chip.end.as_str())
                 .collect::<Vec<_>>(),
-            ["196.20", "-7356.49", "12345", "-70.00"]
+            ["196.20", "-6606.49", "12345", "-70.00"]
         );
         // The chart runs from a year back to the last rent, not to the
         // horizon, and today is inside it.
@@ -515,7 +493,8 @@ pub(crate) mod tests {
         );
         assert_eq!(upcoming[1].route, "Current → Card");
 
-        // With the what-if on, its cheaper rent is there too, marked.
+        // With the what-if on, its cheaper rent is there in the rent's
+        // place, marked, and the rent is not.
         let on = book
             .borrow_mut()
             .call(
@@ -531,7 +510,8 @@ pub(crate) mod tests {
             .map(|row| row.amount_text.as_str())
             .collect();
         assert_eq!(what_ifs, ["-700.00"; 12]);
-        assert_eq!(upcoming.len(), 26);
+        assert_eq!(upcoming.len(), 14);
+        assert!(upcoming.iter().all(|row| row.amount_text != "-900.00"));
         drop(book);
     }
 }
