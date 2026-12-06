@@ -403,11 +403,12 @@ impl AppState {
     ///
     /// The QML's "recurring" button closed that form to the overview, as it
     /// closed the rules, and dropped the scenario the form was for
-    /// (shell.qml:448-455). A tab stays chosen when it is clicked, so here
-    /// the form gives way to the rules, whichever way it was opened. For
-    /// the form opened from the rules that is also where it goes back to
-    /// when it is done with ([`Panel::closes_to`]); the one opened from a
-    /// scenario goes back to the overview.
+    /// (shell.qml:448-455). Here a click on the lit tab opens that tab's own
+    /// panel, as tabs do, so "recurring" on the form opened from a scenario
+    /// opens RECURRING PAYMENTS, not the overview. For the form opened from
+    /// the rules that is also where it goes back to when it is done with
+    /// ([`Panel::closes_to`]); the one opened from a scenario goes back to
+    /// the overview.
     pub fn show(self, to: Destination) {
         self.open(to.panel());
     }

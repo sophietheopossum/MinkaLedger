@@ -1329,13 +1329,16 @@ pub(crate) mod tests {
     /// Whether the labels are each as wide and as high as `whole` has
     /// them, one run each with as many glyphs and no other label's run
     /// starting in it, and each at least md3e's 16 and 16 from the one
-    /// before: whole, and not squeezed together. Why not, if not.
+    /// before, at `scale`: whole, and not squeezed together. Why not, if
+    /// not.
     fn uncut(
         labels: &[(RectI, Vec<GlyphRun>)],
         whole: &[(RectI, Vec<GlyphRun>)],
+        scale: f64,
     ) -> Result<(), String> {
         let glyphs =
             |runs: &[GlyphRun]| runs.iter().map(|run| run.glyphs.len()).collect::<Vec<_>>();
+        let least = (2.0 * TAB_SIDE as f64 * scale).floor() as i32;
         let mut end = None;
         for (to, ((at, runs), (first, wanted))) in
             Destination::ALL.into_iter().zip(labels.iter().zip(whole))
@@ -1352,7 +1355,7 @@ pub(crate) mod tests {
                 ));
             }
             if let Some(end) = end
-                && at.x - end < 2 * TAB_SIDE as i32
+                && at.x - end < least
             {
                 return Err(format!(
                     "{label} at {at:?} is {} after the label before",
@@ -1366,85 +1369,131 @@ pub(crate) mod tests {
 
     #[test]
     fn in_a_window_too_narrow_for_tabs_of_one_width_the_tabs_scroll_and_keep_their_labels_whole() {
-        // At the first size each label is one run, with its room.
-        let mut wide = Open::over_a_stand_in(1.0);
-        let whole = labels(&mut wide);
-        assert!(whole.iter().all(|(_, runs)| runs.len() == 1));
-        assert_eq!(uncut(&whole, &whole), Ok(()));
-        for width in [700, 500] {
-            let mut o = Open::over_a_stand_in_at(1.0, width);
-            let strip = (MARGIN as i32, width - MARGIN as i32);
-            // Each tab chosen in turn, from the first to the last and back.
-            for chosen in Destination::ALL
-                .into_iter()
-                .chain(Destination::ALL.into_iter().rev())
-            {
-                o.state.show(chosen);
-                let place = format!("{width} wide, {chosen:?} chosen");
-                let now = labels(&mut o);
-                assert_eq!(uncut(&now, &whole), Ok(()), "{place}");
-                // The chosen tab is in view: its label, and the bar under
-                // it, inside the strip.
-                let label = o.text(chosen.label());
-                assert!(
-                    label.x >= strip.0 && label.x + label.width <= strip.1,
-                    "{place}: {label:?}"
+        for scale in [1.0, 1.25] {
+            let px = |logical: f64| logical * scale;
+            // At the first size each label is one run, with its room.
+            let mut wide = Open::over_a_stand_in(scale);
+            let whole = labels(&mut wide);
+            assert!(whole.iter().all(|(_, runs)| runs.len() == 1), "at {scale}");
+            assert_eq!(uncut(&whole, &whole, scale), Ok(()), "at {scale}");
+            // md3e's bar is 3 high, to the whole pixels it touches.
+            let thin = px(3.0).floor() as i32..=px(3.0).ceil() as i32;
+            for width in [700, 500] {
+                let mut o = Open::over_a_stand_in_at(scale, width);
+                // The strip, from margin to margin, to the whole pixels it
+                // touches.
+                let strip = (
+                    px(MARGIN as f64).floor() as i32,
+                    px((width - MARGIN as i32) as f64).ceil() as i32,
                 );
-                let scene = o.settled();
-                let bars: Vec<RectI> = of(&scene, RED)
+                // Each tab chosen in turn, from the first to the last and
+                // back.
+                for chosen in Destination::ALL
                     .into_iter()
-                    .filter(|r| r.height == 3)
-                    .collect();
-                assert_eq!(bars.len(), 1, "{place}: {bars:?}");
-                assert!(
-                    bars[0].x >= strip.0 && bars[0].x + bars[0].width <= strip.1,
-                    "{place}: {bars:?}"
+                    .chain(Destination::ALL.into_iter().rev())
+                {
+                    o.state.show(chosen);
+                    let place = format!("{width} wide at {scale}, {chosen:?} chosen");
+                    let now = labels(&mut o);
+                    assert_eq!(uncut(&now, &whole, scale), Ok(()), "{place}");
+                    // The chosen tab is in view: its label, and the bar
+                    // under it, inside the strip.
+                    let label = o.text(chosen.label());
+                    assert!(
+                        label.x >= strip.0 && label.x + label.width <= strip.1,
+                        "{place}: {label:?}"
+                    );
+                    let scene = o.settled();
+                    let bars: Vec<RectI> = of(&scene, RED)
+                        .into_iter()
+                        .filter(|r| thin.contains(&r.height))
+                        .collect();
+                    assert_eq!(bars.len(), 1, "{place}: {bars:?}");
+                    assert!(
+                        bars[0].x >= strip.0 && bars[0].x + bars[0].width <= strip.1,
+                        "{place}: {bars:?}"
+                    );
+                    let middle = |rect: RectI| rect.x + rect.width / 2;
+                    assert!(
+                        (middle(bars[0]) - middle(label)).abs() <= 2,
+                        "{place}: {bars:?} is not under {label:?}"
+                    );
+                    assert_eq!(o.drawn_in(label), token(RED), "{place}");
+                }
+                // A click on a tab in view shows its panel: the overview's
+                // is chosen now, and the next tab is beside it.
+                let entry = o.text("+ payment");
+                o.click(entry);
+                assert_eq!(
+                    o.state.panel.get_untracked(),
+                    Panel::Entry,
+                    "{width} at {scale}"
                 );
-                let middle = |rect: RectI| rect.x + rect.width / 2;
-                assert!(
-                    (middle(bars[0]) - middle(label)).abs() <= 2,
-                    "{place}: {bars:?} is not under {label:?}"
-                );
-                assert_eq!(o.drawn_in(label), token(RED), "{place}");
             }
-            // A click on a tab in view shows its panel: the overview's is
-            // chosen now, and the next tab is beside it.
-            let entry = o.text("+ payment");
-            o.click(entry);
-            assert_eq!(o.state.panel.get_untracked(), Panel::Entry, "{width}");
         }
     }
 
     #[test]
     fn the_tabs_are_of_one_width_while_the_strip_has_room_for_them_and_scroll_in_less() {
-        let mut o = Open::over_a_stand_in(1.0);
-        let need = fixed_tabs_need();
-        // Nine times the widest label, "+ payment", with md3e's 16 either
-        // side of it.
-        let widest = o.text("+ payment").width as f32;
-        assert!(
-            (9.0 * (widest + 2.0 * TAB_SIDE)..=9.0 * (widest + 1.0 + 2.0 * TAB_SIDE))
-                .contains(&need),
-            "{need} for {widest}"
-        );
-        let whole = labels(&mut o);
-        // The narrowest window they have room in, and a pixel narrower.
-        let fits = need.ceil() as i32 + 2 * MARGIN as i32;
-        for (width, one_width) in [(WIDTH, true), (fits, true), (fits - 1, false)] {
-            let mut o = Open::over_a_stand_in_at(1.0, width);
-            let now = labels(&mut o);
-            assert_eq!(uncut(&now, &whole), Ok(()), "{width}");
-            // Tabs of one width have each label in the middle of its ninth
-            // of the strip, from the margin; the scrolling ones start 52
-            // in (tabs.rs:14).
-            let strip = width - 2 * MARGIN as i32;
-            let even = now.iter().enumerate().all(|(i, (at, _))| {
-                let middle = at.x + at.width / 2;
-                let ninth = MARGIN as i32 + (2 * i as i32 + 1) * strip / 18;
-                (middle - ninth).abs() <= 2
-            });
-            let middles: Vec<i32> = now.iter().map(|(at, _)| at.x + at.width / 2).collect();
-            assert_eq!(even, one_width, "{width} wide: {middles:?}");
+        for scale in [1.0, 1.25] {
+            let mut o = Open::over_a_stand_in(scale);
+            // Measured in the window at this scale, as the window measures.
+            let need = fixed_tabs_need();
+            // Nine times the widest label, "+ payment", with md3e's 16 either
+            // side of it.
+            let widest = (o.text("+ payment").width as f64 / scale) as f32;
+            assert!(
+                (9.0 * (widest + 2.0 * TAB_SIDE)..=9.0 * (widest + 1.0 + 2.0 * TAB_SIDE))
+                    .contains(&need),
+                "{need} for {widest} at {scale}"
+            );
+            let whole = labels(&mut o);
+            // The strip is the window less a margin either side, each a
+            // whole number of pixels: at 1.25, 18 for 17.5. So there it can
+            // be a pixel narrower than the window less its margins.
+            let px = |logical: f64| (logical * scale).round() as i32;
+            let strip = |width: i32| px(f64::from(width)) - 2 * px(f64::from(MARGIN));
+            // The narrowest window they have room in, a pixel narrower, and
+            // a pixel wider.
+            let fits = (WIDTH / 2..WIDTH)
+                .find(|&width| strip(width) as f64 / scale >= f64::from(need))
+                .expect("room at the first size");
+            println!("tabs of one width at {scale} from a window {fits} wide");
+            for (width, one_width) in [
+                (WIDTH, true),
+                (fits + 1, true),
+                (fits, true),
+                (fits - 1, false),
+            ] {
+                let place = format!("{width} wide at {scale}");
+                let mut o = Open::over_a_stand_in_at(scale, width);
+                let now = labels(&mut o);
+                assert_eq!(uncut(&now, &whole, scale), Ok(()), "{place}");
+                // Tabs of one width have each label in the middle of its
+                // ninth of the strip, from the margin; the scrolling ones
+                // start 52 in (tabs.rs:14).
+                let even = now.iter().enumerate().all(|(i, (at, _))| {
+                    let middle = at.x + at.width / 2;
+                    let ninth = px(f64::from(MARGIN)) + (2 * i as i32 + 1) * strip(width) / 18;
+                    (middle - ninth).abs() <= 2
+                });
+                let middles: Vec<i32> = now.iter().map(|(at, _)| at.x + at.width / 2).collect();
+                assert_eq!(even, one_width, "{place}: {middles:?}");
+                // And the strip of the ones of one width is that wide.
+                if one_width {
+                    let scene = o.settled();
+                    let rows: Vec<RectI> = of(&scene, GROUND)
+                        .into_iter()
+                        .filter(|r| r.height == px(TABS_H as f64))
+                        .collect();
+                    assert_eq!(rows.len(), 1, "{place}: {rows:?}");
+                    assert_eq!(
+                        (rows[0].x, rows[0].width),
+                        (px(f64::from(MARGIN)), strip(width)),
+                        "{place}"
+                    );
+                }
+            }
         }
     }
 }

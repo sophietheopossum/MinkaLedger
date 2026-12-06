@@ -51,20 +51,19 @@ const RAISE_WAIT: Duration = Duration::from_secs(2);
 /// options it was given, if any, were not used, since the open window
 /// keeps the book it was started with. Nor was `$MINKA_LEDGER_DB`, which
 /// is named with them when it names a book (`variable`) and `--db` was not
-/// given: the launch would have opened that book.
+/// given: the launch would have opened that book. So two at most are
+/// named: `--db` or the variable, and `--default-book`, which the command
+/// line takes with the variable and refuses with `--db` (`cli::parse`).
 pub fn already_open(options: &Options, variable: bool) -> String {
-    let given: Vec<&str> = [
-        ("--db", options.db.is_some()),
-        (LEDGER_DB, variable && options.db.is_none()),
-        ("--default-book", options.default_book),
-    ]
-    .into_iter()
-    .filter_map(|(flag, given)| given.then_some(flag))
-    .collect();
-    let unused = match given.as_slice() {
-        [] => String::new(),
-        [one] => format!("; {one} was not used"),
-        [rest @ .., last] => format!("; {} and {last} were not used", rest.join(", ")),
+    let book = if options.db.is_some() {
+        Some("--db")
+    } else {
+        variable.then_some(LEDGER_DB)
+    };
+    let unused = match (book, options.default_book.then_some("--default-book")) {
+        (None, None) => String::new(),
+        (Some(one), None) | (None, Some(one)) => format!("; {one} was not used"),
+        (Some(one), Some(other)) => format!("; {one} and {other} were not used"),
     };
     format!("a MinkaLedger is already open and raises its window, so this launch ends{unused}")
 }
@@ -141,19 +140,36 @@ mod tests {
                 variable,
             )
         };
-        assert!(said(true, false, false).ends_with("launch ends; --db was not used"));
-        assert!(said(false, true, false).ends_with("launch ends; --default-book was not used"));
-        // The variable is named when it names a book, since the launch
-        // would have opened that one: alone, and before the default book
-        // it goes before.
-        assert!(said(false, false, true).ends_with("launch ends; MINKA_LEDGER_DB was not used"));
-        assert!(
-            said(false, true, true)
-                .ends_with("launch ends; MINKA_LEDGER_DB and --default-book were not used")
-        );
-        // With --db it would not have been used by this launch either, so
-        // only the flag is named.
-        assert!(said(true, false, true).ends_with("launch ends; --db was not used"));
+        // Every launch that is turned away: the command line refuses --db
+        // with --default-book before (`cli::parse`). As given: --db,
+        // --default-book and whether MINKA_LEDGER_DB names a book.
+        let cases = [
+            ((false, false, false), ""),
+            ((true, false, false), "; --db was not used"),
+            ((false, true, false), "; --default-book was not used"),
+            // The variable is named when it names a book, since the launch
+            // would have opened that one: alone, and before the default
+            // book it goes before.
+            ((false, false, true), "; MINKA_LEDGER_DB was not used"),
+            (
+                (false, true, true),
+                "; MINKA_LEDGER_DB and --default-book were not used",
+            ),
+            // With --db it would not have been used by this launch either,
+            // so only the flag is named.
+            ((true, false, true), "; --db was not used"),
+        ];
+        for ((db, default_book, variable), unused) in cases {
+            assert_eq!(
+                said(db, default_book, variable),
+                format!(
+                    "a MinkaLedger is already open and raises its window, so this launch \
+                     ends{unused}"
+                ),
+                "{db} {default_book} {variable}"
+            );
+        }
+        assert!(cli::parse(&args(&["--db", "book.db", "--default-book"])).is_err());
     }
 
     #[test]
@@ -181,6 +197,9 @@ mod tests {
             claims.set(claims.get() + 1);
             Claim::Duplicate
         };
+        // With no --today, so as of the local date (`today::local`): the
+        // one test that draws so. What it checks, that the file is made and
+        // nothing is claimed, is the same whatever the day.
         let shot = ["--shot", "refusal", png.to_str().unwrap()];
         assert_eq!(cli::run_as(&args(&shot), &world, claim, no_window), 0);
         assert!(png.is_file());
