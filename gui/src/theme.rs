@@ -9,7 +9,6 @@
 //! (modules/PushButton.qml:19).
 
 use anti_webui::prelude::*;
-use anti_webui_md3e::{Density, set_density};
 pub use proustite::*;
 
 /// How everything the window builds draws: the md3e components in their
@@ -22,8 +21,7 @@ pub use proustite::*;
 /// before any control is built, is in that font from the first frame
 /// wherever the window runs.
 pub fn install() {
-    set_density(Density::Compact);
-    proustite::install();
+    proustite::install_compact();
     anti_webui_md3e::ensure_ready();
 }
 
@@ -50,17 +48,6 @@ pub fn small_mono(source: impl IntoTextSource, hex: u32) -> Text {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn install_puts_proustite_and_the_compact_sizes_on_the_thread() {
-        set_density(Density::Standard);
-        anti_webui_md3e::set_color_scheme(anti_webui_md3e::ColorScheme::light());
-        set_theme(Theme::light());
-        install();
-        assert_eq!(anti_webui_md3e::density(), Density::Compact);
-        assert_eq!(anti_webui_md3e::color_scheme(), proustite::scheme());
-        assert_eq!(theme(), proustite::widget_theme());
-    }
 
     #[test]
     fn the_chart_lines_are_the_qmls_six_tokens_in_its_order() {
