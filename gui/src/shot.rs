@@ -6,7 +6,8 @@
 //! `minka_ledger::Book`, before it draws: headless drawing has no event
 //! loop to wait for a pipe with, so the book answers each of the window's
 //! requests as it is made (`Core::local`) and the picture is drawn once,
-//! settled.
+//! settled. It is drawn at rest, as the window is seen once what moves by
+//! itself as it opens has stopped ([`pixels`]).
 //!
 //! The book is the picture's own, never one the window would open. It is
 //! made in `$XDG_CACHE_HOME/minka-ledger` (`~/.cache/minka-ledger` when
@@ -393,6 +394,23 @@ fn view(drawn: Drawn, panel: Panel, today: NaiveDate) -> Div {
     frame::root(state_for(drawn, panel, today))
 }
 
+/// The picture's pixels, RGBA8 row by row, at the size [`size`] gives for
+/// `scale`: the window at rest, as it is seen once what moves by itself as
+/// it opens has stopped (`headless::render_rgba`). md3e's bar under
+/// the chosen tab is one such: it is placed 24 wide before its label has
+/// been measured, and springs from there to the label's width
+/// (anti-webui-md3e's components/tabs.rs:111-137), so a first frame has it
+/// at 24.
+fn pixels(
+    drawn: Drawn,
+    panel: Panel,
+    today: NaiveDate,
+    scale: f64,
+) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let (width, height, scale) = size(scale);
+    headless::render_rgba(width, height, scale, move || view(drawn, panel, today))
+}
+
 /// The window's state for a picture, settled: every request the window
 /// makes as it opens is answered before this returns.
 fn state_for(drawn: Drawn, panel: Panel, today: NaiveDate) -> AppState {
@@ -506,9 +524,8 @@ pub fn write(shot: &Shot, world: &World) -> Result<(), Failed> {
         (_, Some((path, book, _))) => Drawn::Book(path.clone(), book.clone()),
         (_, None) => return Err(Failed::Drawing("the picture's book was not made".into())),
     };
-    let (width, height, scale) = size(shot.scale);
-    let panel = shot.panel;
-    let rendered = headless::render_rgba(width, height, scale, move || view(drawn, panel, today))
+    let (width, height, _) = size(shot.scale);
+    let rendered = pixels(drawn, shot.panel, today, shot.scale)
         .map_err(|e| format!("the {} view could not be drawn: {e}", shot.view.name()));
     // The book is closed before its file is removed or left for the
     // window, so SQLite has folded its log into the one file.
@@ -532,9 +549,11 @@ pub fn write(shot: &Shot, world: &World) -> Result<(), Failed> {
 mod tests {
     use super::*;
     use crate::core::tests::{STARTED, Scratch};
-    use crate::frame::tests::Open;
+    use crate::frame::tests::{Open, quads};
     use crate::state::NO_ANSWER;
+    use crate::theme::{RED, color};
     use crate::today::tests::day;
+    use anti_webui::core::geometry::RectI;
     use std::cell::Cell;
     use std::ffi::OsString;
     use std::os::unix::fs::symlink;
@@ -789,13 +808,16 @@ mod tests {
         assert!(!scratch.0.join("try.db").exists());
         assert_eq!(names_in(&place), ["kept.db"]);
         assert_eq!(std::fs::read(place.join("kept.db")).unwrap(), b"a book");
-        // And with status 2 from the command line.
+        // And with status 2 from the command line, as of the same day.
+        let today = crate::today::iso(as_of());
         let args: Vec<OsString> = [
             "--shot",
             "empty",
             png.to_str().unwrap(),
             "--book",
             scratch.0.join("try.db").to_str().unwrap(),
+            "--today",
+            today.as_str(),
         ]
         .map(OsString::from)
         .to_vec();
@@ -1092,7 +1114,12 @@ mod tests {
 
     /// The view of a picture on a `Ui` with no GPU, to read what it shows.
     fn shown(drawn: impl FnOnce() -> Drawn + 'static, panel: Panel) -> Open {
-        Open::built(1.0, frame::WIDTH, frame::HEIGHT, move || {
+        shown_at(1.0, drawn, panel)
+    }
+
+    /// The same at `scale`.
+    fn shown_at(scale: f64, drawn: impl FnOnce() -> Drawn + 'static, panel: Panel) -> Open {
+        Open::built(scale, frame::WIDTH, frame::HEIGHT, move || {
             let state = state_for(drawn(), panel, day(2026, 12, 5));
             (state, frame::root(state))
         })
@@ -1184,5 +1211,86 @@ mod tests {
         assert_eq!(View::names(), "refusal, empty, seeded, stopped");
         assert_eq!(size(1.0), (900, 620, 1.0));
         assert_eq!(size(1.25), (1125, 775, 1.25));
+    }
+
+    /// Where a settled frame of the stopped view has md3e's bar under the
+    /// chosen tab, in physical pixels: its one box of `red`.
+    fn settled_bar(scale: f64, panel: Panel) -> RectI {
+        let red = color(RED).snapped();
+        let bars: Vec<RectI> = quads(&shown_at(scale, || Drawn::Stopped, panel).settled())
+            .into_iter()
+            .filter(|q| q.background == red && !q.rect.is_empty())
+            .map(|q| q.rect)
+            .collect();
+        assert_eq!(bars.len(), 1, "{panel:?} at {scale}: {bars:?}");
+        bars[0]
+    }
+
+    /// In a picture, the bar under the chosen tab is where a settled frame
+    /// of the same view has it and as wide, at scales 1 and 1.25, with the
+    /// overview's tab chosen and with the graph's: as wide as its label,
+    /// not the 24 logical pixels md3e places it at first. And `write`
+    /// writes these pixels.
+    ///
+    /// It renders on the GPU, so it is left out of `cargo test` and run
+    /// alone, in Mesa's software renderer, as MinkaShot's pixel tests are.
+    /// There every device of the one headless adapter draws in that
+    /// adapter's GL context (wgpu-hal's gles backend), and a picture drawn
+    /// while other tests draw can come out wrong:
+    ///
+    /// ```sh
+    /// env -u WAYLAND_DISPLAY WGPU_BACKEND=gl LIBGL_ALWAYS_SOFTWARE=1 \
+    ///     __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json \
+    ///     cargo test -p minkaledger -- --ignored shot::tests::render
+    /// ```
+    #[test]
+    #[ignore = "renders on the GPU: run alone, as the comment says"]
+    fn render_the_bar_under_the_chosen_tab_is_where_a_settled_frame_has_it() {
+        for scale in [1.0, 1.25] {
+            for panel in [Panel::Overview, Panel::Graph] {
+                let place = format!("{panel:?} at {scale}");
+                let bar = settled_bar(scale, panel);
+                assert!(
+                    f64::from(bar.width) > 24.0 * scale + 2.0,
+                    "{place}: {bar:?}"
+                );
+                let (width, _, _) = size(scale);
+                let rgba = pixels(Drawn::Stopped, panel, as_of(), scale).unwrap();
+                // The bar's lowest row, under its rounded top: where it is
+                // `red`, and nothing else on that row is.
+                let y = (bar.y + bar.height - 1) as u32;
+                let red: Vec<i32> = (0..width)
+                    .filter(|&x| {
+                        let at = ((y * width + x) * 4) as usize;
+                        rgba[at..at + 4] == [255, 0, 0, 255]
+                    })
+                    .map(|x| x as i32)
+                    .collect();
+                println!(
+                    "{place}: the frame's bar is {bar:?}; the picture's row {y} is red at {:?} to \
+                     {:?}, {} pixels",
+                    red.first(),
+                    red.last(),
+                    red.len()
+                );
+                assert_eq!(red.first(), Some(&bar.x), "{place}");
+                assert_eq!(red.last(), Some(&(bar.x + bar.width - 1)), "{place}");
+                assert_eq!(red.len() as i32, bar.width, "{place}: one run");
+            }
+        }
+        // `write` writes these pixels.
+        let scratch = Scratch::new("shot-at-rest");
+        let png = scratch.0.join("stopped.png");
+        assert_eq!(
+            write(&shot(View::Stopped, png.clone()), &world_in(&scratch)),
+            Ok(())
+        );
+        let (width, height, _) = size(1.0);
+        let drawn = pixels(Drawn::Stopped, Panel::Overview, as_of(), 1.0).unwrap();
+        let encoded = headless::encode_png(width, height, &drawn).unwrap();
+        assert!(
+            std::fs::read(&png).unwrap() == encoded,
+            "not the picture at rest"
+        );
     }
 }
