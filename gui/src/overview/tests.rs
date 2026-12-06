@@ -17,7 +17,8 @@ use crate::state::Loaded;
 use crate::state::tests::nothing_coming;
 use crate::today::tests::day;
 use crate::today::iso;
-use anti_webui::core::event::{KeyEvent, WindowEvent};
+use anti_webui::app::headless::{popups_shown, press_key};
+use anti_webui::core::event::WindowEvent;
 use anti_webui::core::geometry::PointI;
 use anti_webui::core::platform::{PlatformRequest, PopupParams};
 use anti_webui::core::scene::{PathPaint, Primitive, Scene};
@@ -185,16 +186,7 @@ fn pick(o: &mut Open, name: &str, shift: bool) {
 }
 
 fn key(o: &mut Open, named: NamedKey) {
-    for pressed in [true, false] {
-        o.ui.handle_event(WindowEvent::Key(KeyEvent {
-            key: Key::Named(named),
-            text: None,
-            modifiers: Modifiers::default(),
-            pressed,
-            repeat: false,
-        }));
-    }
-    o.ui.update();
+    press_key(&mut o.ui, named);
 }
 
 /// The overview's three boxes, left to right and top to bottom: those of
@@ -477,14 +469,7 @@ fn escape_chooses_none_unless_a_shown_field_is_typed_in_or_another_panel_shows()
 
 /// The menus asked for since the last look.
 fn menus_shown(o: &mut Open) -> Vec<PopupParams> {
-    o.ui.update();
-    o.ui.take_requests()
-        .into_iter()
-        .filter_map(|r| match r {
-            PlatformRequest::ShowPopup(p) => Some(p),
-            _ => None,
-        })
-        .collect()
+    popups_shown(&mut o.ui)
 }
 
 /// `menu` laid out where a platform with room for it puts it: under the

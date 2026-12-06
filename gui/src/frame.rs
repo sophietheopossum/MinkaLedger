@@ -470,11 +470,12 @@ pub(crate) mod tests {
     use crate::state::SeriesFrom;
     use crate::state::tests::{FIRST, answered, over_a_stand_in};
     use crate::today::tests::{Hand, day};
+    use anti_webui::app::headless::{filled, first_frame, spread};
     use anti_webui::core::Ui;
     use anti_webui::core::channel::pump;
     use anti_webui::core::event::{Modifiers, PointerButton, WindowEvent};
     use anti_webui::core::geometry::{PointF, RectI, Scale, SizeI};
-    use anti_webui::core::scene::{GlyphRun, Primitive, Quad, Scene};
+    use anti_webui::core::scene::{GlyphRun, Quad, Scene};
     use anti_webui::core::tree::{NodeKind, with_doc};
     use minka_ipc::child::News;
     use minka_ipc::fake::until;
@@ -504,18 +505,11 @@ pub(crate) mod tests {
                 out.set(Some(state));
                 root
             });
-            let scale_of = Scale::from_f64(scale);
-            ui.handle_event(WindowEvent::Resized {
-                size: SizeI::new(
-                    (width as f64 * scale).round() as i32,
-                    (height as f64 * scale).round() as i32,
-                ),
-                scale: scale_of,
-            });
-            ui.handle_event(WindowEvent::Focused(true));
-            ui.update();
-            ui.animate(Instant::now());
-            ui.update();
+            let size = SizeI::new(
+                (width as f64 * scale).round() as i32,
+                (height as f64 * scale).round() as i32,
+            );
+            first_frame(&mut ui, size, Scale::from_f64(scale));
             Open {
                 ui,
                 scale,
@@ -630,45 +624,10 @@ pub(crate) mod tests {
         }
     }
 
-    /// The boxes of a scene and of the layers in it, where they are in the
-    /// window.
-    pub(crate) fn quads(scene: &Scene) -> Vec<Quad> {
-        let mut all = Vec::new();
-        for p in &scene.primitives {
-            match p {
-                Primitive::Quad(q) => all.push(q.clone()),
-                Primitive::Layer(l) => all.extend(quads(&l.content).into_iter().map(|mut q| {
-                    q.rect = q.rect.translate(l.origin.x, l.origin.y);
-                    q
-                })),
-                _ => {}
-            }
-        }
-        all
-    }
-
-    /// The same for runs of text: each with where its first glyph starts.
-    pub(crate) fn runs(scene: &Scene) -> Vec<(GlyphRun, f32, f32)> {
-        let mut all = Vec::new();
-        for p in &scene.primitives {
-            match p {
-                Primitive::Glyphs(g) => {
-                    let (x, y) = g
-                        .glyphs
-                        .first()
-                        .map_or((0.0, 0.0), |first| (first.x, first.y));
-                    all.push((g.clone(), x, y));
-                }
-                Primitive::Layer(l) => all.extend(
-                    runs(&l.content)
-                        .into_iter()
-                        .map(|(g, x, y)| (g, x + l.origin.x as f32, y + l.origin.y as f32)),
-                ),
-                _ => {}
-            }
-        }
-        all
-    }
+    // The boxes of a scene and of the layers in it, where they are in the
+    // window, and the same for runs of text, each with where its first glyph
+    // starts (`runs`): the toolkit's, which the other tests take from here.
+    pub(crate) use anti_webui::app::headless::{first_glyphs as runs, quads};
 
     /// The runs of the text at `rect`: those that start in it, one to a
     /// line of the text.
@@ -683,17 +642,6 @@ pub(crate) mod tests {
             })
             .map(|(run, _, _)| run)
             .collect()
-    }
-
-    /// How uneven a run's letters are set: the widest step from one glyph
-    /// to the next, less the narrowest. Nothing in a monospace font, and
-    /// pixels in a proportional one.
-    fn spread(run: &GlyphRun) -> f32 {
-        let steps: Vec<f32> = run.glyphs.windows(2).map(|g| g[1].x - g[0].x).collect();
-        assert!(steps.len() > 3, "{} glyphs", run.glyphs.len());
-        let widest = steps.iter().copied().fold(f32::MIN, f32::max);
-        let narrowest = steps.iter().copied().fold(f32::MAX, f32::min);
-        widest - narrowest
     }
 
     /// How high md3e's tabs are in the compact size (anti-webui-md3e's
@@ -712,11 +660,7 @@ pub(crate) mod tests {
 
     /// The boxes filled with a token's colour.
     fn of(scene: &Scene, hex: u32) -> Vec<RectI> {
-        quads(scene)
-            .into_iter()
-            .filter(|q| q.background == color(hex).snapped() && !q.rect.is_empty())
-            .map(|q| q.rect)
-            .collect()
+        filled(scene, color(hex))
     }
 
     fn token(hex: u32) -> Color {
