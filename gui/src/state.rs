@@ -1,6 +1,7 @@
 //! What the window holds while it is open: which panel shows, the date it
-//! is as of, what it shows of the core, and what the core answered to the
-//! requests it makes as it opens.
+//! is as of, what it shows of the core, what the core answered to the
+//! requests it makes as it opens, which accounts are chosen and which
+//! scenarios are on.
 //!
 //! The QML keeps which panel shows in eleven booleans (shell.qml:34-38,
 //! :98-108), switched on and off by hand in each button's handler
@@ -9,6 +10,8 @@
 //! written once ([`Panel::closes_to`]).
 
 use crate::core::{Core, Reply, Status};
+use crate::model::lines::{kept, picked, toggled};
+use crate::model::reply::balances as read_balances;
 use crate::rail::BookPath;
 use crate::today::{AsOf, iso};
 use anti_webui::prelude::*;
@@ -266,47 +269,6 @@ pub struct Loaded {
     pub projection: Option<Value>,
 }
 
-/// What a line says of a request the core has not answered yet.
-pub const NO_ANSWER: &str = "no answer yet";
-
-/// How many things a list the core answered with holds, in words: "2
-/// accounts", "1 scenario".
-fn counted(list: Option<&Value>, one: &str, many: &str) -> String {
-    match list.and_then(Value::as_array).map(Vec::len) {
-        Some(1) => format!("1 {one}"),
-        Some(count) => format!("{count} {many}"),
-        None => "an answer that is no list".into(),
-    }
-}
-
-impl Loaded {
-    /// What each of the six requests answered, as a line: the method, and
-    /// how much came back. It stands where the overview will, so a window
-    /// with no view of the book yet still shows that it reads one.
-    pub fn lines(&self) -> [(&'static str, String); 6] {
-        let of = |answer: &Option<Value>, one, many| match answer {
-            None => NO_ANSWER.to_owned(),
-            Some(list) => counted(Some(list), one, many),
-        };
-        let projection = match &self.projection {
-            None => NO_ANSWER.to_owned(),
-            Some(projection) => format!(
-                "{}, {}",
-                counted(projection.get("occurrences"), "occurrence", "occurrences"),
-                counted(projection.get("balances"), "balance", "balances"),
-            ),
-        };
-        [
-            ("account.balances", of(&self.balances, "open account", "open accounts")),
-            ("account.history", of(&self.history, "history", "histories")),
-            ("scenario.list", of(&self.scenarios, "scenario", "scenarios")),
-            ("account.list", of(&self.accounts, "account", "accounts")),
-            ("currency.list", of(&self.currencies, "currency", "currencies")),
-            ("forecast.project", projection),
-        ]
-    }
-}
-
 /// The window's state: signals, so it is `Copy` and every view reads the
 /// same ones.
 #[derive(Clone, Copy)]
@@ -323,6 +285,18 @@ pub struct AppState {
     /// What the core answered as the window opened, and after every write
     /// and every turn of the date since.
     pub loaded: Signal<Loaded>,
+    /// The accounts chosen in ACCOUNTS, in the order they were chosen, which
+    /// the chart draws a line to each of; with none it draws the totals
+    /// (`selectedAccounts`, shell.qml:88-91).
+    pub selected: Signal<Vec<i64>>,
+    /// The scenarios that are on, which the projection counts, in the order
+    /// they were switched on (`activeScenarios`, shell.qml:97).
+    pub scenarios_on: Signal<Vec<i64>>,
+    /// The window's box, which has the keys while nothing in it does
+    /// (`frame::root`). What took the focus for a while, as a menu does,
+    /// gives it back here when it goes, or the keys would go to nothing and
+    /// Escape would not reach the window.
+    pub keys: NodeRef,
     /// The book that is open, or none: the header shows it, and with none
     /// the window is the page that says no book was named.
     book: Signal<Option<BookPath>>,
@@ -342,6 +316,9 @@ impl AppState {
             today: signal(today),
             core,
             loaded: signal(Loaded::default()),
+            selected: signal(Vec::new()),
+            scenarios_on: signal(Vec::new()),
+            keys: node_ref(),
             book: signal(book),
             calls: signal(Core::none(core)),
         }
@@ -421,16 +398,44 @@ impl AppState {
         self.open(self.panel.get_untracked().closes_to());
     }
 
+    /// What a click on an account does: it alone is chosen, or with
+    /// `extend`, a shift-click, it is added to what is chosen or taken out
+    /// of it (`pickAccount`, shell.qml:297-306).
+    pub fn pick(self, account_id: i64, extend: bool) {
+        let next = self
+            .selected
+            .with_untracked(|chosen| picked(chosen, account_id, extend));
+        self.selected.set_if_changed(next);
+    }
+
+    /// What Escape does on the overview: nothing is chosen, and the chart
+    /// draws the totals (shell.qml:393-415).
+    pub fn clear_selection(self) {
+        self.selected.set_if_changed(Vec::new());
+    }
+
+    /// Switches a scenario on or off, and asks the book again: the
+    /// projection is asked for with the scenarios that are on. Nothing is
+    /// written (`toggleScenario`, shell.qml:111-121).
+    pub fn toggle_scenario(self, scenario_id: i64) {
+        let next = self
+            .scenarios_on
+            .with_untracked(|on| toggled(on, scenario_id));
+        self.scenarios_on.set(next);
+        self.refresh();
+    }
+
     /// Asks the book for what the window shows, as the QML's `refresh`
     /// does (shell.qml:133-154): the same six requests with the same
     /// parameters, in its order. The balances are as of today and not the
     /// sum of everything ever dated, and the projection starts from the
-    /// same day, so the two agree. No scenario is switched on yet, so the
-    /// projection is asked for with none.
+    /// same day, so the two agree; it counts the scenarios that are on.
+    /// An account the balances no longer have leaves the selection
+    /// (shell.qml:140-143); an answer that does not read leaves it as it is.
     pub fn refresh(self) {
         let as_of = AsOf::of(self.today.get_untracked());
         let (today, horizon, from) = (iso(as_of.today), iso(as_of.horizon), iso(as_of.history_from));
-        let loaded = self.loaded;
+        let (loaded, selected) = (self.loaded, self.selected);
         let keep = move |slot: fn(&mut Loaded) -> &mut Option<Value>| {
             move |reply: Reply| {
                 if let Ok(answer) = reply {
@@ -441,7 +446,17 @@ impl AppState {
         self.request(
             "account.balances",
             json!({ "as_of": today }),
-            keep(|loaded| &mut loaded.balances),
+            move |reply: Reply| {
+                if let Ok(answer) = reply {
+                    batch(|| {
+                        if let Ok(balances) = read_balances(&answer) {
+                            let next = selected.with_untracked(|chosen| kept(chosen, &balances));
+                            selected.set_if_changed(next);
+                        }
+                        loaded.update(|loaded| loaded.balances = Some(answer));
+                    });
+                }
+            },
         );
         self.request(
             "account.history",
@@ -451,9 +466,10 @@ impl AppState {
         self.request("scenario.list", json!({}), keep(|loaded| &mut loaded.scenarios));
         self.request("account.list", json!({}), keep(|loaded| &mut loaded.accounts));
         self.request("currency.list", json!({}), keep(|loaded| &mut loaded.currencies));
+        let scenarios = self.scenarios_on.get_untracked();
         self.request(
             "forecast.project",
-            json!({ "as_of": today, "horizon": horizon, "scenarios": [] }),
+            json!({ "as_of": today, "horizon": horizon, "scenarios": scenarios }),
             keep(|loaded| &mut loaded.projection),
         );
     }
@@ -482,6 +498,13 @@ pub(crate) mod tests {
     /// Every call a stand-in core was asked, with its parameters.
     pub(crate) type Asked = Rc<RefCell<Vec<(String, Value)>>>;
 
+    /// What the core answers to `forecast.project` for a book with nothing
+    /// coming, asked with `params`.
+    pub(crate) fn nothing_coming(params: &Value) -> Value {
+        json!({ "occurrences": [], "balances": [], "as_of": params["as_of"],
+                "horizon": params["horizon"] })
+    }
+
     /// A state over a stand-in core that keeps what it is asked and answers
     /// every method with an empty list, but `forecast.project`, which it
     /// answers as the core does for a book with nothing coming, and
@@ -493,7 +516,7 @@ pub(crate) mod tests {
         state.attach(Core::local(state.core, move |method, params| {
             kept.borrow_mut().push((method.to_owned(), params.clone()));
             match method {
-                "forecast.project" => Ok(json!({ "occurrences": [], "balances": [] })),
+                "forecast.project" => Ok(nothing_coming(&params)),
                 "account.create" if params["name"] == "Opening balances" => Err(json!({
                     "code": "reserved_name",
                     "message": "Opening balances is the book's own name",
@@ -732,7 +755,8 @@ pub(crate) mod tests {
         assert_eq!(loaded.balances, Some(json!([])));
         assert_eq!(
             loaded.projection,
-            Some(json!({ "occurrences": [], "balances": [] }))
+            Some(json!({ "occurrences": [], "balances": [], "as_of": "2026-12-05",
+                         "horizon": "2027-12-05" }))
         );
     }
 
@@ -817,29 +841,113 @@ pub(crate) mod tests {
         assert_eq!(state.loaded.get_untracked(), Loaded::default());
     }
 
+    /// Whether each of the six requests has been answered.
+    pub(crate) fn answered(loaded: &Loaded) -> bool {
+        [
+            &loaded.balances,
+            &loaded.history,
+            &loaded.scenarios,
+            &loaded.accounts,
+            &loaded.currencies,
+            &loaded.projection,
+        ]
+        .iter()
+        .all(|answer| answer.is_some())
+    }
+
+    /// A state over a stand-in core whose open accounts are those `open`
+    /// holds when it is asked, each a pound account named by its id.
+    fn over_accounts(open: Rc<RefCell<Vec<i64>>>) -> (AppState, Asked) {
+        let state = AppState::new(Some(crate::core::tests::book()), day(2026, 12, 5));
+        let asked = Asked::default();
+        let kept = asked.clone();
+        state.attach(Core::local(state.core, move |method, params| {
+            kept.borrow_mut().push((method.to_owned(), params.clone()));
+            match method {
+                "account.balances" => Ok(Value::Array(
+                    open.borrow()
+                        .iter()
+                        .map(|id| {
+                            json!({ "account_id": id, "name": format!("account {id}"),
+                                    "kind": "asset", "currency": "GBP", "balance_minor": 0 })
+                        })
+                        .collect(),
+                )),
+                "forecast.project" => Ok(nothing_coming(&params)),
+                _ => Ok(json!([])),
+            }
+        }));
+        (state, asked)
+    }
+
     #[test]
-    fn what_was_answered_is_said_a_line_to_a_request() {
-        let empty = Loaded::default();
-        assert!(empty.lines().iter().all(|(_, said)| said == NO_ANSWER));
-        assert_eq!(empty.lines().map(|(method, _)| method), FIRST);
-        let loaded = Loaded {
-            balances: Some(json!([{}, {}])),
-            history: Some(json!([{}])),
-            scenarios: Some(json!([])),
-            accounts: Some(json!([{}, {}, {}])),
-            currencies: Some(json!({ "not": "a list" })),
-            projection: Some(json!({ "occurrences": [{}], "balances": [{}, {}] })),
-        };
+    fn a_click_chooses_one_account_a_shift_click_more_and_escape_none() {
+        // shell.qml:297-306, :413.
+        let (state, asked) = over_a_stand_in();
+        state.pick(4, false);
+        assert_eq!(state.selected.get_untracked(), [4]);
+        state.pick(1, true);
+        state.pick(9, true);
+        assert_eq!(state.selected.get_untracked(), [4, 1, 9]);
+        state.pick(1, true);
+        assert_eq!(state.selected.get_untracked(), [4, 9]);
+        state.pick(7, false);
+        assert_eq!(state.selected.get_untracked(), [7]);
+        state.clear_selection();
+        assert_eq!(state.selected.get_untracked(), [0_i64; 0]);
+        // Choosing asks the book nothing: what the chart draws is worked
+        // out from what was answered.
+        assert!(asked.borrow().is_empty());
+    }
+
+    #[test]
+    fn an_account_that_went_away_takes_its_selection_with_it_when_the_book_is_asked_again() {
+        // shell.qml:140-143.
+        let open = Rc::new(RefCell::new(vec![1, 2, 3]));
+        let (state, _) = over_accounts(open.clone());
+        state.refresh();
+        state.pick(3, false);
+        state.pick(1, true);
+        state.pick(2, true);
+        open.borrow_mut().retain(|id| *id != 1);
+        state.refresh();
+        assert_eq!(state.selected.get_untracked(), [3, 2]);
+        // An answer that does not read leaves it as it is.
+        let unreadable = AppState::new(Some(crate::core::tests::book()), day(2026, 12, 5));
+        unreadable.attach(Core::local(unreadable.core, |method, _| match method {
+            "account.balances" => Ok(json!([{ "account_id": 1 }])),
+            _ => Ok(json!([])),
+        }));
+        unreadable.pick(5, false);
+        unreadable.refresh();
+        assert_eq!(unreadable.selected.get_untracked(), [5]);
+    }
+
+    #[test]
+    fn a_scenario_switched_on_is_counted_in_the_projection_and_nothing_is_written() {
+        // shell.qml:111-121, :151-153.
+        let (state, asked) = over_a_stand_in();
+        let revision = state.core.revision.get_untracked();
+        state.toggle_scenario(5);
+        state.toggle_scenario(2);
+        assert_eq!(state.scenarios_on.get_untracked(), [5, 2]);
+        // Each switch asks the book again, as the QML's refresh does.
+        assert_eq!(methods(&asked)[..6], FIRST);
+        assert_eq!(methods(&asked)[6..], FIRST);
         assert_eq!(
-            loaded.lines().map(|(_, said)| said),
-            [
-                "2 open accounts",
-                "1 history",
-                "0 scenarios",
-                "3 accounts",
-                "an answer that is no list",
-                "1 occurrence, 2 balances",
-            ]
+            asked.borrow()[11].1,
+            json!({ "as_of": "2026-12-05", "horizon": "2027-12-05", "scenarios": [5, 2] })
         );
+        state.toggle_scenario(5);
+        assert_eq!(
+            asked.borrow()[17].1,
+            json!({ "as_of": "2026-12-05", "horizon": "2027-12-05", "scenarios": [2] })
+        );
+        assert_eq!(state.core.revision.get_untracked(), revision, "nothing written");
+        // And the date turning keeps them on.
+        state.follow_book();
+        state.today.set(day(2026, 12, 6));
+        let last = asked.borrow().last().unwrap().1.clone();
+        assert_eq!(last["scenarios"], json!([2]));
     }
 }

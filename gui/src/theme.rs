@@ -31,8 +31,6 @@ pub fn install() {
 /// once, in the order they are handed out (`seriesPalette`,
 /// services/Theme.qml:27-30). Tokens only, so the chart stays inside the
 /// palette; six is as many lines as the chart keeps legible.
-// Nothing draws the chart yet, so nothing reads it.
-#[allow(dead_code)]
 pub const SERIES_PALETTE: [u32; 6] = [OK_GREEN, PURPLE, WARN_AMBER, TEXT, RED_DIM, TEXT_MUTED];
 
 /// What a panel is headed with: Roboto Flex, `fontSize - 2` (11 px),

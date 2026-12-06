@@ -22,7 +22,7 @@ use crate::core;
 use crate::frame::{self, Opening};
 use crate::instance;
 use crate::rail::{self, Rail, World};
-use crate::shot::{self, SCALES, Shot, View};
+use crate::shot::{self, Acts, SCALES, Shot, View};
 use crate::state::Panel;
 use crate::today;
 use chrono::NaiveDate;
@@ -36,6 +36,7 @@ const USAGE: &str = "\
 usage: minkaledger [--db <file> | --default-book]
        minkaledger --shot <view> <file.png> [--scale <n>]
                    [--panel <name>] [--book <file>] [--today <date>]
+                   [--select <names>] [--copy <name>] [--pointer <x>,<y>]
        minkaledger --help
 
 MinkaLedger's window. It opens the book that is named, and closing the
@@ -81,9 +82,10 @@ that variable is unset), never from the book --db, MINKA_LEDGER_DB or
   <view>            refusal: the window with no book named;
                     empty: the window over a new book;
                     seeded: the window over a small book that is always the
-                    same: two accounts of your own in two currencies, what
-                    they are paid from and into, six payments, one recurring
-                    payment and one scenario;
+                    same: three accounts of your own in two currencies, a
+                    card owed on, what they are paid from and into, ten
+                    payments, the rent each month and a scenario with a
+                    cheaper rent;
                     stopped: the window once its core has exited because it
                     could not open its book
   <file.png>        where the picture goes. Its name has to end in .png. A
@@ -104,6 +106,17 @@ that variable is unset), never from the book --db, MINKA_LEDGER_DB or
   --today <date>    the date the picture is as of, as 2026-12-05; today's
                     when left out. With it, the same command draws the same
                     picture on any day
+  --select <names>  for empty and seeded, on the overview: the accounts to
+                    click in ACCOUNTS before the picture is drawn, by their
+                    names with commas between them. The first is clicked,
+                    and every other one shift-clicked
+  --copy <name>     for empty and seeded, on the overview: the account whose
+                    copy menu is open in the picture, opened by a
+                    right-click on it once any accounts are clicked
+  --pointer <x>,<y> for empty and seeded: where the pointer is put before
+                    the picture is drawn, once any accounts are clicked and
+                    a menu opened, in the window's logical pixels, as
+                    600,300
 
 Exit status: 0 done, or a window was already open; 1 the window or the
 picture failed; 2 usage, or a --book that may not be used.";
@@ -172,6 +185,9 @@ pub fn parse(args: &[OsString]) -> Result<Request, String> {
     let mut panel: Option<Panel> = None;
     let mut book: Option<PathBuf> = None;
     let mut today: Option<NaiveDate> = None;
+    let mut select: Option<Vec<String>> = None;
+    let mut copy: Option<String> = None;
+    let mut pointer: Option<(f32, f32)> = None;
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
         // What follows a flag, which has to be there.
@@ -243,6 +259,37 @@ pub fn parse(args: &[OsString]) -> Result<Request, String> {
                     format!("--today takes a date as 2026-12-05, not {given:?}")
                 })?);
             }
+            Some("--select") => {
+                once(select.is_some(), "--select")?;
+                let given = text(value("--select", "accounts' names")?, "names")?;
+                let names: Vec<String> = given.split(',').map(str::to_owned).collect();
+                if names.iter().any(String::is_empty) {
+                    return Err(format!(
+                        "--select takes accounts' names with commas between them, not {given:?}"
+                    ));
+                }
+                select = Some(names);
+            }
+            Some("--copy") => {
+                once(copy.is_some(), "--copy")?;
+                let name = text(value("--copy", "an account's name")?, "name")?;
+                if name.is_empty() {
+                    return Err("--copy needs an account's name, and the name given is empty".into());
+                }
+                copy = Some(name);
+            }
+            Some("--pointer") => {
+                once(pointer.is_some(), "--pointer")?;
+                let given = text(value("--pointer", "a place in the window")?, "place")?;
+                pointer = Some(place(&given).ok_or_else(|| {
+                    format!(
+                        "--pointer takes a place inside the window as x,y in its logical pixels, \
+                         from 0,0 to {},{}, not {given:?}",
+                        frame::WIDTH,
+                        frame::HEIGHT
+                    )
+                })?);
+            }
             _ => return Err(format!("unknown argument {:?}", arg.to_string_lossy())),
         }
     }
@@ -258,6 +305,9 @@ pub fn parse(args: &[OsString]) -> Result<Request, String> {
             (panel.is_some(), "--panel"),
             (book.is_some(), "--book"),
             (today.is_some(), "--today"),
+            (select.is_some(), "--select"),
+            (copy.is_some(), "--copy"),
+            (pointer.is_some(), "--pointer"),
         ] {
             if given {
                 return Err(format!("{flag} is only for --shot"));
@@ -285,6 +335,25 @@ pub fn parse(args: &[OsString]) -> Result<Request, String> {
     if panel.is_some() && view == View::Refusal {
         return Err("--panel is not for refusal, which has no panels".into());
     }
+    for (given, flag) in [
+        (select.is_some(), "--select"),
+        (copy.is_some(), "--copy"),
+        (pointer.is_some(), "--pointer"),
+    ] {
+        if given && !view.has_a_book() {
+            return Err(format!(
+                "{flag} is for a picture of a book, empty or seeded, and {} draws none",
+                view.name()
+            ));
+        }
+    }
+    for (given, flag) in [(select.is_some(), "--select"), (copy.is_some(), "--copy")] {
+        if given && panel.is_some_and(|panel| panel != Panel::Overview) {
+            return Err(format!(
+                "{flag} clicks accounts in ACCOUNTS, which only the overview shows"
+            ));
+        }
+    }
     if help {
         return Ok(Request::Help);
     }
@@ -295,7 +364,25 @@ pub fn parse(args: &[OsString]) -> Result<Request, String> {
         panel: panel.unwrap_or_default(),
         book,
         today,
+        acts: Acts {
+            select: select.unwrap_or_default(),
+            copy,
+            pointer,
+        },
     }))
+}
+
+/// A place in the window as `--pointer` takes it: `x,y`, in logical
+/// pixels, inside the window at its first size.
+fn place(given: &str) -> Option<(f32, f32)> {
+    let (x, y) = given.split_once(',')?;
+    let inside = |text: &str, end: i32| {
+        text.trim()
+            .parse::<f32>()
+            .ok()
+            .filter(|at| at.is_finite() && (0.0..end as f32).contains(at))
+    };
+    Some((inside(x, frame::WIDTH)?, inside(y, frame::HEIGHT)?))
 }
 
 /// The file an argument names. An empty name is an error, and so is a name
@@ -446,6 +533,7 @@ mod tests {
             panel: Panel::Overview,
             book: None,
             today: None,
+            acts: Acts::default(),
         }
     }
 
@@ -611,6 +699,77 @@ mod tests {
             ]),
             Ok(Request::Shot(all))
         );
+    }
+
+    #[test]
+    fn a_shot_of_a_book_can_click_accounts_and_put_the_pointer_before_it_is_drawn() {
+        let acts = |select: &[&str], pointer: Option<(f32, f32)>| Acts {
+            select: select.iter().map(|name| name.to_string()).collect(),
+            copy: None,
+            pointer,
+        };
+        assert_eq!(
+            parsed(&[
+                "--shot", "seeded", "a.png", "--select", "Current,Travel card", "--pointer",
+                "600,300.5",
+            ]),
+            Ok(Request::Shot(Shot {
+                acts: acts(&["Current", "Travel card"], Some((600.0, 300.5))),
+                ..shot(View::Seeded, "a.png")
+            }))
+        );
+        // A name with a comma in it is one account's for --copy.
+        assert_eq!(
+            parsed(&["--shot", "seeded", "a.png", "--copy", "Savings, joint"]),
+            Ok(Request::Shot(Shot {
+                acts: Acts {
+                    copy: Some("Savings, joint".into()),
+                    ..Acts::default()
+                },
+                ..shot(View::Seeded, "a.png")
+            }))
+        );
+        assert!(parsed(&["--shot", "seeded", "a.png", "--copy", ""]).is_err());
+        assert_eq!(
+            parsed(&["--pointer", "0,0", "--shot", "empty", "a.png", "--panel", "overview"]),
+            Ok(Request::Shot(Shot {
+                acts: acts(&[], Some((0.0, 0.0))),
+                ..shot(View::Empty, "a.png")
+            }))
+        );
+        // A view of no book has no accounts and no chart.
+        for list in [
+            &["--shot", "refusal", "a.png", "--select", "Current"][..],
+            &["--shot", "stopped", "a.png", "--copy", "Current"][..],
+            &["--shot", "stopped", "a.png", "--pointer", "10,10"][..],
+        ] {
+            let why = parsed(list).unwrap_err();
+            assert!(why.contains("draws none"), "{list:?}: {why}");
+        }
+        // Accounts are clicked on the overview; the pointer goes anywhere.
+        for flag in ["--select", "--copy"] {
+            let why = parsed(&["--shot", "seeded", "a.png", "--panel", "graph", flag, "Current"])
+                .unwrap_err();
+            assert!(why.contains("only the overview shows"), "{why}");
+        }
+        assert!(parsed(&["--shot", "seeded", "a.png", "--panel", "graph", "--pointer", "1,1"]).is_ok());
+        for names in ["", "Current,", ",Current", "a,,b"] {
+            let why = parsed(&["--shot", "seeded", "a.png", "--select", names]).unwrap_err();
+            assert!(why.contains("with commas between them"), "{names:?}: {why}");
+        }
+        // Inside the window at its first size, 900 by 620.
+        for place in ["600", "600,", "x,1", "-1,5", "900,5", "5,620", "NaN,5", "inf,5", "1;2"] {
+            let why = parsed(&["--shot", "seeded", "a.png", "--pointer", place]).unwrap_err();
+            assert!(why.starts_with("--pointer takes a place inside the window"), "{place:?}: {why}");
+        }
+        assert!(parsed(&["--shot", "seeded", "a.png", "--pointer", "899.5,619"]).is_ok());
+        for flag in ["--select", "--copy", "--pointer"] {
+            let why = parsed(&[flag, "1,1"]).unwrap_err();
+            assert_eq!(why, format!("{flag} is only for --shot"));
+            let why =
+                parsed(&["--shot", "seeded", "a.png", flag, "1,1", flag, "1,1"]).unwrap_err();
+            assert!(why.ends_with("is given twice"), "{why}");
+        }
     }
 
     #[test]

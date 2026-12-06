@@ -33,6 +33,12 @@
 //! exited because it could not open its book, which is drawn from what the
 //! core says then and starts nothing. With `--today`, nothing a picture
 //! shows depends on the day it is drawn.
+//!
+//! `--select`, `--copy` and `--pointer` ([`Acts`]) do in the window what
+//! someone at it would before it is drawn, as the toolkit's own events:
+//! click accounts in ACCOUNTS, a shift-click after the first, open an
+//! account's copy menu, then put the pointer somewhere, over the chart for
+//! its crosshair and readout.
 
 use crate::core::{Core, Failed as CoreFailed};
 use crate::frame;
@@ -41,7 +47,10 @@ use crate::state::{AppState, Panel};
 use crate::theme;
 use crate::today;
 use anti_webui::app::headless;
-use anti_webui::core::geometry::Scale;
+use anti_webui::core::Ui;
+use anti_webui::core::event::{Modifiers, PointerButton, WindowEvent};
+use anti_webui::core::geometry::{PointF, RectI, Scale};
+use anti_webui::core::tree::{NodeKind, with_doc};
 use anti_webui::prelude::Div;
 use chrono::NaiveDate;
 use minka_ipc::child::News;
@@ -118,6 +127,34 @@ pub struct Shot {
     pub book: Option<PathBuf>,
     /// `--today`: the date the picture is as of, in place of today's.
     pub today: Option<NaiveDate>,
+    /// `--select` and `--pointer`: what is done in the window before it is
+    /// drawn.
+    pub acts: Acts,
+}
+
+/// What a picture does in the window before it is drawn, as someone at it
+/// would, through the toolkit's own events: clicks on accounts in ACCOUNTS
+/// ([`Acts::select`]), a right-click on one that opens its copy menu
+/// ([`Acts::copy`]), then the pointer put somewhere ([`Acts::pointer`]).
+/// The picture is then drawn at rest, as every picture is, with the copy
+/// menu open over it if it was opened.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Acts {
+    /// The accounts clicked, by name: the first with a click, every other
+    /// with a shift-click, so the first is chosen alone and each other added
+    /// to it, or taken out again.
+    pub select: Vec<String>,
+    /// The account right-clicked once the clicks are done, by name.
+    pub copy: Option<String>,
+    /// Where the pointer is put once that is done, in the window's logical
+    /// pixels.
+    pub pointer: Option<(f32, f32)>,
+}
+
+impl Acts {
+    pub fn is_empty(&self) -> bool {
+        self.select.is_empty() && self.copy.is_none() && self.pointer.is_none()
+    }
 }
 
 /// Why no picture was written.
@@ -319,40 +356,52 @@ impl Target {
 
 /// The small book the `seeded` view is over, made through the methods the
 /// window itself calls. It is always the same, and every date in it is
-/// written out, so with `--today 2026-12-05` the picture is too: two
-/// accounts of one's own in two currencies, the four accounts they are
-/// paid from and into, six payments (one of them dated after that day),
-/// one recurring payment and one scenario.
+/// written out, so with `--today 2026-12-05` the picture is too: three
+/// accounts of one's own in two currencies, a savings account among them
+/// that carries a balance into the chart's year and is paid into three
+/// times in it; a card owed on; the four accounts they are paid from and
+/// into; ten payments, two of them dated after that day, one a payment of
+/// the card; the rent each month from January; and a scenario in which a
+/// cheaper rent is paid in its place.
 pub fn seed(book: &mut Book) -> Result<(), String> {
     let mut call = |method: &str, params: Value| {
         book.call(method, params)
             .map_err(|e| format!("the sample book could not be made: {method}: {e}"))
     };
-    let mut account = |name: &str, kind: &str, currency: &str, opening_minor: i64| {
+    let id_of = |made: Value, what: &str| {
+        made["id"]
+            .as_i64()
+            .ok_or_else(|| format!("the sample book could not be made: {what} has no id"))
+    };
+    let mut account = |name: &str, kind: &str, currency: &str, opening_minor: i64, on: &str| {
         let made = call(
             "account.create",
             json!({
                 "name": name, "kind": kind, "currency": currency,
-                "opening_minor": opening_minor, "opening_on": "2026-11-01",
+                "opening_minor": opening_minor, "opening_on": on,
             }),
         )?;
-        made["id"]
-            .as_i64()
-            .ok_or_else(|| format!("the sample book could not be made: {name} has no id"))
+        id_of(made, name)
     };
-    let current = account("Current", "asset", "GBP", 150_000)?;
-    let travel = account("Travel card", "asset", "EUR", 20_000)?;
-    let salary = account("Salary", "income", "GBP", 0)?;
-    let rent = account("Rent", "expense", "GBP", 0)?;
-    let groceries = account("Groceries", "expense", "GBP", 0)?;
-    let cafes = account("Cafés abroad", "expense", "EUR", 0)?;
+    let current = account("Current", "asset", "GBP", 150_000, "2026-11-01")?;
+    let travel = account("Travel card", "asset", "EUR", 20_000, "2026-11-01")?;
+    let salary = account("Salary", "income", "GBP", 0, "2026-11-01")?;
+    let rent = account("Rent", "expense", "GBP", 0, "2026-11-01")?;
+    let groceries = account("Groceries", "expense", "GBP", 0, "2026-11-01")?;
+    let cafes = account("Cafés abroad", "expense", "EUR", 0, "2026-11-01")?;
+    let savings = account("Savings", "asset", "GBP", 50_000, "2025-06-01")?;
+    let card = account("Card", "liability", "GBP", -12_000, "2026-10-15")?;
     let payments = [
+        ("2026-03-28", "To savings", salary, savings, 25_000),
+        ("2026-06-28", "To savings", salary, savings, 25_000),
+        ("2026-09-28", "To savings", salary, savings, 25_000),
         ("2026-11-28", "Salary", salary, current, 250_000),
         ("2026-12-01", "Rent", current, rent, 90_000),
         ("2026-12-01", "Weekly shop", current, groceries, 4_250),
         ("2026-12-03", "Coffee in Lisbon", travel, cafes, 380),
         ("2026-12-04", "Bakery", current, groceries, 1_899),
         ("2026-12-09", "Weekly shop", current, groceries, 4_500),
+        ("2026-12-20", "Card payment", current, card, 5_000),
     ];
     for (on, description, from, to, minor) in payments {
         call(
@@ -366,17 +415,24 @@ pub fn seed(book: &mut Book) -> Result<(), String> {
             }),
         )?;
     }
-    call(
-        "series.create",
+    let monthly_rent = |minor: i64, description: &str| {
         json!({
-            "description": "Rent", "rrule": "FREQ=MONTHLY;BYMONTHDAY=1", "dtstart": "2027-01-01",
+            "description": description, "rrule": "FREQ=MONTHLY;BYMONTHDAY=1",
+            "dtstart": "2027-01-01",
             "postings": [
-                { "account_id": current, "amount_minor": -90_000, "role": "primary" },
-                { "account_id": rent, "amount_minor": 90_000, "role": "balancing" },
+                { "account_id": current, "amount_minor": -minor, "role": "primary" },
+                { "account_id": rent, "amount_minor": minor, "role": "balancing" },
             ],
-        }),
-    )?;
-    call("scenario.create", json!({ "name": "A cheaper flat" }))?;
+        })
+    };
+    let rents = call("series.create", monthly_rent(90_000, "Rent"))?;
+    let rents = id_of(rents, "Rent")?;
+    let what_if = call("scenario.create", json!({ "name": "A cheaper flat" }))?;
+    let what_if = id_of(what_if, "A cheaper flat")?;
+    let mut cheaper = monthly_rent(70_000, "Cheaper rent");
+    cheaper["scenario_id"] = json!(what_if);
+    cheaper["supersedes_id"] = json!(rents);
+    call("series.create", cheaper)?;
     Ok(())
 }
 
@@ -401,14 +457,106 @@ fn view(drawn: Drawn, panel: Panel, today: NaiveDate) -> Div {
 /// been measured, and springs from there to the label's width
 /// (anti-webui-md3e's components/tabs.rs:111-137), so a first frame has it
 /// at 24.
+///
+/// `acts` are done first: they are fed to the window as its events once it
+/// is laid out, and the picture is drawn at rest after them
+/// (`headless::render_settled_rgba`), with the copy menu drawn where a
+/// platform with room for it puts it when it was opened
+/// (`headless::render_with_popups_rgba`). An account that `acts` names and
+/// ACCOUNTS does not show is an error, and no picture.
 fn pixels(
     drawn: Drawn,
     panel: Panel,
     today: NaiveDate,
     scale: f64,
+    acts: Acts,
 ) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     let (width, height, scale) = size(scale);
-    headless::render_rgba(width, height, scale, move || view(drawn, panel, today))
+    let view = move || view(drawn, panel, today);
+    if acts.is_empty() {
+        return headless::render_rgba(width, height, scale, view);
+    }
+    let failed: Rc<RefCell<Option<String>>> = Rc::default();
+    let told = failed.clone();
+    let menu = acts.copy.is_some();
+    let drive = move |ui: &mut Ui| {
+        if let Err(why) = act(ui, &acts, scale) {
+            *told.borrow_mut() = Some(why);
+        }
+    };
+    let rgba = if menu {
+        headless::render_with_popups_rgba(width, height, scale, view, drive)?
+    } else {
+        headless::render_settled_rgba(width, height, scale, view, drive)?
+    };
+    match failed.borrow_mut().take() {
+        Some(why) => Err(why.into()),
+        None => Ok(rgba),
+    }
+}
+
+/// Does `acts` in the window, laid out at `scale`.
+fn act(ui: &mut Ui, acts: &Acts, scale: f64) -> Result<(), String> {
+    let clicks = acts
+        .select
+        .iter()
+        .enumerate()
+        .map(|(i, name)| (name, PointerButton::Primary, i > 0))
+        .chain(acts.copy.iter().map(|name| (name, PointerButton::Secondary, false)));
+    for (i, (name, button, shift)) in clicks.enumerate() {
+        let row = account_row(name)
+            .ok_or_else(|| format!("no account named {name:?} shows in ACCOUNTS"))?;
+        let at = PointF::new(
+            row.x as f32 + row.width as f32 / 2.0,
+            row.y as f32 + row.height as f32 / 2.0,
+        );
+        let modifiers = Modifiers {
+            shift,
+            ..Modifiers::default()
+        };
+        ui.handle_event(WindowEvent::PointerMoved {
+            position: at,
+            modifiers,
+        });
+        ui.update();
+        for pressed in [true, false] {
+            ui.handle_event(WindowEvent::PointerButton {
+                position: at,
+                button,
+                pressed,
+                modifiers,
+                // A second apart, so no two clicks are a double click.
+                time: 1_000 * i as u32,
+            });
+            ui.update();
+        }
+    }
+    if let Some((x, y)) = acts.pointer {
+        let at = PointF::new((f64::from(x) * scale) as f32, (f64::from(y) * scale) as f32);
+        ui.handle_event(WindowEvent::PointerMoved {
+            position: at,
+            modifiers: Modifiers::default(),
+        });
+        ui.update();
+    }
+    Ok(())
+}
+
+/// Where the account named `name` is in ACCOUNTS, in the window's physical
+/// pixels: the text that says just that, of those that show, furthest to
+/// the left. ACCOUNTS is the overview's left-most box, and the legend says
+/// a chosen account's name too.
+fn account_row(name: &str) -> Option<RectI> {
+    with_doc(|d| {
+        d.nodes
+            .iter()
+            .filter(|(_, node)| node.visible)
+            .filter_map(|(id, node)| match &node.kind {
+                NodeKind::Text(text) if text.text == name => d.window_rect(id),
+                _ => None,
+            })
+            .min_by_key(|rect| rect.x)
+    })
 }
 
 /// The window's state for a picture, settled: every request the window
@@ -525,7 +673,7 @@ pub fn write(shot: &Shot, world: &World) -> Result<(), Failed> {
         (_, None) => return Err(Failed::Drawing("the picture's book was not made".into())),
     };
     let (width, height, _) = size(shot.scale);
-    let rendered = pixels(drawn, shot.panel, today, shot.scale)
+    let rendered = pixels(drawn, shot.panel, today, shot.scale, shot.acts.clone())
         .map_err(|e| format!("the {} view could not be drawn: {e}", shot.view.name()));
     // The book is closed before its file is removed or left for the
     // window, so SQLite has folded its log into the one file.
@@ -550,7 +698,6 @@ mod tests {
     use super::*;
     use crate::core::tests::{STARTED, Scratch};
     use crate::frame::tests::{Open, quads};
-    use crate::state::NO_ANSWER;
     use crate::theme::{RED, color};
     use crate::today::tests::day;
     use anti_webui::core::geometry::RectI;
@@ -594,6 +741,7 @@ mod tests {
             panel: Panel::Overview,
             book: None,
             today: Some(as_of()),
+            acts: Acts::default(),
         }
     }
 
@@ -859,8 +1007,12 @@ mod tests {
         };
         assert_eq!(count(&mut book, "scenario.list", json!({})), 1);
         assert_eq!(count(&mut book, "currency.list", json!({})), 4);
-        assert_eq!(count(&mut book, "series.list", json!({})), 1);
-        assert_eq!(count(&mut book, "txn.list", json!({})), 8, "six, and two openings");
+        assert_eq!(
+            count(&mut book, "series.list", json!({})),
+            2,
+            "the rent, and the what-if's"
+        );
+        assert_eq!(count(&mut book, "txn.list", json!({})), 14, "ten, and four openings");
         let balances = book
             .call("account.balances", json!({ "as_of": "2026-12-05" }))
             .unwrap();
@@ -875,17 +1027,19 @@ mod tests {
                 })
                 .collect()
         };
-        // The two of one's own, with what was paid by 5/12/2026: the
-        // payment of the 9th is not in it.
+        // The three of one's own, with what was paid by 5/12/2026: the
+        // payments of the 9th and the 20th are not in it.
         assert_eq!(
             of_kind("asset"),
             [
                 json!(["Current", "GBP", 150_000 + 250_000 - 90_000 - 4_250 - 1_899]),
+                json!(["Savings", "GBP", 50_000 + 3 * 25_000]),
                 json!(["Travel card", "EUR", 20_000 - 380]),
             ]
         );
+        assert_eq!(of_kind("liability"), [json!(["Card", "GBP", -12_000])]);
         // And the four they are paid from and into.
-        assert_eq!(of_kind("income"), [json!(["Salary", "GBP", -250_000])]);
+        assert_eq!(of_kind("income"), [json!(["Salary", "GBP", -250_000 - 3 * 25_000])]);
         assert_eq!(
             of_kind("expense"),
             [
@@ -1132,8 +1286,14 @@ mod tests {
         assert!(o.says(&format!("ledger core exited; its last note: {CANNOT_OPEN}")));
         assert!(o.says("/nowhere"));
         assert!(o.says("/book.db"));
-        // Nothing was read, for nothing answered.
-        assert!(o.says(NO_ANSWER));
+        // Nothing was read, for nothing answered: the overview is its three
+        // parts with nothing in them, and says of no reply that it did not
+        // read.
+        assert_eq!(o.state.loaded.get_untracked(), Default::default());
+        for heading in ["ACCOUNTS", "BALANCE", "UPCOMING"] {
+            assert!(o.says(heading), "{heading}");
+        }
+        assert!(!said_unread(&mut o), "{:?}", o.texts());
         assert_eq!(STARTED.with(Cell::get), 0);
         assert!(!Path::new("/nowhere").exists());
     }
@@ -1150,34 +1310,40 @@ mod tests {
         let mut o = shown(move || Drawn::Book(named, given), Panel::Overview);
         assert!(o.says("core up"));
         assert!(o.says("/try.db"));
-        assert!(o.says("as of 2026-12-05, history from 2025-12-05, projection to 2027-12-05"));
-        assert!(!o.says(NO_ANSWER));
-        // Each line is what the book itself answers to that request.
+        assert!(o.says("2025-12-05  to  2027-12-05"));
+        assert!(!said_unread(&mut o), "{:?}", o.texts());
+        // ACCOUNTS: every open account the book itself answers, with its
+        // balance as of the day, in pounds and euros, both 2 digits.
         let mut book = book.borrow_mut().take().expect("the book");
-        let mut answer = |method: &str, params: Value| book.call(method, params).unwrap();
-        let length = |list: &Value| list.as_array().unwrap().len();
-        let open = length(&answer("account.balances", json!({ "as_of": "2026-12-05" })));
-        let all = length(&answer("account.list", json!({})));
-        let coming = answer(
-            "forecast.project",
-            json!({ "as_of": "2026-12-05", "horizon": "2027-12-05", "scenarios": [] }),
-        );
-        let (occurrences, balances) = (length(&coming["occurrences"]), length(&coming["balances"]));
-        // The six that were made, and the two the book keeps for the
+        let balances = book
+            .call("account.balances", json!({ "as_of": "2026-12-05" }))
+            .unwrap();
+        let open = balances.as_array().unwrap();
+        // The eight that were made, and the two the book keeps for the
         // opening balances, one to a currency.
-        assert_eq!((open, all), (8, 8));
-        // The payment of the 9th and a year of rent are coming.
-        assert!(occurrences > 12, "{occurrences}");
-        for line in [
-            format!("{open} open accounts"),
-            format!("{open} histories"),
-            "1 scenario".to_owned(),
-            format!("{all} accounts"),
-            "4 currencies".to_owned(),
-            format!("{occurrences} occurrences, {balances} balances"),
-        ] {
-            assert!(o.says(&line), "{line}: {:?}", o.texts());
+        assert_eq!(open.len(), 10);
+        for account in open {
+            let name = account["name"].as_str().unwrap();
+            let figure = minka_ledger::money::format_minor(account["balance_minor"].as_i64().unwrap(), 2);
+            assert!(o.says(name), "{name}: {:?}", o.texts());
+            assert!(o.says(&figure), "{name} {figure}: {:?}", o.texts());
         }
+        // BALANCE: the totals, a line to a kind and a currency, and the
+        // scenario's chip.
+        for line in ["all assets · EUR", "all assets · GBP", "total liabilities · GBP", "A cheaper flat"] {
+            assert!(o.says(line), "{line}: {:?}", o.texts());
+        }
+        // UPCOMING: the shop of the 9th, in the book already, first.
+        for line in ["2026-12-09", "Weekly shop   Current → Groceries", "recorded", "-45.00"] {
+            assert!(o.says(line), "{line}: {:?}", o.texts());
+        }
+    }
+
+    /// Whether the window says of a reply that it did not read.
+    fn said_unread(o: &mut Open) -> bool {
+        o.texts()
+            .iter()
+            .any(|(text, _)| text.starts_with("could not read"))
     }
 
     #[test]
@@ -1190,14 +1356,25 @@ mod tests {
         let mut o = shown(move || Drawn::Book(named, given), Panel::Graph);
         // The panel that was asked for shows.
         assert!(o.says("GRAPH"));
-        assert!(!o.says("OVERVIEW"));
+        assert!(!o.says("ACCOUNTS"));
         let mut o = {
             let (given, named) = (book.clone(), path.clone());
             shown(move || Drawn::Book(named, given), Panel::Overview)
         };
-        for line in ["0 open accounts", "0 scenarios", "4 currencies", "0 occurrences, 0 balances"] {
-            assert!(o.says(line), "{line}: {:?}", o.texts());
-        }
+        // Every reply read, and nothing in any: no account, so no line and
+        // no legend, nothing coming and no scenario.
+        assert!(!said_unread(&mut o), "{:?}", o.texts());
+        let loaded = o.state.loaded.get_untracked();
+        assert_eq!(loaded.balances, Some(json!([])));
+        assert_eq!(loaded.scenarios, Some(json!([])));
+        let texts: Vec<String> = o.texts().into_iter().map(|(text, _)| text).collect();
+        assert!(
+            !texts
+                .iter()
+                .any(|text| text.starts_with("all assets") || text.starts_with("total liabilities")),
+            "{texts:?}"
+        );
+        assert!(o.says("2025-12-05  to  2027-12-05"));
         book.borrow_mut().take();
     }
 
@@ -1255,7 +1432,7 @@ mod tests {
                     "{place}: {bar:?}"
                 );
                 let (width, _, _) = size(scale);
-                let rgba = pixels(Drawn::Stopped, panel, as_of(), scale).unwrap();
+                let rgba = pixels(Drawn::Stopped, panel, as_of(), scale, Acts::default()).unwrap();
                 // The bar's lowest row, under its rounded top: where it is
                 // `red`, and nothing else on that row is.
                 let y = (bar.y + bar.height - 1) as u32;
@@ -1286,7 +1463,7 @@ mod tests {
             Ok(())
         );
         let (width, height, _) = size(1.0);
-        let drawn = pixels(Drawn::Stopped, Panel::Overview, as_of(), 1.0).unwrap();
+        let drawn = pixels(Drawn::Stopped, Panel::Overview, as_of(), 1.0, Acts::default()).unwrap();
         let encoded = headless::encode_png(width, height, &drawn).unwrap();
         assert!(
             std::fs::read(&png).unwrap() == encoded,

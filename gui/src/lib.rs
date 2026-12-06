@@ -8,18 +8,17 @@
 //! look and behave as the QML does, so a size or a word here that is the
 //! QML's has the line it comes from.
 //!
-//! What is here so far is the window's skeleton. It opens over the book
-//! that was named and no other (`rail.rs`), starts the core on it and
-//! talks to it over its stdio (`core.rs`), and shows which book is open and
-//! whether the core runs in its header (`frame.rs`). Under the header are
-//! the navigation and the panels (`state.rs`), each of which is only its
-//! title yet; the overview stands in with what the core answered to the
-//! window's first requests. What the overview is to show is worked out
-//! from those answers in `model/`: UPCOMING's rows, the balance chart's
-//! lines and how it draws them, and the sidebar's figures. Everything
-//! shown is as of today, and moves when the date does (`today.rs`). The
-//! colours are Proustite's and the controls md3e's compact ones
-//! (`theme.rs`).
+//! What is here so far is the window's skeleton and its overview. It opens
+//! over the book that was named and no other (`rail.rs`), starts the core
+//! on it and talks to it over its stdio (`core.rs`), and shows which book is
+//! open and whether the core runs in its header (`frame.rs`). Under the
+//! header are the navigation and the panels (`state.rs`). The overview
+//! (`overview/`) shows the accounts, the balance chart of those chosen and
+//! what is coming, from what the core answered to the window's first
+//! requests, worked out in `model/`; it only reads, and every other panel
+//! is only its title yet. Everything shown is as of today, and moves when
+//! the date does (`today.rs`). The colours are Proustite's and the controls
+//! md3e's compact ones (`theme.rs`).
 //!
 //! The core is a process of its own, the same binary under the name
 //! `minka-ledger`, always started with `--db` and the book's absolute
@@ -46,10 +45,8 @@ mod cli;
 mod core;
 mod frame;
 mod instance;
-// Only the tests read the model yet: the overview that shows it is still to
-// come. In the tests every part of it is read, and one that is not is said.
-#[cfg_attr(not(test), allow(dead_code))]
 mod model;
+mod overview;
 mod rail;
 mod shot;
 mod state;

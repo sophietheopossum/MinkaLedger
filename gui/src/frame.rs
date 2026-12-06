@@ -17,18 +17,25 @@
 //! The QML's eight buttons are md3e's tabs here, under the header, with
 //! one more for the overview ([`tabs`]).
 //!
-//! No panel has anything in it yet but its title. The overview stands in
-//! with what the core answered to the window's first requests, so the
-//! window shows that it reads the book it names.
+//! The overview is `overview`'s: the accounts, the balance chart and what
+//! is coming. Every other panel has nothing in it yet but its title.
+//!
+//! Escape is the window's, as the QML's `Shortcut` had it (shell.qml:393-415):
+//! the window's box takes it from whatever has the focus, and can itself be
+//! focused, so a click on what takes no focus of its own leaves the keys
+//! with the window and not with nothing (`overview::escape`). A menu takes
+//! the focus while it is open and gives it to the window's box as it goes
+//! (`AppState::keys`).
 //!
 //! Sizes are logical pixels. One that is the QML's has its line in
 //! `shell.qml`.
 
 use crate::core::{Core, State, Status};
+use crate::overview;
 use crate::rail::{BookPath, Rail};
 use crate::state::{AppState, Destination, Panel};
 use crate::theme::*;
-use crate::today::{self, AsOf, Clock, iso};
+use crate::today::{self, Clock};
 use anti_webui::prelude::*;
 use anti_webui_md3e::components::{TabsStyle, styled_tabs, tab};
 use anti_webui_md3e::typography::TextStyle;
@@ -127,7 +134,8 @@ fn window(
 /// Everything in the window, for a state that is made already: the window
 /// makes it over its core, a picture over the book it draws, and a test
 /// over its stand-in. The texts take the font's own line height, as Qt's
-/// do, and none can be selected, as none can in the QML.
+/// do, and none can be selected, as none can in the QML. A list that
+/// scrolls has Proustite's thumb, as in every Minka app.
 pub fn root(state: AppState) -> Div {
     let frame = div()
         .size_full()
@@ -137,10 +145,14 @@ pub fn root(state: AppState) -> Div {
         .gap(GAP)
         .bg(color(GROUND))
         .text_color(color(TEXT))
+        .scrollbar_color(scrollbar_fg())
         .font_family(FONT_FAMILY)
         .text_size(FONT_SIZE)
         .line_height(LineHeight::Normal)
-        .select_none();
+        .select_none()
+        .focusable()
+        .node_ref(state.keys)
+        .on_key_down(move |key| overview::escape(state, key));
     if state.book().is_none() {
         return frame.child(header(state)).child(refusal());
     }
@@ -368,56 +380,21 @@ fn boxed(title: &'static str) -> Div {
         .child(section_label(title))
 }
 
-/// One panel: its box and its title, hidden while another shows. Nothing
-/// is in it yet, but for the overview's stand-in.
+/// One panel, hidden while another shows: the overview, which is three
+/// boxes of its own (`overview`), or a box with the panel's title, which
+/// is all there is of it yet.
 fn panel(state: AppState, panel: Panel) -> Div {
-    let page = boxed(panel.title()).dyn_style(move |s| {
+    let page = match panel {
+        Panel::Overview => overview::overview(state),
+        _ => boxed(panel.title()),
+    };
+    page.dyn_style(move |s| {
         if state.panel.get() == panel {
             s
         } else {
             s.hidden()
         }
-    });
-    match panel {
-        Panel::Overview => page.child(first_answers(state)),
-        _ => page,
-    }
-}
-
-/// Where the method's name ends and what it answered starts, in the
-/// overview's stand-in: the longest name, `forecast.project`, is 16
-/// letters of 12 px monospace.
-const METHOD_W: f32 = 140.0;
-
-/// What stands where the overview will: the dates the window asks the
-/// book with, and what the core answered to each of its first six
-/// requests (`AppState::refresh`), a line to a request.
-fn first_answers(state: AppState) -> Div {
-    let dates = move || {
-        let as_of = AsOf::of(state.today.get());
-        format!(
-            "as of {}, history from {}, projection to {}",
-            iso(as_of.today),
-            iso(as_of.history_from),
-            iso(as_of.horizon)
-        )
-    };
-    div()
-        .flex()
-        .flex_col()
-        .gap(HEADER_LINE_GAP)
-        .child(small_mono(dates, TEXT))
-        .children((0..6).map(|at| {
-            let method = state.loaded.with_untracked(|loaded| loaded.lines()[at].0);
-            div()
-                .flex()
-                .flex_row()
-                .child(div().w(METHOD_W).flex_none().child(small_mono(method, TEXT_FAINT)))
-                .child(small_mono(
-                    move || state.loaded.with(|loaded| loaded.lines()[at].1.clone()),
-                    TEXT_MUTED,
-                ))
-        }))
+    })
 }
 
 /// What the window says when no book was named, in three parts. First
@@ -491,7 +468,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::core::tests::{CANNOT_OPEN, STARTED, Scratch, book, fake_program};
     use crate::state::SeriesFrom;
-    use crate::state::tests::{FIRST, over_a_stand_in};
+    use crate::state::tests::{FIRST, answered, over_a_stand_in};
     use crate::today::tests::{Hand, day};
     use anti_webui::core::Ui;
     use anti_webui::core::channel::pump;
@@ -789,7 +766,7 @@ pub(crate) mod tests {
         for to in Destination::ALL {
             assert!(!o.says(to.label()), "{}", to.label());
         }
-        assert!(!o.says("OVERVIEW"));
+        assert!(!o.says("ACCOUNTS"));
         // Nothing was asked of a core that is not there, and nothing is
         // when the date turns.
         assert_eq!(o.state.loaded.get_untracked(), Default::default());
@@ -814,12 +791,7 @@ pub(crate) mod tests {
         assert_eq!(o.state.core.state.get_untracked(), State::Up);
         until("the core's six answers", || {
             pump();
-            o.state.loaded.with_untracked(|loaded| {
-                loaded
-                    .lines()
-                    .iter()
-                    .all(|(_, said)| said != crate::state::NO_ANSWER)
-            })
+            o.state.loaded.with_untracked(answered)
         });
         // The fake was started with --db and the book's path, and nothing
         // else, and was asked the six in the QML's order.
@@ -838,10 +810,11 @@ pub(crate) mod tests {
         assert!(o.says("/book.db"));
         assert!(o.says("core up"));
         assert!(!o.says("no book"));
-        // The overview stands in with what was answered.
-        assert!(o.says("OVERVIEW"));
-        assert!(o.says("as of 2026-12-05, history from 2025-12-05, projection to 2027-12-05"));
-        assert!(o.says("0 open accounts"));
+        // The overview shows, as of the clock's day.
+        for heading in ["ACCOUNTS", "BALANCE", "UPCOMING"] {
+            assert!(o.says(heading), "{heading}");
+        }
+        assert!(o.says("2025-12-05  to  2027-12-05"));
         assert_eq!(STARTED.with(Cell::get), 1, "one core");
     }
 
@@ -863,8 +836,9 @@ pub(crate) mod tests {
         assert_eq!(directory.y, label.y);
         assert_eq!(file.x, directory.x + directory.width, "the name follows");
         // No error, so its line takes no room: the tabs start a gap under
-        // the book's line, and the panel a gap under them.
-        let title = o.text("OVERVIEW");
+        // the book's line, and a panel a gap under them.
+        o.state.open(Panel::Payments);
+        let title = o.text("PAYMENTS");
         let book_end = label.y + label.height;
         assert_eq!(
             title.y,
@@ -880,7 +854,7 @@ pub(crate) mod tests {
     #[test]
     fn a_refusal_and_the_cores_end_show_in_the_header_in_red() {
         let mut o = Open::over_a_stand_in(1.0);
-        let before = o.text("OVERVIEW").y;
+        let before = o.text("ACCOUNTS").y;
         // A refused write: the header says why, and the panel is a line
         // lower.
         o.state.write(
@@ -892,11 +866,11 @@ pub(crate) mod tests {
         let line = o.text(said);
         assert_eq!(line.x, MARGIN as i32);
         assert_eq!(o.drawn_in(line), token(RED));
-        assert!(o.text("OVERVIEW").y > before);
+        assert!(o.text("ACCOUNTS").y > before);
         // A request that is answered clears it.
         o.state.request("account.list", serde_json::json!({}), |_| {});
         assert!(!o.says(said));
-        assert_eq!(o.text("OVERVIEW").y, before);
+        assert_eq!(o.text("ACCOUNTS").y, before);
 
         // The core ends: "core down" in red, and the error line with the
         // last thing it wrote, as its last note.
@@ -961,6 +935,15 @@ pub(crate) mod tests {
         assert_eq!(parts_of("/a/b/"), ("/a/b", "/"));
     }
 
+    /// What a panel is headed with: its title, or the overview's three
+    /// parts' names (shell.qml:552, :783, :1046).
+    fn headings(panel: Panel) -> Vec<&'static str> {
+        match panel {
+            Panel::Overview => vec!["ACCOUNTS", "BALANCE", "UPCOMING"],
+            _ => vec![panel.title()],
+        }
+    }
+
     #[test]
     fn each_panel_shows_its_title_and_no_other() {
         let mut o = Open::over_a_stand_in(1.0);
@@ -968,18 +951,30 @@ pub(crate) mod tests {
             o.state.open(panel);
             let shown = o.texts();
             for other in Panel::ALL {
-                let count = shown.iter().filter(|(text, _)| text == other.title()).count();
-                assert_eq!(
-                    count,
-                    usize::from(other == panel),
-                    "{other:?} while {panel:?} shows"
-                );
+                for heading in headings(other) {
+                    let count = shown.iter().filter(|(text, _)| text == heading).count();
+                    assert_eq!(
+                        count,
+                        usize::from(other == panel),
+                        "{heading} of {other:?} while {panel:?} shows"
+                    );
+                }
             }
-            // The panel is the box under the header: its title 12 inside.
-            let title = o.text(panel.title());
-            assert_eq!(title.x, (MARGIN + 1.0 + PANEL_MARGIN) as i32);
+            // The panel is under the header: a box with its title 12 inside
+            // its line, or the overview, whose ACCOUNTS starts 10 in from
+            // its box's edge (shell.qml:546).
+            let (heading, inset) = match panel {
+                Panel::Overview => ("ACCOUNTS", overview::INSIDE),
+                _ => (panel.title(), 1.0 + PANEL_MARGIN),
+            };
+            let title = o.text(heading);
+            assert_eq!(title.x, (MARGIN + inset) as i32, "{panel:?}");
             assert_eq!(o.drawn_in(title), token(TEXT_MUTED));
         }
+        // The overview's title is no heading of it: the QML's overview has
+        // none.
+        o.state.open(Panel::Overview);
+        assert!(!o.says(Panel::Overview.title()));
         // The box: `surface` with a line of `line`, to the window's margin.
         o.state.open(Panel::Payments);
         let scene = o.settled();
@@ -1026,29 +1021,25 @@ pub(crate) mod tests {
         // (shell.qml:518-523, :432-438), both 12 px. And what the QML does
         // not have: the book's line, path and all, and the overview's
         // stand-in.
-        for line in [
-            "core up",
-            error,
-            "book",
-            "/try/minka-ledger",
-            "/book.db",
-            "as of 2026-12-05, history from 2025-12-05, projection to 2027-12-05",
-            "account.balances",
-            "0 open accounts",
-        ] {
+        for line in ["core up", error, "book", "/try/minka-ledger", "/book.db"] {
             let run = run_of(&mut o, line);
             assert!(run.font == mono.font, "{line:?} is not in the monospace font");
             assert_eq!(run.size, 12.0, "{line:?}");
         }
-        for line in [error, "/try/minka-ledger", "account.balances"] {
+        // And BALANCE's dates, 11 px (shell.qml:798-801).
+        let range = "2025-12-05  to  2027-12-05";
+        let run = run_of(&mut o, range);
+        assert!(run.font == mono.font);
+        assert_eq!(run.size, 11.0);
+        for line in [error, "/try/minka-ledger", range] {
             let run = run_of(&mut o, line);
             assert!(spread(&run) < 0.05, "{line:?}: {}", spread(&run));
         }
-        // Roboto Flex: the name, 17 px (shell.qml:425-430), a panel's title,
-        // 11 px (modules/EntryForm.qml:334-339), and every tab's label, in
+        // Roboto Flex: the name, 17 px (shell.qml:425-430), the overview's
+        // parts' names, 11 px (shell.qml:551-556), and every tab's label, in
         // md3e's compact label style, 13 px (anti-webui-md3e's
         // typography.rs:35).
-        for (line, size) in [(TITLE, 17.0), ("OVERVIEW", 11.0)]
+        for (line, size) in [(TITLE, 17.0), ("ACCOUNTS", 11.0), ("UPCOMING", 11.0)]
             .into_iter()
             .chain(Destination::ALL.map(|to| (to.label(), 13.0)))
         {
@@ -1182,10 +1173,13 @@ pub(crate) mod tests {
                 to.label()
             );
         }
-        assert_eq!(
-            o.text("OVERVIEW").y,
-            strip.y + strip.height + GAP as i32 + 1 + PANEL_MARGIN as i32
-        );
+        // The overview starts a gap under them: ACCOUNTS' box.
+        let accounts: Vec<RectI> = of(&scene, SURFACE)
+            .into_iter()
+            .filter(|r| r.width == overview::ACCOUNTS_W as i32)
+            .collect();
+        assert_eq!(accounts.len(), 1, "{accounts:?}");
+        assert_eq!(accounts[0].y, strip.y + strip.height + GAP as i32);
         // The overview shows: its label is `red`, the others `textMuted`.
         let label = o.text("overview");
         assert_eq!(o.drawn_in(label), token(RED));
@@ -1241,7 +1235,7 @@ pub(crate) mod tests {
                 tightest = tightest.min(tab_width - label.width as f64 - 32.0 * scale);
             }
             assert!(tightest >= 0.0, "at {scale}: {tightest}");
-            let panel_top = o.text("OVERVIEW").y;
+            let panel_top = o.text("ACCOUNTS").y;
             println!(
                 "tabs at {scale}: nine tabs of {:.1}, the tightest label has {:.1} to spare \
                  beyond its 16 a side, first panel title at {:.1}",
@@ -1292,7 +1286,9 @@ pub(crate) mod tests {
             // A click on it: the tab's own panel, and the same tab chosen.
             o.click(label);
             assert_eq!(o.state.panel.get_untracked(), back, "{from:?}");
-            assert!(o.says(back.title()), "{from:?}");
+            for heading in headings(back) {
+                assert!(o.says(heading), "{from:?}: {heading}");
+            }
             assert!(!o.says(from.title()), "{from:?}");
             let label = o.text(lit.label());
             assert_eq!(o.drawn_in(label), token(RED), "{from:?}");

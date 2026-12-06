@@ -489,7 +489,7 @@ while IFS= read -r line; do
     printf '%s\n' "$method" >> "$here/methods"
     case $method in
         account.list) printf '{"id":%s,"result":[{"id":1,"name":"Current"}]}\n' "$id" ;;
-        forecast.project) printf '{"id":%s,"result":{"occurrences":[],"balances":[]}}\n' "$id" ;;
+        forecast.project) printf '{"id":%s,"result":{"occurrences":[],"balances":[],"as_of":"2026-12-05","horizon":"2027-12-05"}}\n' "$id" ;;
         account.create) printf '{"id":%s,"result":{"id":2,"opening_minor":null}}\n' "$id" ;;
         account.rename) printf '{"id":%s,"error":{"code":"reserved_name","message":"Opening balances is the book'"'"'s own name"}}\n' "$id" ;;
         link.create) printf '{"id":%s,"error":{"code":"already_linked","message":"those two payments are linked already"}}\n' "$id" ;;
