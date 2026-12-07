@@ -6,7 +6,10 @@
 //! `pickAccount`, :297-306): the chart draws a line to each account chosen,
 //! and the totals while none is. A chosen row is filled `surfaceRaised`, as
 //! in the QML (shell.qml:733-734), and not `red`: a balance below zero is
-//! written in `red` on it.
+//! written in `red` on it. Its edge is `red`, as a chosen row's is in
+//! MinkaSyu, for `surfaceRaised` on the box's `surface` is 1.06:1 and
+//! showed barely at all; `red` on `surface` is 4.70:1 (Sophie's call,
+//! 6/12/2026: "fix the contrast for that").
 //!
 //! A right-click on an account opens a menu at the pointer with its
 //! balance three ways, each the text it copies (`copyMenuForms`,
@@ -37,6 +40,9 @@ pub const HEAD_H: f32 = 30.0;
 pub const ROW_H: f32 = 26.0;
 const ROW_SIDE: f32 = 6.0;
 const ROW_SPACING: f32 = super::ROW_SPACING;
+/// A chosen row's `red` edge, all round, taken from its padding so that
+/// what is in it stays where it was.
+const EDGE: f32 = 1.0;
 
 /// ACCOUNTS' box.
 pub(super) fn accounts(state: AppState, read: Read, shown: Shown) -> Div {
@@ -94,6 +100,9 @@ fn row(
         .dyn_style(move |s| {
             if chosen() {
                 s.bg(color(SURFACE_RAISED))
+                    .border(EDGE)
+                    .border_color(color(RED))
+                    .px(ROW_SIDE - EDGE)
             } else {
                 s
             }

@@ -363,6 +363,7 @@ fn a_click_chooses_an_account_and_a_shift_click_adds_one_or_takes_it_away() {
     let mut s = seeded("overview-pick", 1.0);
     let (savings, current, card) = (s.id("Savings"), s.id("Current"), s.id("Card"));
     assert!(s.o.says("totals · click an account, shift-click for more"));
+    let (name, figure) = (leftmost(&mut s.o, "Savings"), leftmost(&mut s.o, "1250.00"));
     pick(&mut s.o, "Savings", false);
     assert_eq!(s.o.state.selected.get_untracked(), [savings]);
     // The chart draws it alone, named without its currency
@@ -382,6 +383,18 @@ fn a_click_chooses_an_account_and_a_shift_click_adds_one_or_takes_it_away() {
     assert_eq!(filled[0].height, accounts::ROW_H as i32);
     assert!(filled[0].y <= row.y && row.y + row.height <= filled[0].y + filled[0].height);
     assert_eq!(filled[0].width, (ACCOUNTS_W - 2.0 * INSIDE) as i32);
+    // It is edged in `red`, 1 px all round, and that edge alone is: the
+    // fill on `surface` is 1.06:1, and showed barely at all.
+    let edged: Vec<(RectI, [i32; 4])> = quads(&scene)
+        .into_iter()
+        .filter(|q| q.border_color == color(RED).snapped() && q.border_widths != [0; 4])
+        .map(|q| (q.rect, q.border_widths))
+        .collect();
+    assert_eq!(edged, [(filled[0], [1; 4])]);
+    // Its name and its balance stay where they were: the edge comes out of
+    // the row's padding.
+    assert_eq!(row, name);
+    assert_eq!(leftmost(&mut s.o, "1250.00"), figure);
     // A shift-click adds one, at the end.
     pick(&mut s.o, "Current", true);
     assert_eq!(s.o.state.selected.get_untracked(), [savings, current]);
