@@ -45,6 +45,36 @@
 //! pressed, its list open on its first row; `kit-calendar` with the
 //! calendar of the date field that holds a date open.
 //!
+//! The `payment-` views are the window on the payment form, over the same
+//! small book, with the form filled in before the window is built, as its
+//! draft would be after typing ([`Form`], [`fill`]): `payment-filled` a
+//! payment ready to record; `payment-chain` a chain of two stops;
+//! `payment-fx` a conversion with its rate; `payment-differ`,
+//! `payment-twice`, `payment-currency` and `payment-stop-date` each of the
+//! four hints; `payment-negative` an amount below zero; `payment-recording`
+//! a payment whose write is in flight, its button so set by hand, since a
+//! picture's book answers at once; `payment-refused` a chain the core
+//! refused, recorded by Ctrl+Enter; `payment-picker` FROM's list open. The
+//! empty form is `seeded --panel payment`.
+//!
+//! The `account-` and `occurrence-` views are the window on the overview,
+//! over the same small book, with the new account form or the occurrence
+//! editor open in it ([`Opened`], [`open_on_the_overview`]), and "+ account"
+//! is in every picture of the overview: `account-form` the form as
+//! "+ account" opens it; `account-asset` filled in for an asset in euros
+//! with a balance to start with; `account-liability` for a liability, with
+//! what is owed on it; `account-refused` with a name that is taken, which
+//! Create sent and the core refused; `account-creating` the asset's while
+//! its write is in flight, so set by hand. `occurrence-plain` the editor on
+//! the rent's first slot; `occurrence-chain` on a chain's, a recurring
+//! chain added to the book for it ([`card_top_up`]); `occurrence-what-if`
+//! on the cheaper rent's, its scenario switched on; `occurrence-refused` on
+//! the chain's, with an amount that would take its second leg below zero,
+//! which Apply sent and the core refused; `occurrence-plain-refused` on the
+//! rent's, which the core is told to record as paid before the window is
+//! drawn, without the window hearing of it, and which "Record as paid" then
+//! sends and the core refuses.
+//!
 //! `--select`, `--copy` and `--pointer` ([`Acts`]) do in the window what
 //! someone at it would before it is drawn, as the toolkit's own events:
 //! click accounts in ACCOUNTS, a shift-click after the first, open an
@@ -55,6 +85,11 @@ use crate::core::{Core, Failed as CoreFailed};
 use crate::frame;
 use crate::kit::gallery::{Refs, gallery};
 use crate::kit::pickers::PAUSE;
+use crate::model::lines::chart_account_ids;
+use crate::model::reply;
+use crate::model::upcoming::group_upcoming;
+use crate::overview::new_account::Kind;
+use crate::overview::occurrence;
 use crate::rail::{BookPath, World};
 use crate::state::{AppState, Panel};
 use crate::theme;
@@ -64,7 +99,7 @@ use anti_webui::core::Ui;
 use anti_webui::core::event::{Key, KeyEvent, Modifiers, NamedKey, PointerButton, WindowEvent};
 use anti_webui::core::geometry::{PointF, RectI, Scale};
 use anti_webui::core::tree::{NodeKind, with_doc};
-use anti_webui::prelude::{Div, NodeRef};
+use anti_webui::prelude::{Div, NodeRef, untrack};
 use chrono::NaiveDate;
 use minka_ipc::child::News;
 use minka_ledger::Book;
@@ -103,11 +138,80 @@ pub enum View {
     KitDescriptions,
     /// The same with a date field's calendar open.
     KitCalendar,
+    /// The window over the book [`seed`] makes, on the payment form,
+    /// filled in as [`Form`] says.
+    Payment(Form),
+    /// The window over the book [`seed`] makes, on the overview, with what
+    /// [`Opened`] says open in it.
+    Opened(Opened),
+}
+
+/// What is open in a picture of the overview ([`open_on_the_overview`]),
+/// over the seeded book, as of the day the picture is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Opened {
+    /// The new account form, as "+ account" opens it: empty, with the keys
+    /// in its name.
+    AccountForm,
+    /// The form filled in for an asset in euros that starts with 250.
+    AccountAsset,
+    /// The form filled in for a liability, with what is owed on it.
+    AccountLiability,
+    /// The form with a name that is taken, created: the core's refusal is
+    /// said in it.
+    AccountRefused,
+    /// The asset's form while its write is in flight.
+    AccountCreating,
+    /// The occurrence editor on the rent's first slot.
+    OccurrencePlain,
+    /// The editor on the first slot of a chain from Current through Savings
+    /// to the card ([`card_top_up`]).
+    OccurrenceChain,
+    /// The editor on the cheaper rent's first slot, its scenario on.
+    OccurrenceWhatIf,
+    /// The chain's, with an amount that would take its second leg below
+    /// zero, applied: the core's refusal is said in it.
+    OccurrenceRefused,
+    /// The rent's, recorded as paid once it had been recorded behind the
+    /// window's back: the core's refusal is said in it.
+    OccurrencePlainRefused,
+}
+
+/// What the payment form holds in a picture of it ([`fill`]). Each is
+/// over the seeded book, as of the day the picture is, and the form's
+/// date is that day's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Form {
+    /// A payment from Current to Groceries, ready to record.
+    Filled,
+    /// A chain from Current through Savings and Card to Groceries, the
+    /// leg from Card later and less.
+    Chain,
+    /// Pounds from Current arriving as euros on the Travel card, with the
+    /// rate the two amounts make.
+    Conversion,
+    /// FROM and TO the same account.
+    Differ,
+    /// A chain through the account it leaves.
+    Twice,
+    /// A chain through an account of another currency.
+    OneCurrency,
+    /// A chain whose stop has a date that is no date.
+    StopDate,
+    /// An amount below zero.
+    Negative,
+    /// The payment of `Filled` while its write is in flight.
+    Recording,
+    /// A chain whose stop is dated before the day it leaves, which the core
+    /// refuses when Ctrl+Enter records it.
+    Refused,
+    /// FROM given the keys and "sa" typed in it, its list open.
+    Picker,
 }
 
 impl View {
     /// Every view, with the name `--shot` takes for it.
-    pub const ALL: [(&'static str, View); 9] = [
+    pub const ALL: [(&'static str, View); 30] = [
         ("refusal", View::Refusal),
         ("empty", View::Empty),
         ("seeded", View::Seeded),
@@ -117,6 +221,33 @@ impl View {
         ("kit-tab", View::KitTab),
         ("kit-descriptions", View::KitDescriptions),
         ("kit-calendar", View::KitCalendar),
+        ("payment-filled", View::Payment(Form::Filled)),
+        ("payment-chain", View::Payment(Form::Chain)),
+        ("payment-fx", View::Payment(Form::Conversion)),
+        ("payment-differ", View::Payment(Form::Differ)),
+        ("payment-twice", View::Payment(Form::Twice)),
+        ("payment-currency", View::Payment(Form::OneCurrency)),
+        ("payment-stop-date", View::Payment(Form::StopDate)),
+        ("payment-negative", View::Payment(Form::Negative)),
+        ("payment-recording", View::Payment(Form::Recording)),
+        ("payment-refused", View::Payment(Form::Refused)),
+        ("payment-picker", View::Payment(Form::Picker)),
+        ("account-form", View::Opened(Opened::AccountForm)),
+        ("account-asset", View::Opened(Opened::AccountAsset)),
+        ("account-liability", View::Opened(Opened::AccountLiability)),
+        ("account-refused", View::Opened(Opened::AccountRefused)),
+        ("account-creating", View::Opened(Opened::AccountCreating)),
+        ("occurrence-plain", View::Opened(Opened::OccurrencePlain)),
+        ("occurrence-chain", View::Opened(Opened::OccurrenceChain)),
+        ("occurrence-what-if", View::Opened(Opened::OccurrenceWhatIf)),
+        (
+            "occurrence-refused",
+            View::Opened(Opened::OccurrenceRefused),
+        ),
+        (
+            "occurrence-plain-refused",
+            View::Opened(Opened::OccurrencePlainRefused),
+        ),
     ];
 
     pub fn named(name: &str) -> Option<View> {
@@ -139,7 +270,26 @@ impl View {
 
     /// Whether the picture is of a book, which it then makes.
     pub fn has_a_book(self) -> bool {
-        matches!(self, View::Empty | View::Seeded) || self.is_kit()
+        matches!(self, View::Empty | View::Seeded)
+            || self.is_kit()
+            || self.form().is_some()
+            || self.opened().is_some()
+    }
+
+    /// What the payment form holds, for a picture of it.
+    pub fn form(self) -> Option<Form> {
+        match self {
+            View::Payment(form) => Some(form),
+            _ => None,
+        }
+    }
+
+    /// What is open on the overview, for a picture of it.
+    pub fn opened(self) -> Option<Opened> {
+        match self {
+            View::Opened(opened) => Some(opened),
+            _ => None,
+        }
     }
 
     /// Whether the picture is of the kit's page, not of the window.
@@ -156,7 +306,7 @@ impl View {
 
     /// Whether its book is the one [`seed`] makes.
     fn is_seeded(self) -> bool {
-        self == View::Seeded || self.is_kit()
+        self == View::Seeded || self.is_kit() || self.form().is_some() || self.opened().is_some()
     }
 }
 
@@ -552,7 +702,7 @@ fn act(ui: &mut Ui, acts: &Acts, scale: f64) -> Result<(), String> {
         .map(|(i, name)| (name, PointerButton::Primary, i > 0))
         .chain(acts.copy.iter().map(|name| (name, PointerButton::Secondary, false)));
     for (i, (name, button, shift)) in clicks.enumerate() {
-        let row = account_row(name)
+        let row = leftmost_text(name)
             .ok_or_else(|| format!("no account named {name:?} shows in ACCOUNTS"))?;
         let at = PointF::new(
             row.x as f32 + row.width as f32 / 2.0,
@@ -590,11 +740,11 @@ fn act(ui: &mut Ui, acts: &Acts, scale: f64) -> Result<(), String> {
     Ok(())
 }
 
-/// Where the account named `name` is in ACCOUNTS, in the window's physical
-/// pixels: the text that says just that, of those that show, furthest to
-/// the left. ACCOUNTS is the overview's left-most box, and the legend says
-/// a chosen account's name too.
-fn account_row(name: &str) -> Option<RectI> {
+/// Where the text that says just `name` is, of those that show, in the
+/// window's physical pixels, the one furthest to the left: for an account,
+/// its row in ACCOUNTS, the overview's left-most box, for the legend says a
+/// chosen account's name too; for a button, its label.
+fn leftmost_text(name: &str) -> Option<RectI> {
     with_doc(|d| {
         d.nodes
             .iter()
@@ -693,16 +843,7 @@ fn open_on_the_kit(ui: &mut Ui, view: View, refs: Refs, scale: f64) -> Result<()
             type_in(ui, "C");
             ui.tick(Instant::now() + PAUSE + Duration::from_millis(20));
             ui.update();
-            for pressed in [true, false] {
-                ui.handle_event(WindowEvent::Key(KeyEvent {
-                    key: Key::Named(NamedKey::ArrowDown),
-                    text: None,
-                    modifiers: Modifiers::default(),
-                    pressed,
-                    repeat: false,
-                }));
-            }
-            ui.update();
+            headless::press_key(ui, NamedKey::ArrowDown);
         }
         View::KitCalendar => {
             let field = refs
@@ -747,6 +888,21 @@ fn press(ui: &mut Ui, at: PointF) {
     }
 }
 
+/// A key pressed and let go, held with `modifiers`, to what has the focus:
+/// the toolkit's `headless::press_key`, with keys held.
+fn key(ui: &mut Ui, named: NamedKey, modifiers: Modifiers) {
+    for pressed in [true, false] {
+        ui.handle_event(WindowEvent::Key(KeyEvent {
+            key: Key::Named(named),
+            text: None,
+            modifiers,
+            pressed,
+            repeat: false,
+        }));
+    }
+    ui.update();
+}
+
 /// `text` typed into what has the focus, a key at a time.
 fn type_in(ui: &mut Ui, text: &str) {
     for c in text.chars() {
@@ -763,13 +919,201 @@ fn type_in(ui: &mut Ui, text: &str) {
     }
 }
 
+/// The pixels of a picture of the payment form, at rest, as [`pixels`]
+/// draws the window's: filled in as `form` says before the window is built
+/// ([`fill`]), and with what is done in it once it is laid out, as someone
+/// at it would: Ctrl+Enter for `Refused`, from the amount, which has the
+/// keys as the form opens; for `Picker`, FROM given the keys and "sa"
+/// typed, with its list drawn over the window.
+fn payment_pixels(
+    drawn: Drawn,
+    form: Form,
+    today: NaiveDate,
+    scale: f64,
+) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let (width, height, scale) = size(scale);
+    let made: Rc<Cell<Option<AppState>>> = Rc::default();
+    let out = made.clone();
+    let failed: Rc<RefCell<Option<String>>> = Rc::default();
+    let told = failed.clone();
+    let window = move || {
+        let state = state_for(drawn, Panel::Entry, today);
+        if let Err(why) = fill(state, form) {
+            *told.borrow_mut() = Some(why);
+        }
+        out.set(Some(state));
+        frame::root(state)
+    };
+    let drive = move |ui: &mut Ui| {
+        let Some(state) = made.get() else {
+            return;
+        };
+        match form {
+            Form::Refused => {
+                let ctrl = Modifiers {
+                    ctrl: true,
+                    ..Modifiers::default()
+                };
+                key(ui, NamedKey::Enter, ctrl);
+            }
+            Form::Picker => {
+                state.payment.inputs.from.focus();
+                ui.update();
+                type_in(ui, "sa");
+            }
+            _ => {}
+        }
+    };
+    let rgba = headless::render_with_popups_rgba(width, height, scale, window, drive)?;
+    match failed.borrow_mut().take() {
+        Some(why) => Err(why.into()),
+        None => Ok(rgba),
+    }
+}
+
+/// The pixels of a picture of the overview with what `opened` says open in
+/// it, at rest, as [`pixels`] draws the window's: the form filled in, or
+/// the occurrence opened, before the window is built
+/// ([`open_on_the_overview`]), and what is done once it is laid out, as
+/// someone at it would: a click on "+ account" for `AccountForm`, on Create
+/// for `AccountRefused`, on Apply for `OccurrenceRefused` and on "Record as
+/// paid" for `OccurrencePlainRefused`.
+fn opened_pixels(
+    drawn: Drawn,
+    opened: Opened,
+    today: NaiveDate,
+    scale: f64,
+) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let (width, height, scale) = size(scale);
+    let failed: Rc<RefCell<Option<String>>> = Rc::default();
+    let (told, clicked) = (failed.clone(), failed.clone());
+    let window = move || {
+        let state = state_for(drawn, Panel::Overview, today);
+        if let Err(why) = open_on_the_overview(state, opened) {
+            *told.borrow_mut() = Some(why);
+        }
+        frame::root(state)
+    };
+    let drive = move |ui: &mut Ui| {
+        let button = match opened {
+            Opened::AccountForm => "+ account",
+            Opened::AccountRefused => "Create",
+            Opened::OccurrenceRefused => "Apply",
+            Opened::OccurrencePlainRefused => "Record as paid",
+            _ => return,
+        };
+        match leftmost_text(button) {
+            Some(at) => press(
+                ui,
+                PointF::new(
+                    at.x as f32 + at.width as f32 / 2.0,
+                    at.y as f32 + at.height as f32 / 2.0,
+                ),
+            ),
+            None => *clicked.borrow_mut() = Some(format!("{button} does not show")),
+        }
+    };
+    let rgba = headless::render_settled_rgba(width, height, scale, window, drive)?;
+    match failed.borrow_mut().take() {
+        Some(why) => Err(why.into()),
+        None => Ok(rgba),
+    }
+}
+
+/// Opens on the overview what `opened` says, over the seeded book.
+fn open_on_the_overview(state: AppState, opened: Opened) -> Result<(), String> {
+    let a = state.account;
+    let account = |name: &str, kind: Kind, currency: &str, opening: &str| {
+        a.shown.set(true);
+        a.name.set(name.to_owned());
+        a.kind.set(kind);
+        a.currency.set(currency.to_owned());
+        a.opening.set(opening.to_owned());
+    };
+    match opened {
+        Opened::AccountForm => {}
+        Opened::AccountAsset | Opened::AccountCreating => {
+            account("Holiday fund", Kind::Asset, "EUR", "250");
+            a.creating.set(opened == Opened::AccountCreating);
+        }
+        Opened::AccountLiability => account("Loan", Kind::Liability, "GBP", "1,200.50"),
+        Opened::AccountRefused => account("Current", Kind::Asset, "GBP", ""),
+        Opened::OccurrencePlain => open_row(state, "Rent")?,
+        Opened::OccurrencePlainRefused => {
+            open_row(state, "Rent")?;
+            record_behind_the_windows_back(state)?;
+        }
+        Opened::OccurrenceChain | Opened::OccurrenceRefused => {
+            card_top_up(state)?;
+            open_row(state, "Card top-up")?;
+            if opened == Opened::OccurrenceRefused {
+                state.editing.amount.set("0.20".to_owned());
+            }
+        }
+        Opened::OccurrenceWhatIf => {
+            let what_if = state
+                .loaded
+                .with_untracked(|loaded| {
+                    reply::scenarios(loaded.scenarios.as_ref()?)
+                        .ok()?
+                        .into_iter()
+                        .find(|scenario| scenario.name == "A cheaper flat")
+                        .map(|scenario| scenario.id)
+                })
+                .ok_or("the sample book has no scenario named \"A cheaper flat\"")?;
+            state.toggle_scenario(what_if);
+            open_row(state, "Cheaper rent")?;
+        }
+    }
+    Ok(())
+}
+
+/// Records as paid the occurrence the editor holds, as a quiet call, which
+/// moves nothing the window shows: the editor stays open on it, and the
+/// core refuses to record it again.
+fn record_behind_the_windows_back(state: AppState) -> Result<(), String> {
+    let held = untrack(|| state.editing.occurrence()).ok_or("the editor holds no occurrence")?;
+    let failed: Rc<RefCell<Option<String>>> = Rc::default();
+    let told = failed.clone();
+    state.quiet(
+        "series.record",
+        json!({ "series_id": held.series_id, "occurrence_on": today::iso(held.occurrence_on) }),
+        move |reply| {
+            if let Err(failed) = reply {
+                *told.borrow_mut() = Some(format!("the rent could not be recorded: {failed}"));
+            }
+        },
+    );
+    let failed = failed.borrow_mut().take();
+    failed.map_or(Ok(()), Err)
+}
+
+/// Opens in the occurrence editor the first of UPCOMING's rows of
+/// `description` that opens it, as a click on that row would: UPCOMING's
+/// rows as the overview works them out, with no account chosen.
+fn open_row(state: AppState, description: &str) -> Result<(), String> {
+    let row = state.loaded.with_untracked(|loaded| {
+        let projection = reply::projection(loaded.projection.as_ref()?).ok()?;
+        let charted = chart_account_ids(&[], &loaded.open_accounts());
+        group_upcoming(
+            &projection.occurrences,
+            &charted,
+            state.today.get_untracked(),
+            &loaded.scales(),
+        )
+        .into_iter()
+        .find(|row| row.editable && row.description == description)
+    });
+    let row = row.ok_or_else(|| format!("UPCOMING has no row of {description:?} to open"))?;
+    occurrence::open(state, row.rep);
+    Ok(())
+}
+
 /// Adds to the book a recurring chain, "Card top-up", from Current through
 /// Savings to the card, on the 15th of each month from 15/12/2026, 100.00
 /// on its first leg and 99.50 on its second, a fee taken on the way: the
 /// seeded book has none, and a picture or a test of a chain's occurrence
 /// needs one. Written through `state`'s core, as the window writes.
-// Only the occurrence editor's tests add it, until a picture does.
-#[cfg(test)]
 pub(crate) fn card_top_up(state: AppState) -> Result<(), String> {
     let id = |name: &str| account_named(state, name);
     let (current, savings, card) = (id("Current")?, id("Savings")?, id("Card")?);
@@ -796,7 +1140,6 @@ pub(crate) fn card_top_up(state: AppState) -> Result<(), String> {
 }
 
 /// The id of the open account named `name` in the sample book.
-#[cfg(test)]
 fn account_named(state: AppState, name: &str) -> Result<i64, String> {
     state
         .loaded
@@ -808,6 +1151,59 @@ fn account_named(state: AppState, name: &str) -> Result<i64, String> {
                 .map(|account| account.account_id)
         })
         .ok_or_else(|| format!("the sample book shows no account named {name:?}"))
+}
+
+/// Fills the payment form in as `form` says, over the seeded book.
+fn fill(state: AppState, form: Form) -> Result<(), String> {
+    let account = |name: &str| account_named(state, name);
+    let p = state.payment;
+    let (current, groceries) = (account("Current")?, account("Groceries")?);
+    let payment = |amount: &str, description: &str, from: i64, to: i64| {
+        p.amount.set(amount.to_owned());
+        p.description.set(description.to_owned());
+        p.from.set(Some(from));
+        p.to.set(Some(to));
+    };
+    match form {
+        Form::Filled | Form::Recording => {
+            payment("42.50", "Weekly shop", current, groceries);
+            p.saving.set(form == Form::Recording);
+        }
+        Form::Chain => {
+            payment("120", "Card top-up", current, groceries);
+            p.add_stop(Some(account("Savings")?), "", "");
+            p.add_stop(Some(account("Card")?), "8/12/2026", "119.50");
+        }
+        Form::Conversion => {
+            payment(
+                "100",
+                "To the travel card",
+                current,
+                account("Travel card")?,
+            );
+            p.arrives.set("117.12".to_owned());
+        }
+        Form::Differ => payment("10", "Weekly shop", current, current),
+        Form::Twice => {
+            payment("10", "Weekly shop", current, groceries);
+            p.add_stop(Some(current), "", "");
+        }
+        Form::OneCurrency => {
+            payment("10", "Weekly shop", current, groceries);
+            p.add_stop(Some(account("Travel card")?), "", "");
+        }
+        Form::StopDate => {
+            payment("10", "Weekly shop", current, groceries);
+            p.add_stop(Some(account("Savings")?), "32/12/2026", "");
+        }
+        Form::Negative => payment("-5", "Refund", current, groceries),
+        Form::Refused => {
+            payment("50", "Card top-up", current, account("Card")?);
+            p.add_stop(Some(account("Savings")?), "1/12/2026", "");
+        }
+        Form::Picker => {}
+    }
+    Ok(())
 }
 
 /// The window's state for a picture, settled: every request the window
@@ -927,6 +1323,10 @@ pub fn write(shot: &Shot, world: &World) -> Result<(), Failed> {
     let (width, height, _) = size(shot.scale);
     let rendered = if shot.view.is_kit() {
         kit_pixels(drawn, shot.view, today, shot.scale)
+    } else if let Some(form) = shot.view.form() {
+        payment_pixels(drawn, form, today, shot.scale)
+    } else if let Some(opened) = shot.view.opened() {
+        opened_pixels(drawn, opened, today, shot.scale)
     } else {
         pixels(drawn, shot.panel, today, shot.scale, shot.acts.clone())
     }
@@ -1635,7 +2035,36 @@ mod tests {
         assert_eq!(
             View::names(),
             "refusal, empty, seeded, stopped, kit, kit-accounts, kit-tab, kit-descriptions, \
-             kit-calendar"
+             kit-calendar, payment-filled, payment-chain, payment-fx, payment-differ, \
+             payment-twice, payment-currency, payment-stop-date, payment-negative, \
+             payment-recording, payment-refused, payment-picker, account-form, account-asset, \
+             account-liability, account-refused, account-creating, occurrence-plain, \
+             occurrence-chain, occurrence-what-if, occurrence-refused, occurrence-plain-refused"
+        );
+        // Those with a form or the occurrence editor open on the overview
+        // are of the seeded book too, and are neither the kit's nor the
+        // payment form's.
+        let opened: Vec<View> = View::ALL
+            .map(|(_, view)| view)
+            .into_iter()
+            .filter(|view| view.opened().is_some())
+            .collect();
+        assert_eq!(opened.len(), 10);
+        assert!(opened.iter().all(|view| {
+            view.has_a_book() && view.is_seeded() && !view.is_kit() && view.form().is_none()
+        }));
+        // The payment form's views are of the seeded book, and of nothing
+        // else.
+        let forms: Vec<View> = View::ALL
+            .map(|(_, view)| view)
+            .into_iter()
+            .filter(|view| view.form().is_some())
+            .collect();
+        assert_eq!(forms.len(), 11);
+        assert!(
+            forms
+                .iter()
+                .all(|view| view.has_a_book() && view.is_seeded() && !view.is_kit())
         );
         let kits: Vec<View> = View::ALL
             .map(|(_, view)| view)

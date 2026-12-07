@@ -418,9 +418,8 @@ impl AppState {
     }
 
     /// A call whose refusal is expected (`Core::quiet`): the header is not
-    /// touched.
-    // No panel is built yet, so only the tests make one.
-    #[allow(dead_code)]
+    /// touched. No panel makes one yet; a picture does, to write to its
+    /// book unseen by the window (`shot`).
     pub fn quiet(self, method: &str, params: Value, on_reply: impl FnOnce(Reply) + 'static) {
         self.calls().quiet(method, params, on_reply);
     }

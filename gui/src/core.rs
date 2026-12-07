@@ -405,8 +405,6 @@ impl Core {
     }
 
     /// A call whose refusal is expected: the header is not touched.
-    // No panel is built yet, so only the tests make one.
-    #[allow(dead_code)]
     pub fn quiet(&self, method: &str, params: Value, on_reply: impl FnOnce(Reply) + 'static) {
         self.call(Kind::Quiet, method, params, on_reply);
     }

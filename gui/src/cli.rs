@@ -98,19 +98,63 @@ that variable is unset), never from the book --db, MINKA_LEDGER_DB or
                     that holds Card open on it, reached by Tab;
                     kit-descriptions: the same with the description
                     picker's list open, C typed in it;
-                    kit-calendar: the same with a date field's calendar open
+                    kit-calendar: the same with a date field's calendar
+                    open;
+                    payment-filled: the window over the same book on the
+                    payment form, filled in and ready to record;
+                    payment-chain: the same with a chain of two stops;
+                    payment-fx: the same with pounds arriving as euros;
+                    payment-differ: the same with from and to one account;
+                    payment-twice: the same with a chain through the
+                    account it leaves;
+                    payment-currency: the same with a chain through
+                    another currency;
+                    payment-stop-date: the same with a stop's date that is
+                    no date;
+                    payment-negative: the same with an amount below zero;
+                    payment-recording: the same while it is recorded;
+                    payment-refused: the same with a chain the ledger core
+                    refused;
+                    payment-picker: the same with the from account's list
+                    open, sa typed in it. The empty form is seeded with
+                    --panel payment;
+                    account-form: the window over the same book on the
+                    overview, the new account form open as + account
+                    opens it;
+                    account-asset: the same filled in for an asset in
+                    euros with a balance to start with;
+                    account-liability: the same for a liability, with
+                    what is owed on it;
+                    account-refused: the same with a name that is taken,
+                    which the ledger core refused;
+                    account-creating: the same while it is made;
+                    occurrence-plain: the window over the same book on the
+                    overview, the rent's first occurrence open in its
+                    editor;
+                    occurrence-chain: the same with a chain's, a recurring
+                    chain added to the book for it;
+                    occurrence-what-if: the same with the cheaper rent's,
+                    its scenario switched on;
+                    occurrence-refused: the same with the chain's and a
+                    change to it the ledger core refused;
+                    occurrence-plain-refused: the same with the rent's,
+                    recorded as paid where the ledger core had recorded it
+                    already
   <file.png>        where the picture goes. Its name has to end in .png. A
                     PNG file of that name is replaced; any other file of
                     that name is left as it is, and no picture is written
   --scale <n>       the output's scale, from 0.5 to 4; 1 when left out. The
                     window is 900x620 logical pixels, so 1.25 draws 1125x775
   --panel <name>    the panel that shows, overview when left out. Not for
-                    refusal or the kit's views, which have no panels. The
-                    names:
+                    refusal or the kit's views, which have no panels, nor
+                    the payment views, which show the payment form, nor
+                    the account and occurrence views, which show the
+                    overview. The names:
                     @PANELS@
-  --book <file>     for empty, seeded and the kit's views: make the
-                    picture's book here and keep it, to open the window on
-                    afterwards with --db. The file has to be inside
+  --book <file>     for empty, seeded, the kit's, the payment, the account
+                    and the occurrence views: make the picture's book here
+                    and keep it, to open the window on afterwards with
+                    --db. The file has to be inside
                     $XDG_CACHE_HOME/minka-ledger, once the links in its
                     directory are followed, and must not be there yet: a
                     picture never opens a book that exists. When it is left
@@ -348,7 +392,18 @@ pub fn parse(args: &[OsString]) -> Result<Request, String> {
     if panel.is_some() && view == View::Refusal {
         return Err("--panel is not for refusal, which has no panels".into());
     }
-    if view.is_kit() {
+    // A view that draws something of its own takes none of the flags for a
+    // picture of the window.
+    let own = if view.is_kit() {
+        Some(("the window", "the kit's inputs"))
+    } else if view.form().is_some() {
+        Some(("the window as it opens", "the payment form filled in"))
+    } else if view.opened().is_some() {
+        Some(("the window as it opens", "the overview with a form open"))
+    } else {
+        None
+    };
+    if let Some((window, drawn)) = own {
         for (given, flag) in [
             (panel.is_some(), "--panel"),
             (select.is_some(), "--select"),
@@ -357,7 +412,7 @@ pub fn parse(args: &[OsString]) -> Result<Request, String> {
         ] {
             if given {
                 return Err(format!(
-                    "{flag} is for a picture of the window, and {} is of the kit's inputs",
+                    "{flag} is for a picture of {window}, and {} is of {drawn}",
                     view.name()
                 ));
             }
@@ -802,6 +857,46 @@ mod tests {
             let why = parsed(list).unwrap_err();
             assert!(why.ends_with("is of the kit's inputs"), "{list:?}: {why}");
         }
+        // The payment form's are of the window, on the form filled in.
+        for list in [
+            &["--shot", "payment-filled", "a.png", "--panel", "payment"][..],
+            &["--shot", "payment-chain", "a.png", "--select", "Current"][..],
+            &["--shot", "payment-fx", "a.png", "--copy", "Current"][..],
+            &["--shot", "payment-picker", "a.png", "--pointer", "10,10"][..],
+        ] {
+            let why = parsed(list).unwrap_err();
+            assert!(
+                why.ends_with("is of the payment form filled in"),
+                "{list:?}: {why}"
+            );
+        }
+        // Those of the overview with a form open, on the overview.
+        for list in [
+            &["--shot", "account-form", "a.png", "--panel", "overview"][..],
+            &["--shot", "account-refused", "a.png", "--select", "Current"][..],
+            &["--shot", "occurrence-plain", "a.png", "--copy", "Current"][..],
+            &["--shot", "occurrence-chain", "a.png", "--pointer", "10,10"][..],
+        ] {
+            let why = parsed(list).unwrap_err();
+            assert!(
+                why.ends_with("is of the overview with a form open"),
+                "{list:?}: {why}"
+            );
+        }
+        assert_eq!(
+            parsed(&["--shot", "occurrence-what-if", "a.png", "--book", "o.db"]),
+            Ok(Request::Shot(Shot {
+                book: Some("o.db".into()),
+                ..shot(View::Opened(crate::shot::Opened::OccurrenceWhatIf), "a.png")
+            }))
+        );
+        assert_eq!(
+            parsed(&["--shot", "payment-refused", "a.png", "--book", "p.db"]),
+            Ok(Request::Shot(Shot {
+                book: Some("p.db".into()),
+                ..shot(View::Payment(crate::shot::Form::Refused), "a.png")
+            }))
+        );
         assert_eq!(
             parsed(&[
                 "--shot", "kit-calendar", "a.png", "--scale", "1.25", "--book", "k.db",
