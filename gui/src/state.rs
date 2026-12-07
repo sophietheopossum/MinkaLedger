@@ -1,7 +1,8 @@
 //! What the window holds while it is open: which panel shows, the date it
 //! is as of, what it shows of the core, what the core answered to the
 //! requests it makes as it opens, which accounts are chosen and which
-//! scenarios are on, and what is typed in the payment form.
+//! scenarios are on, and what is typed in the payment form and in the new
+//! account form.
 //!
 //! The QML keeps which panel shows in eleven booleans (shell.qml:34-38,
 //! :98-108), switched on and off by hand in each button's handler
@@ -14,6 +15,7 @@ use crate::entry::Payment;
 use crate::model::Scales;
 use crate::model::lines::{kept, picked, toggled};
 use crate::model::reply::{Balance, balances as read_balances, currencies as read_currencies};
+use crate::overview::new_account::NewAccount;
 use crate::rail::BookPath;
 use crate::today::{AsOf, iso};
 use anti_webui::prelude::*;
@@ -327,6 +329,10 @@ pub struct AppState {
     /// What the payment form holds (`entry`), which lasts while another
     /// panel shows, as the QML's form did while it was hidden.
     pub payment: Payment,
+    /// What the new account form in ACCOUNTS holds, and whether it shows
+    /// (`overview::new_account`), which lasts while another panel shows,
+    /// as the QML's did.
+    pub account: NewAccount,
     /// The book that is open, or none: the header shows it, and with none
     /// the window is the page that says no book was named.
     book: Signal<Option<BookPath>>,
@@ -351,6 +357,7 @@ impl AppState {
             keys: node_ref(),
             snackbars: snackbars(),
             payment: Payment::new(today),
+            account: NewAccount::new(),
             book: signal(book),
             calls: signal(Core::none(core)),
         }

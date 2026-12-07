@@ -50,6 +50,13 @@ pub fn small_mono(source: impl IntoTextSource, hex: u32) -> Text {
 pub const FIELD_H: f32 = 36.0;
 pub const FIELD_W: f32 = 280.0;
 
+/// A form's box on a part of the window: md3e's outlined card, its outline
+/// `line`, filled `surfaceRaised` as the QML's were (shell.qml:581-585,
+/// modules/OccurrenceEditor.qml:46).
+pub fn raised_card() -> Div {
+    anti_webui_md3e::components::outlined_card().dyn_style(|s| s.bg(color(SURFACE_RAISED)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

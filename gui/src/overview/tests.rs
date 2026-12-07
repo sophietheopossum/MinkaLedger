@@ -30,8 +30,8 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 /// The window over the seeded book, and what has to outlive it.
-struct Seeded {
-    o: Open,
+pub(crate) struct Seeded {
+    pub(crate) o: Open,
     scale: f64,
     _book: Rc<RefCell<Option<Book>>>,
     _scratch: Scratch,
@@ -39,7 +39,7 @@ struct Seeded {
 
 /// The window at its first size and `scale`, over the seeded book made in
 /// a directory of its own named `name`.
-fn seeded(name: &str, scale: f64) -> Seeded {
+pub(crate) fn seeded(name: &str, scale: f64) -> Seeded {
     let scratch = Scratch::new(name);
     let mut book = Book::open(scratch.0.join("book.db").to_str().unwrap()).unwrap();
     seed(&mut book).unwrap();
@@ -65,6 +65,18 @@ fn seeded(name: &str, scale: f64) -> Seeded {
         _book: book,
         _scratch: scratch,
     }
+}
+
+/// What the window's core answers to `method`, which it is asked as a
+/// quiet call: the header is left as it is.
+pub(crate) fn call(o: &Open, method: &str, params: Value) -> Value {
+    let got: Rc<RefCell<Option<crate::core::Reply>>> = Rc::default();
+    let kept = got.clone();
+    o.state.quiet(method, params, move |reply| {
+        *kept.borrow_mut() = Some(reply)
+    });
+    let reply = got.borrow_mut().take().expect("answered at once");
+    reply.unwrap_or_else(|failed| panic!("{method}: {failed}"))
 }
 
 /// The window over a stand-in core that answers each method as `answer`

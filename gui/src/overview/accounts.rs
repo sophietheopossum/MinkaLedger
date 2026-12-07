@@ -11,6 +11,10 @@
 //! showed barely at all; `red` on `surface` is 4.70:1 (Sophie's call,
 //! 6/12/2026: "fix the contrast for that").
 //!
+//! "+ account", at the right of ACCOUNTS' name, shows the new account form
+//! under it, or hides it (`new_account`, shell.qml:558-563, :572-705): the
+//! list of accounts is shorter while it shows.
+//!
 //! A right-click on an account opens a menu at the pointer with its
 //! balance three ways, each the text it copies (`copyMenuForms`,
 //! shell.qml:45-53, the menu :1124-1206); choosing one puts it on the
@@ -20,7 +24,7 @@
 //! closes it and opens no other, where the QML's let that right-click
 //! through to the account under it (shell.qml:1133-1142).
 
-use super::{ACCOUNTS_W, Read, Shown, boxed, fault, faults, list, listed};
+use super::{ACCOUNTS_W, Read, Shown, boxed, fault, faults, list, listed, new_account};
 use crate::model::lines::copy_forms;
 use crate::model::reply::Balance;
 use crate::state::AppState;
@@ -32,7 +36,7 @@ use anti_webui_md3e::icons;
 /// Between ACCOUNTS' parts (shell.qml:547).
 const SPACING: f32 = 6.0;
 /// The row ACCOUNTS is named in is as high as the QML's "+ account" and
-/// "edit" in it (modules/PushButton.qml:15), which come with their forms.
+/// "edit" in it (modules/PushButton.qml:15). md3e's "+ account" is 28.
 pub const HEAD_H: f32 = 30.0;
 /// An account's row (shell.qml:732), what is in it 6 in from either side
 /// (shell.qml:737-738), and between its name and its balance
@@ -60,8 +64,12 @@ pub(super) fn accounts(state: AppState, read: Read, shown: Shown) -> Div {
                 .flex_row()
                 .items_center()
                 .child(section_label("ACCOUNTS"))
-                .child(copy_menu(state, shown, copying, at)),
+                .child(copy_menu(state, shown, copying, at))
+                // What takes the room between (shell.qml:557).
+                .child(div().flex_1())
+                .child(new_account::add_button(state)),
         )
+        .child(new_account::form(state, read, shown))
         .child(faults(move || {
             vec![
                 read.balances.with(fault),

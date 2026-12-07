@@ -5,15 +5,17 @@
 //! with a line of `line` around them, 12 apart (shell.qml:421, :534), each
 //! with what it holds 10 inside its edge (shell.qml:546, :777, :1042).
 //!
-//! It only reads. A click chooses which accounts the chart draws, a
-//! shift-click adds one or takes it away, and Escape goes back to the
-//! totals ([`escape`]); a right-click on an account copies its balance; a
-//! scenario's chip switches it on or off, which asks the book again with
-//! it counted in the projection and writes nothing (shell.qml:111-121).
-//! What the QML did besides here writes to the book, and comes with the
-//! forms it opens: ACCOUNTS' "+ account" and "edit" (shell.qml:558-569),
-//! whose row keeps their height, and a click on a row of UPCOMING, which
-//! opened the occurrence's editor (shell.qml:1072-1076).
+//! A click chooses which accounts the chart draws, a shift-click adds one
+//! or takes it away, and Escape goes back to the totals ([`escape`]); a
+//! right-click on an account copies its balance; a scenario's chip switches
+//! it on or off, which asks the book again with it counted in the
+//! projection and writes nothing (shell.qml:111-121).
+//!
+//! ACCOUNTS' "+ account" writes to the book: it shows the new account form
+//! under ACCOUNTS' name ([`new_account`], shell.qml:558-705). What the QML
+//! did besides here writes to the book too, and comes with the forms it
+//! opens: ACCOUNTS' "edit" (shell.qml:564-569), and a click on a row of
+//! UPCOMING, which opened the occurrence's editor (shell.qml:1072-1076).
 //!
 //! Every figure, colour and order shown is the model's (`crate::model`),
 //! worked out from the core's replies, each read on its own ([`Read`]). A
@@ -27,6 +29,7 @@
 
 mod accounts;
 mod balance;
+pub mod new_account;
 mod plot;
 #[cfg(test)]
 mod tests;
@@ -240,22 +243,30 @@ fn boxed(spacing: f32) -> Div {
 /// scrollbar, its rows keep clear of the bar, or the figures at their right
 /// end would be under its thumb. While every row fits there is no bar, and
 /// the rows are as wide as the QML's, whose lists showed none
-/// (shell.qml:722-727, :1052-1055).
+/// (shell.qml:722-727, :1052-1055). With room for less than one row it
+/// shows none, where it would show a sliver of the first: ACCOUNTS under
+/// the new account form, at the window's first size.
 fn list(
     count: impl Fn() -> usize + Copy + 'static,
     row_h: f32,
     row: impl Fn(usize) -> Div + 'static,
 ) -> Div {
-    // The list's height, once laid out, in logical pixels.
+    // The list's height, once laid out, in logical pixels. It is the room
+    // the list is given, whatever it shows.
     let height = signal(None::<f32>);
-    virtual_list(count, row_h, row)
+    let shown = move || {
+        let scale = window_scale();
+        let short = height.get().is_some_and(|h| scale.px(h) < scale.px(row_h));
+        if short { 0 } else { count() }
+    };
+    virtual_list(shown, row_h, row)
         .on_resized(move |_, h| height.set_if_changed(Some(h)))
         .dyn_style(move |s| {
             // As the toolkit has it: the rows a whole number of pixels
             // apart (anti-webui-widgets' long.rs), against the room.
             let scale = window_scale();
             let overflows = height.get().is_some_and(|h| {
-                i64::from(scale.px(row_h)) * count() as i64 > i64::from(scale.px(h))
+                i64::from(scale.px(row_h)) * shown() as i64 > i64::from(scale.px(h))
             });
             if overflows {
                 s.pr(SCROLLBAR_ZONE)
