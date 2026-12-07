@@ -87,22 +87,32 @@ that variable is unset), never from the book --db, MINKA_LEDGER_DB or
                     payments, the rent each month and a scenario with a
                     cheaper rent;
                     stopped: the window once its core has exited because it
-                    could not open its book
+                    could not open its book;
+                    kit: not the window, but the inputs its forms are made
+                    of, each in its states, over the same small book as
+                    seeded, with a confirmation shown at the foot;
+                    kit-accounts: the same with the account picker's list
+                    open, rent typed in it;
+                    kit-descriptions: the same with the description
+                    picker's list open, C typed in it;
+                    kit-calendar: the same with a date field's calendar open
   <file.png>        where the picture goes. Its name has to end in .png. A
                     PNG file of that name is replaced; any other file of
                     that name is left as it is, and no picture is written
   --scale <n>       the output's scale, from 0.5 to 4; 1 when left out. The
                     window is 900x620 logical pixels, so 1.25 draws 1125x775
   --panel <name>    the panel that shows, overview when left out. Not for
-                    refusal, which has no panels. The names:
+                    refusal or the kit's views, which have no panels. The
+                    names:
                     @PANELS@
-  --book <file>     for empty and seeded: make the picture's book here and
-                    keep it, to open the window on afterwards with --db. The
-                    file has to be inside $XDG_CACHE_HOME/minka-ledger, once
-                    the links in its directory are followed, and must not be
-                    there yet: a picture never opens a book that exists.
-                    When it is left out the book is made in that directory,
-                    as picture-<view>.db, and removed once it is drawn
+  --book <file>     for empty, seeded and the kit's views: make the
+                    picture's book here and keep it, to open the window on
+                    afterwards with --db. The file has to be inside
+                    $XDG_CACHE_HOME/minka-ledger, once the links in its
+                    directory are followed, and must not be there yet: a
+                    picture never opens a book that exists. When it is left
+                    out the book is made in that directory, as
+                    picture-<view>.db, and removed once it is drawn
   --today <date>    the date the picture is as of, as 2026-12-05; today's
                     when left out. With it, the same command draws the same
                     picture on any day
@@ -334,6 +344,21 @@ pub fn parse(args: &[OsString]) -> Result<Request, String> {
     }
     if panel.is_some() && view == View::Refusal {
         return Err("--panel is not for refusal, which has no panels".into());
+    }
+    if view.is_kit() {
+        for (given, flag) in [
+            (panel.is_some(), "--panel"),
+            (select.is_some(), "--select"),
+            (copy.is_some(), "--copy"),
+            (pointer.is_some(), "--pointer"),
+        ] {
+            if given {
+                return Err(format!(
+                    "{flag} is for a picture of the window, and {} is of the kit's inputs",
+                    view.name()
+                ));
+            }
+        }
     }
     for (given, flag) in [
         (select.is_some(), "--select"),
@@ -763,6 +788,29 @@ mod tests {
             assert!(why.starts_with("--pointer takes a place inside the window"), "{place:?}: {why}");
         }
         assert!(parsed(&["--shot", "seeded", "a.png", "--pointer", "899.5,619"]).is_ok());
+        // The kit's pages are no window: no panel, no account, no pointer.
+        for list in [
+            &["--shot", "kit", "a.png", "--panel", "graph"][..],
+            &["--shot", "kit-accounts", "a.png", "--panel", "overview"][..],
+            &["--shot", "kit", "a.png", "--select", "Current"][..],
+            &["--shot", "kit-calendar", "a.png", "--copy", "Current"][..],
+            &["--shot", "kit-descriptions", "a.png", "--pointer", "10,10"][..],
+        ] {
+            let why = parsed(list).unwrap_err();
+            assert!(why.ends_with("is of the kit's inputs"), "{list:?}: {why}");
+        }
+        assert_eq!(
+            parsed(&[
+                "--shot", "kit-calendar", "a.png", "--scale", "1.25", "--book", "k.db",
+                "--today", "2026-12-05",
+            ]),
+            Ok(Request::Shot(Shot {
+                scale: 1.25,
+                book: Some("k.db".into()),
+                today: Some(day(2026, 12, 5)),
+                ..shot(View::KitCalendar, "a.png")
+            }))
+        );
         for flag in ["--select", "--copy", "--pointer"] {
             let why = parsed(&[flag, "1,1"]).unwrap_err();
             assert_eq!(why, format!("{flag} is only for --shot"));

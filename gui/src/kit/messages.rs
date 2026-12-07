@@ -1,0 +1,279 @@
+//! What the window says of what was done, or of what went wrong, as Sophie
+//! chose on 7/12/2026: a short confirmation, such as "saved" or the rules
+//! panel's note, is an md3e snackbar at the foot of the window, which goes
+//! by itself (`AppState::confirm`); an error and a long note, a refusal, a
+//! backup's result, the steps of a restore, stay in their panel, on a
+//! status line ([`status_line`]).
+//!
+//! The QML had no snackbar, no toast and no dialog. Each panel had its own
+//! line of notes, in `red`, `okGreen` or `warnAmber`, and the rules panel's
+//! "saved" note was the one that went by itself, after 12 seconds
+//! (modules/RulesPanel.qml:117-127). The header's red error line, the core's
+//! last refusal, stays the header's (`frame.rs`).
+//!
+//! When the core stops with a write in flight, whether the write was done
+//! is not known, and each QML panel said so in its own words ([`Write`]).
+
+use crate::core::Failed;
+use crate::theme::*;
+use anti_webui::prelude::*;
+use std::time::Duration;
+
+/// How long the rules panel's note stays (RulesPanel.qml:123-127). Other
+/// confirmations stay as long as md3e's short snackbar, 4 seconds.
+pub const RULES_NOTE: Duration = Duration::from_secs(12);
+
+/// What a status line says it with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tone {
+    /// What went wrong: `red` (modules/EntryForm.qml:534-540).
+    Error,
+    /// What was done: `okGreen` (modules/ExportPanel.qml:474-481).
+    Done,
+    /// What is missing before a form can go ahead: `warnAmber`
+    /// (EntryForm.qml:556-589).
+    Hint,
+}
+
+impl Tone {
+    pub fn colour(self) -> u32 {
+        match self {
+            Tone::Error => RED,
+            Tone::Done => OK_GREEN,
+            Tone::Hint => WARN_AMBER,
+        }
+    }
+}
+
+/// What a status line says.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Said {
+    pub text: String,
+    pub tone: Tone,
+}
+
+impl Said {
+    pub fn error(text: impl Into<String>) -> Said {
+        Said {
+            text: text.into(),
+            tone: Tone::Error,
+        }
+    }
+
+    pub fn done(text: impl Into<String>) -> Said {
+        Said {
+            text: text.into(),
+            tone: Tone::Done,
+        }
+    }
+
+    pub fn hint(text: impl Into<String>) -> Said {
+        Said {
+            text: text.into(),
+            tone: Tone::Hint,
+        }
+    }
+}
+
+/// A panel's status line: what `said` says, in Roboto Flex, `fontSize - 2`
+/// (11 px), in its tone's colour, wrapping as the QML's did
+/// (EntryForm.qml:533-540); nothing, taking no room, while it says nothing
+/// (`visible: text.length > 0`, modules/RuleEditor.qml:864).
+pub fn status_line(said: impl Fn() -> Option<Said> + 'static) -> Div {
+    let said = memo(said);
+    div()
+        .flex_none()
+        .dyn_style(move |s| {
+            if said.with(Option::is_none) {
+                s.hidden()
+            } else {
+                s
+            }
+        })
+        .child(
+            ui_text(
+                move || {
+                    said.with(|said| {
+                        said.as_ref()
+                            .map(|said| said.text.clone())
+                            .unwrap_or_default()
+                    })
+                },
+                FONT_SIZE - 2.0,
+                TEXT,
+            )
+            .dyn_style(move |s| {
+                let hex = said.with(|said| said.as_ref().map_or(TEXT, |said| said.tone.colour()));
+                s.text_color(color(hex))
+            }),
+        )
+}
+
+/// A write a panel makes, for what it says when the core cannot answer it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Write {
+    /// Most of them: a change to the book.
+    Change,
+    /// A payment recorded (modules/EntryForm.qml).
+    Payment,
+    /// A recurring payment made (modules/SeriesForm.qml).
+    Series,
+    /// The book emptied (modules/DangerZone.qml).
+    Emptying,
+    /// The brief saved to a file (modules/AnalysisPanel.qml).
+    Brief,
+    /// The book backed up (modules/ExportPanel.qml).
+    Backup,
+    /// An export written (modules/ExportPanel.qml).
+    Export,
+}
+
+impl Write {
+    /// What the panel says when the core stopped before it answered: it
+    /// may or may not have done it.
+    pub fn stopped(self) -> &'static str {
+        match self {
+            // modules/AccountAdmin.qml:172, CurrencyPanel.qml:116,
+            // GraphPanel.qml:127, ImportPanel.qml:150,
+            // OccurrenceEditor.qml:262, PaymentsPanel.qml:108,
+            // RuleEditor.qml:387, RulesPanel.qml:89, ScenarioPanel.qml:56
+            Write::Change => {
+                "the ledger core stopped before confirming — check whether the change was made \
+                 before trying again"
+            }
+            // EntryForm.qml:601
+            Write::Payment => {
+                "the ledger core stopped before confirming — check whether the payment was \
+                 recorded before recording it again"
+            }
+            // SeriesForm.qml:693
+            Write::Series => {
+                "the ledger core stopped before confirming — check whether the series was created \
+                 before creating it again"
+            }
+            // DangerZone.qml:101
+            Write::Emptying => {
+                "the ledger core stopped before confirming — check whether the book was emptied \
+                 before trying again"
+            }
+            // AnalysisPanel.qml:45
+            Write::Brief => {
+                "the ledger core stopped before confirming the save — treat any file of that name \
+                 as unfinished"
+            }
+            // ExportPanel.qml:335-336
+            Write::Backup => {
+                "The ledger core stopped before it confirmed the backup — treat any file of that \
+                 name as unfinished."
+            }
+            // ExportPanel.qml:339-340
+            Write::Export => {
+                "The ledger core stopped before it confirmed the export — treat any file of that \
+                 name as unfinished."
+            }
+        }
+    }
+
+    /// What the panel says when no core was running to take it. The QML
+    /// kept such a call for a core that never came, and its panels said
+    /// nothing (`core.rs`), but for the backups' (ExportPanel.qml:209,
+    /// :283); the rest say the window's words (`Failed::NotRunning`).
+    pub fn not_running(self) -> String {
+        match self {
+            Write::Backup => "The ledger core is not running — no backup can be taken.".into(),
+            Write::Export => "The ledger core is not running — nothing can be written.".into(),
+            _ => Failed::NotRunning.to_string(),
+        }
+    }
+
+    /// What the panel says of the write, which failed: the core's refusal,
+    /// in its words, or the panel's own when the core stopped or was not
+    /// running.
+    pub fn failed(self, failed: &Failed) -> String {
+        match failed {
+            Failed::Refused { .. } => failed.to_string(),
+            Failed::Stopped => self.stopped().to_owned(),
+            Failed::NotRunning => self.not_running(),
+        }
+    }
+}
+
+/// What the backups' panel says while the core is not running, above its
+/// buttons (ExportPanel.qml:407).
+pub const NO_CORE_TO_BACK_UP: &str =
+    "The ledger core is not running — nothing here can be written until it is back.";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_panel_says_the_qmls_words_when_the_core_stopped_mid_write() {
+        let change = Write::Change.stopped();
+        assert_eq!(
+            change,
+            "the ledger core stopped before confirming — check whether the change was made before \
+             trying again"
+        );
+        // Each starts as the core's own words for it do, but the backups',
+        // which the QML wrote as sentences of their own.
+        for write in [
+            Write::Change,
+            Write::Payment,
+            Write::Series,
+            Write::Emptying,
+            Write::Brief,
+        ] {
+            assert!(
+                write.stopped().starts_with(&Failed::Stopped.to_string()),
+                "{write:?}"
+            );
+        }
+        for write in [Write::Backup, Write::Export] {
+            assert!(
+                write
+                    .stopped()
+                    .starts_with("The ledger core stopped before it confirmed")
+            );
+            assert!(
+                write
+                    .stopped()
+                    .ends_with("treat any file of that name as unfinished.")
+            );
+        }
+        assert!(
+            Write::Payment
+                .stopped()
+                .ends_with("recorded before recording it again")
+        );
+        assert!(
+            Write::Series
+                .stopped()
+                .ends_with("created before creating it again")
+        );
+        assert!(
+            Write::Emptying
+                .stopped()
+                .contains("whether the book was emptied")
+        );
+        // A refusal is the core's words, whatever the write.
+        let refused = Failed::Refused {
+            code: "bad".into(),
+            message: "Rent is in use".into(),
+        };
+        assert_eq!(Write::Change.failed(&refused), "Rent is in use");
+        assert_eq!(Write::Backup.failed(&refused), "Rent is in use");
+        assert_eq!(
+            Write::Payment.failed(&Failed::Stopped),
+            Write::Payment.stopped()
+        );
+        assert_eq!(
+            Write::Backup.failed(&Failed::NotRunning),
+            "The ledger core is not running — no backup can be taken."
+        );
+        assert_eq!(
+            Write::Change.failed(&Failed::NotRunning),
+            "the ledger core is not running"
+        );
+    }
+}

@@ -34,6 +34,15 @@
 //! core says then and starts nothing. With `--today`, nothing a picture
 //! shows depends on the day it is drawn.
 //!
+//! The `kit` views are not the window but the page of the inputs its forms
+//! are made of (`kit::gallery`), over the same small book: `kit` each input
+//! in its states, with a snackbar shown; `kit-accounts` with the empty
+//! account picker given the focus and "rent" typed, its list open and its
+//! first row lit; `kit-descriptions` with "C" typed in the description
+//! picker, the book asked once the pause is over and Down pressed, its
+//! list open on its first row; `kit-calendar` with the calendar of the
+//! date field that holds a date open.
+//!
 //! `--select`, `--copy` and `--pointer` ([`Acts`]) do in the window what
 //! someone at it would before it is drawn, as the toolkit's own events:
 //! click accounts in ACCOUNTS, a shift-click after the first, open an
@@ -42,25 +51,28 @@
 
 use crate::core::{Core, Failed as CoreFailed};
 use crate::frame;
+use crate::kit::gallery::{Refs, gallery};
+use crate::kit::pickers::PAUSE;
 use crate::rail::{BookPath, World};
 use crate::state::{AppState, Panel};
 use crate::theme;
 use crate::today;
 use anti_webui::app::headless;
 use anti_webui::core::Ui;
-use anti_webui::core::event::{Modifiers, PointerButton, WindowEvent};
+use anti_webui::core::event::{Key, KeyEvent, Modifiers, NamedKey, PointerButton, WindowEvent};
 use anti_webui::core::geometry::{PointF, RectI, Scale};
 use anti_webui::core::tree::{NodeKind, with_doc};
-use anti_webui::prelude::Div;
+use anti_webui::prelude::{Div, NodeRef};
 use chrono::NaiveDate;
 use minka_ipc::child::News;
 use minka_ledger::Book;
 use serde_json::{Value, json};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::fs::{File, OpenOptions};
 use std::io::{self, ErrorKind, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 /// The scales a shot can be drawn at. The window is 900 by 620 logical
 /// pixels, so these are pictures from 450 by 310 to 3600 by 2480.
@@ -77,15 +89,28 @@ pub enum View {
     Seeded,
     /// The window once its core has exited, having said [`CANNOT_OPEN`].
     Stopped,
+    /// The kit's page over the book [`seed`] makes, as it opens, with a
+    /// snackbar shown.
+    Kit,
+    /// The same with the account picker's list open.
+    KitAccounts,
+    /// The same with the description picker's list open.
+    KitDescriptions,
+    /// The same with a date field's calendar open.
+    KitCalendar,
 }
 
 impl View {
     /// Every view, with the name `--shot` takes for it.
-    pub const ALL: [(&'static str, View); 4] = [
+    pub const ALL: [(&'static str, View); 8] = [
         ("refusal", View::Refusal),
         ("empty", View::Empty),
         ("seeded", View::Seeded),
         ("stopped", View::Stopped),
+        ("kit", View::Kit),
+        ("kit-accounts", View::KitAccounts),
+        ("kit-descriptions", View::KitDescriptions),
+        ("kit-calendar", View::KitCalendar),
     ];
 
     pub fn named(name: &str) -> Option<View> {
@@ -108,7 +133,20 @@ impl View {
 
     /// Whether the picture is of a book, which it then makes.
     pub fn has_a_book(self) -> bool {
-        matches!(self, View::Empty | View::Seeded)
+        matches!(self, View::Empty | View::Seeded) || self.is_kit()
+    }
+
+    /// Whether the picture is of the kit's page, not of the window.
+    pub fn is_kit(self) -> bool {
+        matches!(
+            self,
+            View::Kit | View::KitAccounts | View::KitDescriptions | View::KitCalendar
+        )
+    }
+
+    /// Whether its book is the one [`seed`] makes.
+    fn is_seeded(self) -> bool {
+        self == View::Seeded || self.is_kit()
     }
 }
 
@@ -559,6 +597,140 @@ fn account_row(name: &str) -> Option<RectI> {
     })
 }
 
+/// The pixels of a picture of the kit's page (`kit::gallery`), at rest, as
+/// [`pixels`] draws the window's: for `kit-accounts`, `kit-descriptions`
+/// and `kit-calendar`, once what opens their popup is done in it, with that
+/// popup drawn over it.
+fn kit_pixels(
+    drawn: Drawn,
+    view: View,
+    today: NaiveDate,
+    scale: f64,
+) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let (width, height, scale) = size(scale);
+    let made: Rc<Cell<Option<Refs>>> = Rc::default();
+    let out = made.clone();
+    let page = move || {
+        let state = state_for(drawn, Panel::Overview, today);
+        let refs = Refs::new();
+        out.set(Some(refs));
+        gallery(state, refs, view == View::Kit)
+    };
+    if view == View::Kit {
+        return headless::render_rgba(width, height, scale, page);
+    }
+    let failed: Rc<RefCell<Option<String>>> = Rc::default();
+    let told = failed.clone();
+    let drive = move |ui: &mut Ui| {
+        let opened = match made.get() {
+            Some(refs) => open_on_the_kit(ui, view, refs, scale),
+            None => Err("the kit's page was not built".to_owned()),
+        };
+        if let Err(why) = opened {
+            *told.borrow_mut() = Some(why);
+        }
+    };
+    let rgba = headless::render_with_popups_rgba(width, height, scale, page, drive)?;
+    match failed.borrow_mut().take() {
+        Some(why) => Err(why.into()),
+        None => Ok(rgba),
+    }
+}
+
+/// Opens on the kit's page, laid out at `scale`, the popup `view` is of, as
+/// someone at it would: a click on the empty account picker and "rent"
+/// typed; a click on the description picker, "C" typed, the pause the
+/// picker waits for and Down; or a click on the calendar's button of the
+/// date field that holds a date, which is the field's last 34 logical
+/// pixels, the icon's box of 32 two in from its end, 36 high
+/// (anti-webui-md3e's text_field.rs:43-46, :647-668).
+fn open_on_the_kit(ui: &mut Ui, view: View, refs: Refs, scale: f64) -> Result<(), String> {
+    let middle = |node: NodeRef, what: &str| {
+        node.rect()
+            .map(|r| {
+                PointF::new(
+                    r.x as f32 + r.width as f32 / 2.0,
+                    r.y as f32 + r.height as f32 / 2.0,
+                )
+            })
+            .ok_or_else(|| format!("the kit's {what} was not laid out"))
+    };
+    match view {
+        View::KitAccounts => {
+            press(ui, middle(refs.to, "account picker")?);
+            type_in(ui, "rent");
+        }
+        View::KitDescriptions => {
+            press(ui, middle(refs.description, "description picker")?);
+            type_in(ui, "C");
+            ui.tick(Instant::now() + PAUSE + Duration::from_millis(20));
+            ui.update();
+            for pressed in [true, false] {
+                ui.handle_event(WindowEvent::Key(KeyEvent {
+                    key: Key::Named(NamedKey::ArrowDown),
+                    text: None,
+                    modifiers: Modifiers::default(),
+                    pressed,
+                    repeat: false,
+                }));
+            }
+            ui.update();
+        }
+        View::KitCalendar => {
+            let field = refs
+                .dated
+                .rect()
+                .ok_or_else(|| "the kit's date field was not laid out".to_owned())?;
+            let px = |logical: f64| (logical * scale) as f32;
+            press(
+                ui,
+                PointF::new(
+                    field.x as f32 + field.width as f32 - px(18.0),
+                    field.y as f32 + px(18.0),
+                ),
+            );
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// A click at `at`, in the window's physical pixels, with the pointer
+/// moved there first.
+fn press(ui: &mut Ui, at: PointF) {
+    ui.handle_event(WindowEvent::PointerMoved {
+        position: at,
+        modifiers: Modifiers::default(),
+    });
+    ui.update();
+    for pressed in [true, false] {
+        ui.handle_event(WindowEvent::PointerButton {
+            position: at,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::default(),
+            time: 0,
+        });
+        ui.update();
+    }
+}
+
+/// `text` typed into what has the focus, a key at a time.
+fn type_in(ui: &mut Ui, text: &str) {
+    for c in text.chars() {
+        for pressed in [true, false] {
+            ui.handle_event(WindowEvent::Key(KeyEvent {
+                key: Key::Character(c.to_string()),
+                text: pressed.then(|| c.to_string()),
+                modifiers: Modifiers::default(),
+                pressed,
+                repeat: false,
+            }));
+        }
+        ui.update();
+    }
+}
+
 /// The window's state for a picture, settled: every request the window
 /// makes as it opens is answered before this returns.
 fn state_for(drawn: Drawn, panel: Panel, today: NaiveDate) -> AppState {
@@ -652,9 +824,10 @@ pub fn write(shot: &Shot, world: &World) -> Result<(), Failed> {
             let _ = remove(&path);
             Failed::Drawing(format!("{path} could not be made: {e}"))
         })?;
-        let seeded = match shot.view {
-            View::Seeded => seed(&mut book),
-            _ => Ok(()),
+        let seeded = if shot.view.is_seeded() {
+            seed(&mut book)
+        } else {
+            Ok(())
         };
         if let Err(why) = seeded {
             drop(book);
@@ -673,8 +846,12 @@ pub fn write(shot: &Shot, world: &World) -> Result<(), Failed> {
         (_, None) => return Err(Failed::Drawing("the picture's book was not made".into())),
     };
     let (width, height, _) = size(shot.scale);
-    let rendered = pixels(drawn, shot.panel, today, shot.scale, shot.acts.clone())
-        .map_err(|e| format!("the {} view could not be drawn: {e}", shot.view.name()));
+    let rendered = if shot.view.is_kit() {
+        kit_pixels(drawn, shot.view, today, shot.scale)
+    } else {
+        pixels(drawn, shot.panel, today, shot.scale, shot.acts.clone())
+    }
+    .map_err(|e| format!("the {} view could not be drawn: {e}", shot.view.name()));
     // The book is closed before its file is removed or left for the
     // window, so SQLite has folded its log into the one file.
     let tidied = match book {
@@ -1376,7 +1553,20 @@ mod tests {
             assert_eq!(view.name(), name);
         }
         assert_eq!(View::named("full"), None);
-        assert_eq!(View::names(), "refusal, empty, seeded, stopped");
+        assert_eq!(
+            View::names(),
+            "refusal, empty, seeded, stopped, kit, kit-accounts, kit-descriptions, kit-calendar"
+        );
+        let kits: Vec<View> = View::ALL
+            .map(|(_, view)| view)
+            .into_iter()
+            .filter(|view| view.is_kit())
+            .collect();
+        assert_eq!(kits.len(), 4);
+        assert!(
+            kits.iter()
+                .all(|view| view.has_a_book() && view.is_seeded())
+        );
         assert_eq!(size(1.0), (900, 620, 1.0));
         assert_eq!(size(1.25), (1125, 775, 1.25));
     }

@@ -20,6 +20,9 @@
 //! The overview is `overview`'s: the accounts, the balance chart and what
 //! is coming. Every other panel has nothing in it yet but its title.
 //!
+//! Over everything, at the foot of the window, is where a short
+//! confirmation shows, md3e's snackbar (`AppState::confirm`).
+//!
 //! Escape is the window's, as the QML's `Shortcut` had it (shell.qml:393-415):
 //! the window's box takes it from whatever has the focus, and can itself be
 //! focused, so a click on what takes no focus of its own leaves the keys
@@ -133,16 +136,36 @@ fn window(
 
 /// Everything in the window, for a state that is made already: the window
 /// makes it over its core, a picture over the book it draws, and a test
-/// over its stand-in. The texts take the font's own line height, as Qt's
-/// do, and none can be selected, as none can in the QML. A list that
-/// scrolls has Proustite's thumb, as in every Minka app.
+/// over its stand-in. A window with a book has the place for its snackbars
+/// too.
 pub fn root(state: AppState) -> Div {
-    let frame = div()
+    let frame = window_box(state)
+        .gap(GAP)
+        .on_key_down(move |key| overview::escape(state, key));
+    if state.book().is_none() {
+        return frame.child(header(state)).child(refusal());
+    }
+    frame
+        .child(header(state))
+        .child(tabs(state))
+        .child(panels(state))
+        .child(state.snackbars.view())
+}
+
+/// The window's own box, which what it shows is laid out in, top to
+/// bottom: Proustite's ground and text, in Roboto Flex at the window's
+/// size, and `state`'s place for the keys when nothing else has them. The
+/// texts take the font's own line height, as Qt's do, and none can be
+/// selected, as none can in the QML. A list that scrolls has Proustite's
+/// thumb, as in every Minka app, a popup's too. The window's root is one,
+/// and so is the kit's page (`kit::gallery`), which shows its inputs as the
+/// window will.
+pub fn window_box(state: AppState) -> Div {
+    div()
         .size_full()
         .flex()
         .flex_col()
         .p(MARGIN)
-        .gap(GAP)
         .bg(color(GROUND))
         .text_color(color(TEXT))
         .scrollbar_color(scrollbar_fg())
@@ -152,14 +175,6 @@ pub fn root(state: AppState) -> Div {
         .select_none()
         .focusable()
         .node_ref(state.keys)
-        .on_key_down(move |key| overview::escape(state, key));
-    if state.book().is_none() {
-        return frame.child(header(state)).child(refusal());
-    }
-    frame
-        .child(header(state))
-        .child(tabs(state))
-        .child(panels(state))
 }
 
 /// The header: the app's name and whether the core runs; under them the

@@ -21,6 +21,12 @@
 //! (`model::dates`). The colours are Proustite's and the controls md3e's
 //! compact ones (`theme.rs`).
 //!
+//! The inputs the forms will be made of are in `kit/`: the money field,
+//! the date field, the account and description pickers, the button pressed
+//! twice, and what a panel says, on its status line or, for a short
+//! confirmation, in a snackbar at the window's foot. No panel uses them
+//! yet; `--shot kit` draws them on a page of their own.
+//!
 //! The core is a process of its own, the same binary under the name
 //! `minka-ledger`, always started with `--db` and the book's absolute
 //! path. When it exits nothing starts it again: the header says so, with
@@ -46,6 +52,7 @@ mod cli;
 mod core;
 mod frame;
 mod instance;
+mod kit;
 mod model;
 mod overview;
 mod rail;

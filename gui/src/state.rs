@@ -15,9 +15,11 @@ use crate::model::reply::balances as read_balances;
 use crate::rail::BookPath;
 use crate::today::{AsOf, iso};
 use anti_webui::prelude::*;
+use anti_webui_md3e::components::{Snackbar, Snackbars, snackbars};
 use chrono::NaiveDate;
 use serde_json::{Value, json};
 use std::rc::Rc;
+use std::time::Duration;
 
 /// Where the form for a new recurring payment was opened from, which is
 /// where it goes back to (`seriesFromRules`, shell.qml:102).
@@ -297,6 +299,10 @@ pub struct AppState {
     /// gives it back here when it goes, or the keys would go to nothing and
     /// Escape would not reach the window.
     pub keys: NodeRef,
+    /// Where short confirmations show, one at a time: md3e's snackbars, at
+    /// the foot of the window, whose place `frame::root` holds
+    /// ([`AppState::confirm`]).
+    pub snackbars: Snackbars,
     /// The book that is open, or none: the header shows it, and with none
     /// the window is the page that says no book was named.
     book: Signal<Option<BookPath>>,
@@ -319,6 +325,7 @@ impl AppState {
             selected: signal(Vec::new()),
             scenarios_on: signal(Vec::new()),
             keys: node_ref(),
+            snackbars: snackbars(),
             book: signal(book),
             calls: signal(Core::none(core)),
         }
@@ -359,6 +366,22 @@ impl AppState {
     #[allow(dead_code)]
     pub fn write(self, method: &str, params: Value, on_reply: impl FnOnce(Reply) + 'static) {
         self.calls().write(method, params, on_reply);
+    }
+
+    /// Says that something was done, in a few words, at the foot of the
+    /// window for md3e's short time, 4 seconds: "saved", say. Sophie's pick
+    /// for short confirmations (7/12/2026); an error or a long note stays
+    /// in its panel (`kit::messages`).
+    // No panel is built yet, so only the tests confirm with it.
+    #[allow(dead_code)]
+    pub fn confirm(self, text: impl Into<String>) {
+        self.snackbars.show(Snackbar::new(text));
+    }
+
+    /// The same, for `lasts`: the rules panel's note stays 12 seconds
+    /// (`kit::messages::RULES_NOTE`).
+    pub fn confirm_for(self, text: impl Into<String>, lasts: Duration) {
+        self.snackbars.show(Snackbar::new(text).lasting(lasts));
     }
 
     /// The destination whose tab is chosen. Tracked.
