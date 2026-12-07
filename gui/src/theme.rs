@@ -45,8 +45,9 @@ pub fn small_mono(source: impl IntoTextSource, hex: u32) -> Text {
     mono_text(source, FONT_SIZE - 1.0, hex)
 }
 
-/// How wide an md3e text field is unless it is told (anti-webui-md3e's
-/// text_field.rs).
+/// How high md3e's compact text field is, and how wide an md3e text field
+/// is unless it is told (anti-webui-md3e's text_field.rs).
+pub const FIELD_H: f32 = 36.0;
 pub const FIELD_W: f32 = 280.0;
 
 #[cfg(test)]

@@ -55,7 +55,15 @@ impl Scales {
     /// A currency's scale, or 2 for a code it was not told of
     /// (`Money.digits`, Money.qml:44-47).
     pub fn digits(&self, code: &str) -> u32 {
-        self.0.get(code).copied().unwrap_or(FALLBACK_DIGITS)
+        self.known(code).unwrap_or(FALLBACK_DIGITS)
+    }
+
+    /// A currency's scale, if it was told of it. An amount the forms send
+    /// is read at a scale told, never at the 2 of [`Scales::digits`]: "1000"
+    /// typed for yen before currency.list has answered would go to the
+    /// book as 100000.
+    pub fn known(&self, code: &str) -> Option<u32> {
+        self.0.get(code).copied()
     }
 
     /// An amount at its currency's scale: a `-` before it below zero, no
@@ -68,6 +76,43 @@ impl Scales {
     /// Money.qml:65-67).
     pub fn format_with(&self, minor: Minor, code: &str) -> String {
         format!("{} {code}", self.format(minor, code))
+    }
+}
+
+/// What an account is: the four kinds the core knows, in the order the new
+/// account form offers them (shell.qml:607).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Asset,
+    Liability,
+    Income,
+    Expense,
+}
+
+impl Kind {
+    pub const ALL: [Kind; 4] = [Kind::Asset, Kind::Liability, Kind::Income, Kind::Expense];
+
+    /// The word the core takes and answers.
+    pub fn word(self) -> &'static str {
+        match self {
+            Kind::Asset => "asset",
+            Kind::Liability => "liability",
+            Kind::Income => "income",
+            Kind::Expense => "expense",
+        }
+    }
+
+    /// The kind the core's `word` is, if it is one.
+    pub fn of(word: &str) -> Option<Kind> {
+        Kind::ALL.into_iter().find(|kind| kind.word() == word)
+    }
+
+    /// Whether an account of this kind holds money, and so may start with
+    /// a balance, and money may pass through it: an income or an expense
+    /// account is a running total of what flowed, which starts at zero
+    /// (shell.qml:645-652, modules/EntryForm.qml:91-93).
+    pub fn holds(self) -> bool {
+        matches!(self, Kind::Asset | Kind::Liability)
     }
 }
 
@@ -128,6 +173,10 @@ pub(crate) mod tests {
             [2, 0, 3, 8, FALLBACK_DIGITS]
         );
         assert_eq!(Scales::default().digits("GBP"), 2);
+        // Known only when told.
+        assert_eq!(scales.known("JPY"), Some(0));
+        assert_eq!(scales.known("XYZ"), None);
+        assert_eq!(Scales::default().known("GBP"), None);
     }
 
     #[test]
@@ -199,6 +248,15 @@ pub(crate) mod tests {
         let amount: i64 = (1 << 53) + 1;
         assert_eq!(format_minor(amount, 2), "90071992547409.93");
         assert_eq!(money_qml(amount as f64, 2), "90071992547409.92");
+    }
+
+    #[test]
+    fn a_kind_is_the_cores_word_for_it() {
+        for kind in Kind::ALL {
+            assert_eq!(Kind::of(kind.word()), Some(kind));
+        }
+        assert_eq!(Kind::of("equity"), None);
+        assert_eq!(Kind::of("Asset"), None);
     }
 
     #[test]

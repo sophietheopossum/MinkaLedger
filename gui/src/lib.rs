@@ -8,24 +8,28 @@
 //! look and behave as the QML does, so a size or a word here that is the
 //! QML's has the line it comes from.
 //!
-//! What is here so far is the window's skeleton and its overview. It opens
-//! over the book that was named and no other (`rail.rs`), starts the core
-//! on it and talks to it over its stdio (`core.rs`), and shows which book is
-//! open and whether the core runs in its header (`frame.rs`). Under the
-//! header are the navigation and the panels (`state.rs`). The overview
-//! (`overview/`) shows the accounts, the balance chart of those chosen and
-//! what is coming, from what the core answered to the window's first
-//! requests, worked out in `model/`; it only reads, and every other panel
-//! is only its title yet. Everything shown is as of today, and moves when
-//! the date does (`today.rs`), and every date shows as 7/12/2026
-//! (`model::dates`). The colours are Proustite's and the controls md3e's
-//! compact ones (`theme.rs`).
+//! What is here so far is the window's skeleton, its overview and its
+//! first form. It opens over the book that was named and no other
+//! (`rail.rs`), starts the core on it and talks to it over its stdio
+//! (`core.rs`), and shows which book is open and whether the core runs in
+//! its header (`frame.rs`). Under the header are the navigation and the
+//! panels (`state.rs`). The overview (`overview/`) shows the accounts, the
+//! balance chart of those chosen and what is coming, from what the core
+//! answered to the window's first requests, worked out in `model/`. One
+//! form writes: the payment form (`entry/`). Every other panel is only
+//! its title yet.
+//! Everything shown is as of today, and moves when the date does
+//! (`today.rs`), and every date shows as 7/12/2026 (`model::dates`). The
+//! colours are Proustite's and the controls md3e's compact ones
+//! (`theme.rs`).
 //!
-//! The inputs the forms will be made of are in `kit/`: the money field,
-//! the date field, the account and description pickers, the button pressed
+//! The inputs the forms are made of are in `kit/`: the money field, the
+//! date field, the account and description pickers, the button pressed
 //! twice, and what a panel says, on its status line or, for a short
-//! confirmation, in a snackbar at the window's foot. No panel uses them
-//! yet; `--shot kit` draws them on a page of their own.
+//! confirmation, in a snackbar at the window's foot; `--shot kit` draws
+//! them on a page of their own. The payment form, on "+ payment"
+//! (`entry/`), records a payment, a chain of them or a conversion between
+//! two currencies.
 //!
 //! The core is a process of its own, the same binary under the name
 //! `minka-ledger`, always started with `--db` and the book's absolute
@@ -50,6 +54,7 @@
 
 mod cli;
 mod core;
+mod entry;
 mod frame;
 mod instance;
 mod kit;

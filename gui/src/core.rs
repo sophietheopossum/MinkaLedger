@@ -521,6 +521,15 @@ done
                 .map(str::to_owned)
                 .collect()
         }
+
+        /// The methods the fake core has read, in its order, of those
+        /// `which` keeps.
+        pub(crate) fn methods(&self, which: impl Fn(&str) -> bool) -> Vec<String> {
+            self.lines("methods")
+                .into_iter()
+                .filter(|method| which(method))
+                .collect()
+        }
     }
 
     impl std::ops::Deref for Scratch {
@@ -536,6 +545,25 @@ done
     pub(crate) fn fake_program(scratch: &Scratch) -> Command {
         let core = FAKE_CORE.replace("@CANNOT_OPEN@", CANNOT_OPEN);
         fake::sh(&fake::script(&scratch.0, "core.sh", &core))
+    }
+
+    /// A core for a write that is never answered: a /bin/sh script, from
+    /// `scratch`, that holds every call to a method `held` matches (a
+    /// pattern of the shell's `case`, `txn.*` say), answers any other with
+    /// an empty list, and at `die` ends.
+    pub(crate) fn holding(scratch: &Scratch, held: &str) -> Command {
+        let script = format!(
+            r#"
+while IFS= read -r line; do
+    case $(method_of "$line") in
+        {held}) ;;
+        die) exit 1 ;;
+        *) answer "$line" '[]' ;;
+    esac
+done
+"#
+        );
+        fake::sh(&fake::script(&scratch.0, "holding.sh", &script))
     }
 
     /// The book the tests name. Nothing opens it: the fake core only writes

@@ -1,7 +1,7 @@
 //! What the window holds while it is open: which panel shows, the date it
 //! is as of, what it shows of the core, what the core answered to the
 //! requests it makes as it opens, which accounts are chosen and which
-//! scenarios are on.
+//! scenarios are on, and what is typed in the payment form.
 //!
 //! The QML keeps which panel shows in eleven booleans (shell.qml:34-38,
 //! :98-108), switched on and off by hand in each button's handler
@@ -10,6 +10,7 @@
 //! written once ([`Panel::closes_to`]).
 
 use crate::core::{Core, Reply, Status};
+use crate::entry::Payment;
 use crate::model::Scales;
 use crate::model::lines::{kept, picked, toggled};
 use crate::model::reply::{Balance, balances as read_balances, currencies as read_currencies};
@@ -156,8 +157,6 @@ impl Panel {
     /// shell.qml:167-173). Every other panel only hides itself, which
     /// leaves the overview (shell.qml:899, :908, :920, :927, :935, :974,
     /// :1011), and so does that form when a scenario opened it.
-    // No panel is built yet, so only the tests close one.
-    #[allow(dead_code)]
     pub fn closes_to(self) -> Panel {
         match self {
             Panel::Series(SeriesFrom::Rules) => Panel::Rules,
@@ -325,6 +324,9 @@ pub struct AppState {
     /// the foot of the window, whose place `frame::root` holds
     /// ([`AppState::confirm`]).
     pub snackbars: Snackbars,
+    /// What the payment form holds (`entry`), which lasts while another
+    /// panel shows, as the QML's form did while it was hidden.
+    pub payment: Payment,
     /// The book that is open, or none: the header shows it, and with none
     /// the window is the page that says no book was named.
     book: Signal<Option<BookPath>>,
@@ -348,6 +350,7 @@ impl AppState {
             scenarios_on: signal(Vec::new()),
             keys: node_ref(),
             snackbars: snackbars(),
+            payment: Payment::new(today),
             book: signal(book),
             calls: signal(Core::none(core)),
         }
@@ -392,8 +395,6 @@ impl AppState {
     /// window for md3e's short time, 4 seconds: "saved", say. Sophie's pick
     /// for short confirmations (7/12/2026); an error or a long note stays
     /// in its panel (`kit::messages`).
-    // No panel is built yet, so only the tests confirm with it.
-    #[allow(dead_code)]
     pub fn confirm(self, text: impl Into<String>) {
         self.snackbars.show(Snackbar::new(text));
     }
@@ -435,8 +436,6 @@ impl AppState {
 
     /// The panel that shows is done with: what it goes back to shows
     /// ([`Panel::closes_to`]).
-    // No panel is built yet, so only the tests close one.
-    #[allow(dead_code)]
     pub fn close(self) {
         self.open(self.panel.get_untracked().closes_to());
     }
@@ -882,6 +881,18 @@ pub(crate) mod tests {
         assert_eq!(*heard.borrow(), [Err(Failed::NotRunning)]);
         assert_eq!(state.core.state.get_untracked(), State::None);
         assert_eq!(state.loaded.get_untracked(), Loaded::default());
+    }
+
+    /// Waits until the core has read every call sent before: it reads in
+    /// order, so once it has answered a question asked now, it has.
+    pub(crate) fn heard_all(state: AppState) {
+        let last = Rc::new(std::cell::Cell::new(false));
+        let told = last.clone();
+        state.request("account.list", json!({}), move |_| told.set(true));
+        minka_ipc::fake::until("the core has read every call", || {
+            anti_webui::core::channel::pump();
+            last.get()
+        });
     }
 
     /// Whether each of the six requests has been answered.

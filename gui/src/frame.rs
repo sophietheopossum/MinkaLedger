@@ -18,7 +18,8 @@
 //! one more for the overview ([`tabs`]).
 //!
 //! The overview is `overview`'s: the accounts, the balance chart and what
-//! is coming. Every other panel has nothing in it yet but its title.
+//! is coming. The payment form, on "+ payment", is `entry`'s. Every other
+//! panel has nothing in it yet but its title.
 //!
 //! Over everything, at the foot of the window, is where a short
 //! confirmation shows, md3e's snackbar (`AppState::confirm`).
@@ -34,6 +35,7 @@
 //! `shell.qml`.
 
 use crate::core::{Core, State, Status};
+use crate::entry;
 use crate::overview;
 use crate::rail::{BookPath, Rail};
 use crate::state::{AppState, Destination, Panel};
@@ -383,11 +385,10 @@ fn panels(state: AppState) -> Div {
 /// A box as each QML panel is: `surface` with a line of `line` around it
 /// and corners of 8 (modules/PaymentsPanel.qml:33-36, and the same lines
 /// at the top of every other panel in modules/), 12 inside and 8 between
-/// what it holds (PaymentsPanel.qml:524-526), headed with `title`.
-fn boxed(title: &'static str) -> Div {
+/// what it holds (PaymentsPanel.qml:524-526), headed with `title`. As high
+/// as what it holds, as the QML's forms are (modules/EntryForm.qml:34-36).
+pub(crate) fn panel_box(title: impl IntoTextSource) -> Div {
     div()
-        .flex_1()
-        .min_h(0.0_f32)
         .flex()
         .flex_col()
         .p(PANEL_MARGIN)
@@ -399,12 +400,18 @@ fn boxed(title: &'static str) -> Div {
         .child(section_label(title))
 }
 
+/// The same, as high as the room under the header.
+fn boxed(title: &'static str) -> Div {
+    panel_box(title).flex_1().min_h(0.0_f32)
+}
+
 /// One panel, hidden while another shows: the overview, which is three
-/// boxes of its own (`overview`), or a box with the panel's title, which
-/// is all there is of it yet.
+/// boxes of its own (`overview`), the payment form (`entry`), or a box with
+/// the panel's title, which is all there is of it yet.
 fn panel(state: AppState, panel: Panel) -> Div {
     let page = match panel {
         Panel::Overview => overview::overview(state),
+        Panel::Entry => entry::panel(state),
         _ => boxed(panel.title()),
     };
     page.dyn_style(move |s| {
@@ -492,13 +499,13 @@ pub(crate) mod tests {
     use anti_webui::app::headless::{filled, first_frame, spread};
     use anti_webui::core::Ui;
     use anti_webui::core::channel::pump;
-    use anti_webui::core::event::{Modifiers, PointerButton, WindowEvent};
+    use anti_webui::core::event::{KeyEvent, Modifiers, PointerButton, WindowEvent};
     use anti_webui::core::geometry::{PointF, RectI, Scale, SizeI};
     use anti_webui::core::scene::{GlyphRun, Quad, Scene};
     use anti_webui::core::tree::{NodeKind, with_doc};
     use minka_ipc::child::News;
     use minka_ipc::fake::until;
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
     use std::path::Path;
     use std::time::{Duration, Instant};
 
@@ -534,6 +541,48 @@ pub(crate) mod tests {
                 scale,
                 state: made.get().expect("the root ran"),
             }
+        }
+
+        /// The window, at the first width and `height` high, over the state
+        /// and its stand-in core that `stand_in` makes; what the stand-in
+        /// writes down, which `stand_in` gives with the state, comes back
+        /// with it.
+        pub(crate) fn over<T: 'static>(
+            height: i32,
+            stand_in: impl FnOnce() -> (AppState, T) + 'static,
+        ) -> (Open, T) {
+            let made: Rc<RefCell<Option<T>>> = Rc::default();
+            let out = made.clone();
+            let mut o = Open::built(1.0, WIDTH, height, move || {
+                install();
+                let (state, kept) = stand_in();
+                *out.borrow_mut() = Some(kept);
+                (state, root(state))
+            });
+            o.sync();
+            let kept = made.borrow_mut().take().expect("the root ran");
+            (o, kept)
+        }
+
+        /// The window at its first size over the fake core process
+        /// `program` runs, showing `panel`, once the core has answered the
+        /// window's first requests.
+        pub(crate) fn over_the_fake(program: std::process::Command, panel: Panel) -> Open {
+            let mut o = Open::built(1.0, WIDTH, HEIGHT, move || {
+                install();
+                let state = AppState::new(Some(book()), day(2026, 12, 5));
+                state.attach(Core::start_from(state.core, &book(), program));
+                state.follow_book();
+                state.open(panel);
+                (state, root(state))
+            });
+            let state = o.state;
+            until("the first answers", || {
+                pump();
+                state.loaded.with_untracked(answered)
+            });
+            o.sync();
+            o
         }
 
         /// The window at its first size over a stand-in core that answers
@@ -612,6 +661,53 @@ pub(crate) mod tests {
                 modifiers: Modifiers::default(),
             });
             self.ui.update();
+        }
+
+        /// Lays the window out again, with the popups it asked for let go:
+        /// no platform shows them here, and what they hold works by the
+        /// keys alone.
+        pub(crate) fn sync(&mut self) {
+            self.ui.update();
+            drop(self.ui.take_requests());
+            self.ui.update();
+        }
+
+        /// A key pressed and let go, held with `modifiers`, to what has the
+        /// keys.
+        pub(crate) fn key(&mut self, named: NamedKey, modifiers: Modifiers) {
+            for pressed in [true, false] {
+                self.ui.handle_event(WindowEvent::Key(KeyEvent {
+                    key: Key::Named(named),
+                    text: None,
+                    modifiers,
+                    pressed,
+                    repeat: false,
+                }));
+            }
+            self.sync();
+        }
+
+        /// `text` typed into what has the keys, a key at a time.
+        pub(crate) fn type_in(&mut self, text: &str) {
+            for c in text.chars() {
+                for pressed in [true, false] {
+                    self.ui.handle_event(WindowEvent::Key(KeyEvent {
+                        key: Key::Character(c.to_string()),
+                        text: pressed.then(|| c.to_string()),
+                        modifiers: Modifiers::default(),
+                        pressed,
+                        repeat: false,
+                    }));
+                }
+                self.sync();
+            }
+        }
+
+        /// Clicks the one text that says exactly `line`.
+        pub(crate) fn click_on(&mut self, line: &str) {
+            let at = self.text(line);
+            self.click(at);
+            self.sync();
         }
 
         /// A frame long after everything that moves has stopped.

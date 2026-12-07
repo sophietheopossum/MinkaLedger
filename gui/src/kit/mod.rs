@@ -21,22 +21,19 @@
 //! [`gallery`] lays them all out on one page, for `--shot kit` and the
 //! tests: the window itself does not show it.
 
-// The forms that use the kit come with their panels: until they do, what
-// only they will use is used by the kit's tests and nothing else.
+// Parts of these are for forms not built yet, a payment's editor's amount
+// or the button pressed twice: until those are, such a part is used by the
+// kit's tests and nothing else.
 #[allow(dead_code)]
 pub mod arm;
-#[allow(dead_code)]
 pub mod buttons;
-#[allow(dead_code)]
 pub mod date;
-#[allow(dead_code)]
 pub mod focus;
 pub mod gallery;
 #[allow(dead_code)]
 pub mod messages;
 #[allow(dead_code)]
 pub mod money;
-#[allow(dead_code)]
 pub mod pickers;
 #[cfg(test)]
 mod tests;
