@@ -5,7 +5,7 @@ use super::arm::{Arming, arming_button};
 use super::date::{NOT_A_DATE, date_field, for_core};
 use super::gallery::{Refs, gallery};
 use super::messages::{RULES_NOTE, Said, Write, status_line};
-use super::money::{COMMA, PAYMENT, SWAP, money_field, reading};
+use super::money::{Amount, COMMA, PAYMENT, SWAP, money_field, reading};
 use super::pickers::{Ask, Choice, PAUSE, Suggesting, Used, account_picker, description_picker};
 use crate::core::Core;
 use crate::core::tests::{Scratch, book as named_book};
@@ -23,7 +23,7 @@ use anti_webui::core::platform::{PlatformRequest, PopupParams};
 use anti_webui::core::scene::Scene;
 use anti_webui::core::tree::{NodeKind, with_doc};
 use anti_webui::prelude::*;
-use anti_webui_md3e::components::TextFieldStyle;
+use anti_webui_md3e::components::{ButtonStyle, TextFieldStyle, styled_button};
 use chrono::NaiveDate;
 use minka_ledger::Book;
 use serde_json::json;
@@ -279,6 +279,23 @@ fn rows(scene: &Scene, list_width: i32) -> Vec<(i32, Color)> {
         .collect()
 }
 
+/// Which of a list's rows the keys are on, counted from the top: the one
+/// md3e's focus ring is drawn on.
+fn lit_row(scene: &Scene, list_width: i32) -> Option<usize> {
+    let ring = quads(scene)
+        .into_iter()
+        .find(|q| q.border_color == color(TEXT).snapped() && q.border_widths[0] > 0)?;
+    let middle = ring.rect.y + ring.rect.height / 2;
+    rows(scene, list_width)
+        .iter()
+        .position(|&(y, _)| (y..y + 32).contains(&middle))
+}
+
+/// Whether the input `node` has the keys.
+fn has_the_keys(node: NodeRef) -> bool {
+    with_doc(|d| d.state.focused.is_some() && d.state.focused == node.get())
+}
+
 /// How many state layers a scene draws: one on a row under the pointer.
 fn state_layers(scene: &Scene) -> usize {
     use anti_webui::core::scene::Primitive;
@@ -369,7 +386,8 @@ fn the_account_picker_is_led_by_the_keys_not_the_pointer_and_shows_its_choice_wh
     w.key(NamedKey::Enter);
     assert_eq!(chosen.get_untracked(), Some(3), "the second, Rentals in");
     // Left, the field shows what is chosen; back in it, the search starts
-    // empty, every account offered, the chosen one marked in red.
+    // empty, every account offered, the chosen one marked in red and lit,
+    // so that Enter would keep it.
     w.click_away();
     assert_eq!(typed_in(input), "Rentals in");
     w.click_on(input);
@@ -381,7 +399,8 @@ fn the_account_picker_is_led_by_the_keys_not_the_pointer_and_shows_its_choice_wh
         found.iter().map(|(_, c)| *c).collect::<Vec<_>>(),
         [color(SURFACE), color(SURFACE), color(RED)].map(Color::snapped)
     );
-    // Up from the first stays on it; Escape closes and chooses nothing.
+    assert_eq!(lit_row(&list, 280), Some(2));
+    // Up moves off it; Escape closes and chooses nothing.
     w.key(NamedKey::ArrowUp);
     w.key(NamedKey::Escape);
     assert!(!w.open());
@@ -403,6 +422,151 @@ fn the_account_picker_is_led_by_the_keys_not_the_pointer_and_shows_its_choice_wh
     chosen.set(None);
     w.sync();
     assert_eq!(typed_in(input), "");
+}
+
+/// Accounts with Card among them, the third.
+fn with_card() -> Vec<Choice> {
+    vec![
+        choice(1, "Current account", "asset"),
+        choice(2, "Savings", "asset"),
+        choice(3, "Card", "liability"),
+        choice(4, "Rent", "expense"),
+        choice(5, "Rentals in", "income"),
+    ]
+}
+
+/// Tab from the window's box, which has the keys after a click away, to
+/// the picker, which comes next.
+fn tab_in(w: &mut Window, input: NodeRef) {
+    w.click_away();
+    w.key(NamedKey::Tab);
+    assert!(has_the_keys(input), "Tab lands on the picker");
+}
+
+#[test]
+fn tab_into_a_picker_that_holds_card_then_enter_keeps_card() {
+    // Her pick (7/12/2026): the list opens on what is chosen, lit, so
+    // Enter keeps it. The QML's opened only on a click, and on its first
+    // row (AccountPicker.qml:140-149, :210-215).
+    let (mut w, chosen, input) = account_page(with_card());
+    chosen.set(Some(3));
+    w.sync();
+    assert_eq!(typed_in(input), "Card");
+    tab_in(&mut w, input);
+    assert_eq!(typed_in(input), "", "emptied to search in");
+    let list = w.settle().expect("the list opens with the focus");
+    let found = rows(&list, 280);
+    assert_eq!(found.len(), 5);
+    assert_eq!(found[2].1, color(RED).snapped(), "Card is the one chosen");
+    assert_eq!(lit_row(&list, 280), Some(2), "and the one lit");
+    w.key(NamedKey::Enter);
+    assert_eq!(chosen.get_untracked(), Some(3));
+    assert!(!w.open());
+    assert_eq!(typed_in(input), "Card");
+    // Down goes on from it, to the account after Card.
+    tab_in(&mut w, input);
+    w.key(NamedKey::ArrowDown);
+    assert_eq!(lit_row(&w.settle().expect("the list"), 280), Some(3));
+    w.key(NamedKey::Enter);
+    assert_eq!(chosen.get_untracked(), Some(4), "Rent");
+    // Up, to the one before.
+    chosen.set(Some(3));
+    tab_in(&mut w, input);
+    w.key(NamedKey::ArrowUp);
+    w.key(NamedKey::Enter);
+    assert_eq!(chosen.get_untracked(), Some(2), "Savings");
+    // Typing searches as before, and lights the best match: "rent" and
+    // Enter take Rent, not Card.
+    chosen.set(Some(3));
+    tab_in(&mut w, input);
+    w.type_in("rent");
+    assert_eq!(lit_row(&w.settle().expect("the list"), 280), Some(0));
+    w.key(NamedKey::Enter);
+    assert_eq!(chosen.get_untracked(), Some(4));
+    assert_eq!(typed_in(input), "Rent");
+    // Closed by Escape, Down opens it on Card again.
+    chosen.set(Some(3));
+    tab_in(&mut w, input);
+    w.key(NamedKey::Escape);
+    assert!(!w.open());
+    w.key(NamedKey::ArrowDown);
+    assert_eq!(lit_row(&w.settle().expect("the list"), 280), Some(2));
+    w.key(NamedKey::Enter);
+    assert_eq!(chosen.get_untracked(), Some(3));
+}
+
+#[test]
+fn with_nothing_chosen_tab_then_enter_takes_the_first_as_before() {
+    let (mut w, chosen, input) = account_page(with_card());
+    tab_in(&mut w, input);
+    let list = w.settle().expect("the list opens with the focus");
+    assert!(
+        rows(&list, 280)
+            .iter()
+            .all(|(_, c)| *c == color(SURFACE).snapped()),
+        "none is chosen"
+    );
+    assert_eq!(lit_row(&list, 280), Some(0));
+    w.key(NamedKey::Enter);
+    assert_eq!(chosen.get_untracked(), Some(1));
+    assert_eq!(typed_in(input), "Current account");
+}
+
+#[test]
+fn after_a_take_the_list_opens_on_the_account_taken() {
+    // Kept by Tab and Enter, Card is in the field, and Down opens the list
+    // on it again: Enter keeps it.
+    let (mut w, chosen, input) = account_page(with_card());
+    chosen.set(Some(3));
+    tab_in(&mut w, input);
+    w.key(NamedKey::Enter);
+    assert_eq!(typed_in(input), "Card");
+    assert!(!w.open());
+    w.key(NamedKey::ArrowDown);
+    let list = w.settle().expect("Down opens the list");
+    assert_eq!(rows(&list, 280).len(), 5, "on every account");
+    assert_eq!(lit_row(&list, 280), Some(2), "Card lit");
+    w.key(NamedKey::Enter);
+    assert_eq!(chosen.get_untracked(), Some(3));
+    assert_eq!(typed_in(input), "Card");
+    // A press on the field opens it on Card too.
+    w.click_on(input);
+    let list = w.settle().expect("the press opens the list");
+    assert_eq!(lit_row(&list, 280), Some(2), "Card lit after a press");
+    w.key(NamedKey::Enter);
+    assert_eq!(chosen.get_untracked(), Some(3));
+    // Rent taken by a click, Down opens the list on Rent.
+    w.click_on(input);
+    w.settle();
+    let (x, y) = w.row(3);
+    w.click(x, y);
+    assert_eq!(chosen.get_untracked(), Some(4), "Rent");
+    w.key(NamedKey::ArrowDown);
+    let list = w.settle().expect("Down opens the list");
+    assert_eq!(lit_row(&list, 280), Some(3), "Rent lit");
+    w.key(NamedKey::Enter);
+    assert_eq!(chosen.get_untracked(), Some(4));
+    // A space typed over the name searches for nothing: every account,
+    // Rent still lit, and Enter keeps it.
+    w.type_in(" ");
+    assert_eq!(typed_in(input), " ");
+    let list = w.settle().expect("typing opens the list");
+    assert_eq!(rows(&list, 280).len(), 5, "a space searches for nothing");
+    assert_eq!(lit_row(&list, 280), Some(3), "Rent lit with a space");
+    w.key(NamedKey::Enter);
+    assert_eq!(chosen.get_untracked(), Some(4));
+    assert_eq!(typed_in(input), "Rent");
+    // What is typed then searches as before; and once a row is taken, Down
+    // opens the list on it.
+    w.type_in("sav");
+    assert_eq!(lit_row(&w.settle().expect("the list"), 280), Some(0));
+    w.key(NamedKey::Enter);
+    assert_eq!(chosen.get_untracked(), Some(2), "Savings");
+    w.key(NamedKey::ArrowDown);
+    let list = w.settle().expect("Down opens the list");
+    assert_eq!(lit_row(&list, 280), Some(1), "Savings lit after a search");
+    w.key(NamedKey::Enter);
+    assert_eq!(chosen.get_untracked(), Some(2));
 }
 
 /// Questions held until a test answers them, each with the text asked.
@@ -789,18 +953,26 @@ fn one_picker_at_most_is_open_in_the_window() {
     let popup = |w: &Window| w.popups.first().map(|p| p.id);
     w.click_on(account);
     let accounts = popup(&w).expect("the accounts' list");
-    // Into the description: the accounts' list goes, and the description's
-    // comes once something is typed and answered.
+    // Into the description, two presses: the first only closes the
+    // accounts' list, the second gives the description the keys, and its
+    // list comes once something is typed and answered.
     w.click_on(description);
+    assert!(!w.open());
+    assert!(has_the_keys(account));
+    w.click_on(description);
+    assert!(has_the_keys(description));
     assert!(!w.open());
     w.type_in("W");
     w.wait(200);
     let descriptions = popup(&w).expect("the descriptions' list");
     assert_ne!(descriptions, accounts);
-    // The calendar's button: the description's list goes, and the
-    // calendar opens.
+    // The calendar's button, two presses as well: the description's list
+    // goes, then the calendar opens.
     let r = dated.rect().expect("laid out");
-    w.click((r.x + r.width - 18) as f32, (r.y + 18) as f32);
+    let (x, y) = ((r.x + r.width - 18) as f32, (r.y + 18) as f32);
+    w.click(x, y);
+    assert!(!w.open());
+    w.click(x, y);
     let calendar = popup(&w).expect("the calendar");
     assert_ne!(calendar, descriptions);
     assert!(w.says("December 2026"));
@@ -811,6 +983,55 @@ fn one_picker_at_most_is_open_in_the_window() {
     w.click_on(account);
     assert!(w.open());
     assert!(!w.says("December 2026"));
+}
+
+#[test]
+fn a_press_outside_the_descriptions_list_only_closes_it() {
+    // Her pick (7/12/2026), as the QML's dismiss layer swallowed it: "the
+    // click that closes a dropdown should not also actuate whatever was
+    // underneath it" (DescriptionPicker.qml:319-330).
+    let (ask, _) = answering(SHOPS);
+    let made: Made<(NodeRef, NodeRef, Signal<String>)> = Rc::default();
+    let out = made.clone();
+    let mut w = Window::new(move || {
+        let (account, description, text) = (node_ref(), node_ref(), signal(String::new()));
+        out.set(Some((account, description, text)));
+        let accounts = || vec![choice(1, "Current", "asset"), choice(2, "Rent", "expense")];
+        div()
+            .flex()
+            .flex_row()
+            .gap(20.0_f32)
+            .child(account_picker(
+                accounts,
+                signal(None),
+                account,
+                TextFieldStyle::new().label("from"),
+            ))
+            .child(description_picker(
+                text,
+                Suggesting::new(ask),
+                TextFieldStyle::new()
+                    .label("description")
+                    .input_ref(description),
+            ))
+    });
+    let (account, description, text) = made.get().expect("built");
+    w.click_on(description);
+    w.type_in("W");
+    w.wait(200);
+    assert!(w.open(), "the descriptions' list");
+    // A press on the account picker: the descriptions' list goes, the
+    // accounts' does not come, and the description keeps the keys.
+    w.click_on(account);
+    assert!(!w.open());
+    assert!(!has_the_keys(account));
+    assert!(has_the_keys(description));
+    assert_eq!(text.get_untracked(), "W");
+    // The next press is the account picker's: its list opens.
+    w.click_on(account);
+    assert!(has_the_keys(account));
+    assert!(w.open(), "the accounts' list");
+    assert_eq!(text.get_untracked(), "W");
 }
 
 #[test]
@@ -892,59 +1113,184 @@ fn a_date_field_shows_dates_as_the_window_does_and_takes_iso_too() {
     assert!(w.says("April 2031"), "{:?}", w.texts());
 }
 
-#[test]
-fn an_amount_is_read_again_when_its_scale_changes() {
-    let made: Made<(Signal<u32>, Memo<super::money::Amount>, NodeRef)> = Rc::default();
+/// A money field under the payment's rule, what it reads, at a scale a
+/// test may change, and a button a form would bind to it, which is on only
+/// while the amount is ready and counts its clicks.
+struct Paying {
+    w: Window,
+    read: Memo<Amount>,
+    digits: Signal<u32>,
+    input: NodeRef,
+    record: NodeRef,
+    recorded: Rc<Cell<u32>>,
+}
+
+fn paying() -> Paying {
+    let made: Made<(Memo<Amount>, Signal<u32>, NodeRef, NodeRef)> = Rc::default();
     let out = made.clone();
-    let mut w = Window::new(move || {
-        let (text, digits, input) = (signal(String::new()), signal(2), node_ref());
+    let recorded = Rc::new(Cell::new(0));
+    let counting = recorded.clone();
+    let w = Window::new(move || {
+        let (text, digits) = (signal(String::new()), signal(2));
+        let (input, record) = (node_ref(), node_ref());
         let read = reading(text, move || digits.get(), PAYMENT);
-        out.set(Some((digits, read, input)));
-        money_field(
-            text,
-            read,
-            TextFieldStyle::new().label("amount").input_ref(input),
-        )
+        out.set(Some((read, digits, input, record)));
+        let ready = move || matches!(read.get(), Amount::Ready(_));
+        div()
+            .flex()
+            .flex_col()
+            .gap(20.0_f32)
+            .child(money_field(
+                text,
+                read,
+                TextFieldStyle::new().label("amount").input_ref(input),
+            ))
+            .child(
+                div().flex().flex_row().child(
+                    div().flex_none().node_ref(record).child(
+                        styled_button(
+                            "Record",
+                            ButtonStyle::filled().disabled_when(move || !ready()),
+                        )
+                        .on_click(move |_| counting.set(counting.get() + 1)),
+                    ),
+                ),
+            )
     });
-    let (digits, read, input) = made.get().expect("built");
-    use super::money::Amount;
-    w.click_on(input);
-    w.type_in("12.5");
-    assert_eq!(untrack(|| read.get()), Amount::Ready(1250));
-    // Pounds to yen, as a from account in yen is chosen: refused, and said
-    // under the field; to a dinar's three places, read again.
-    digits.set(0);
-    let refusal = "1 decimal places but the currency allows 0";
-    assert_eq!(untrack(|| read.get()), Amount::Refused(refusal.into()));
-    assert!(w.says(refusal));
-    digits.set(3);
-    assert_eq!(untrack(|| read.get()), Amount::Ready(12_500));
-    assert!(!w.says(refusal));
-    // The words are md3e's error colour, as the field's outline is.
-    digits.set(0);
+    let (read, digits, input, record) = made.get().expect("built");
+    Paying {
+        w,
+        read,
+        digits,
+        input,
+        record,
+        recorded,
+    }
+}
+
+/// Whether the window at rest draws anything in md3e's error colour, a
+/// word or the field's outline.
+fn in_error_colours(w: &mut Window) -> bool {
     let error = anti_webui_md3e::color_scheme().error.snapped();
     let scene = w.scene();
-    assert!(glyph_runs(&scene).iter().any(|run| run.color == error));
-    digits.set(2);
-    // A comma that separates no thousands, then below zero for a payment.
-    for _ in 0..4 {
-        w.key(NamedKey::Backspace);
+    glyph_runs(&scene).iter().any(|run| run.color == error)
+        || quads(&scene)
+            .iter()
+            .any(|q| q.border_color == error && q.border_widths[0] > 0)
+}
+
+#[test]
+fn the_money_fields_words_wait_until_what_is_typed_is_entered() {
+    // Her pick (7/12/2026): as md3e's date field waits to say "not a date".
+    let mut p = paying();
+    p.w.click_on(p.input);
+    // 1,234.50 a key at a time: "1,", "1,2" and "1,23" are refused on the
+    // way, and nothing is said, in no error colour.
+    let mut refused = Vec::new();
+    for c in "1,234.50".chars() {
+        p.w.type_in(&c.to_string());
+        let typed = typed_in(p.input);
+        if untrack(|| p.read.get()).refusal().is_some() {
+            refused.push(typed.clone());
+        }
+        assert!(!p.w.says(COMMA), "{typed}");
+        assert!(!in_error_colours(&mut p.w), "{typed}");
     }
-    w.type_in("1,50");
-    assert_eq!(untrack(|| read.get()), Amount::Refused(COMMA.into()));
-    assert!(w.says(COMMA));
-    for _ in 0..4 {
-        w.key(NamedKey::Backspace);
+    assert_eq!(refused, ["1,", "1,2", "1,23"]);
+    assert_eq!(untrack(|| p.read.get()), Amount::Ready(123_450));
+    // "1,5" and Enter: the comma's words, in the error colours.
+    for _ in 0..8 {
+        p.w.key(NamedKey::Backspace);
     }
-    w.type_in("-5");
-    assert!(w.says(SWAP));
-    for _ in 0..2 {
-        w.key(NamedKey::Backspace);
+    p.w.type_in("1,5");
+    assert!(!p.w.says(COMMA));
+    p.w.key(NamedKey::Enter);
+    assert!(p.w.says(COMMA));
+    assert!(in_error_colours(&mut p.w));
+    // Typing again puts them away until the next Enter or leave, and the
+    // amount is refused all the while.
+    p.w.type_in("0");
+    assert_eq!(untrack(|| p.read.get()), Amount::Refused(COMMA.into()));
+    assert!(!p.w.says(COMMA));
+    assert!(!in_error_colours(&mut p.w));
+    // Left for the button, which is off: they show, and the button does
+    // nothing.
+    p.w.click_on(p.record);
+    assert!(!has_the_keys(p.input));
+    assert!(p.w.says(COMMA));
+    assert!(in_error_colours(&mut p.w));
+    assert_eq!(p.recorded.get(), 0);
+    // Back in the field, they stay until something is typed; "1,500" is
+    // a thousand and a half, ready, and the button is on.
+    p.w.click_on(p.input);
+    assert!(p.w.says(COMMA));
+    p.w.key(NamedKey::End);
+    p.w.type_in("0");
+    assert_eq!(untrack(|| p.read.get()), Amount::Ready(150_000));
+    assert!(!p.w.says(COMMA));
+    p.w.click_on(p.record);
+    assert_eq!(p.recorded.get(), 1);
+    // Every refusal of the field waits so: a payment below zero, and the
+    // core's own.
+    for (typed, words) in [
+        ("-5", SWAP),
+        ("1.005", "3 decimal places but the currency allows 2"),
+        ("lots", "not a number: \"lots\""),
+    ] {
+        p.w.click_on(p.input);
+        p.w.key(NamedKey::End);
+        for _ in 0..typed_in(p.input).len() {
+            p.w.key(NamedKey::Backspace);
+        }
+        p.w.type_in(typed);
+        assert_eq!(untrack(|| p.read.get()), Amount::Refused(words.into()));
+        assert!(!p.w.says(words), "{typed}");
+        assert!(!in_error_colours(&mut p.w), "{typed}");
+        p.w.key(NamedKey::Enter);
+        assert!(p.w.says(words), "{typed}");
+        p.w.click_on(p.record);
+        assert_eq!(p.recorded.get(), 1, "{typed}");
     }
-    assert_eq!(untrack(|| read.get()), Amount::Blank);
-    assert!(!w.says(SWAP));
-    let scene = w.scene();
-    assert!(!glyph_runs(&scene).iter().any(|run| run.color == error));
+}
+
+#[test]
+fn an_amount_is_read_again_when_its_scale_changes() {
+    let mut p = paying();
+    p.w.click_on(p.input);
+    p.w.type_in("12.5");
+    p.w.key(NamedKey::Enter);
+    assert_eq!(untrack(|| p.read.get()), Amount::Ready(1250));
+    // Pounds to yen, as a from account in yen is chosen: refused, and said
+    // under the field at once, as what is typed was entered; to a dinar's
+    // three places, read again.
+    p.digits.set(0);
+    let refusal = "1 decimal places but the currency allows 0";
+    assert_eq!(untrack(|| p.read.get()), Amount::Refused(refusal.into()));
+    assert!(p.w.says(refusal));
+    p.digits.set(3);
+    assert_eq!(untrack(|| p.read.get()), Amount::Ready(12_500));
+    assert!(!p.w.says(refusal));
+    // The words are md3e's error colour, Proustite's amber, as the field's
+    // outline is.
+    p.digits.set(0);
+    let scene = p.w.scene();
+    let amber = color(WARN_AMBER).snapped();
+    assert_eq!(anti_webui_md3e::color_scheme().error.snapped(), amber);
+    assert!(glyph_runs(&scene).iter().any(|run| run.color == amber));
+    // Something typed since, read at a new scale, says nothing until it
+    // is entered.
+    p.digits.set(2);
+    p.w.type_in("5");
+    assert_eq!(untrack(|| p.read.get()), Amount::Ready(1255));
+    p.digits.set(0);
+    let refusal = "2 decimal places but the currency allows 0";
+    assert_eq!(untrack(|| p.read.get()), Amount::Refused(refusal.into()));
+    assert!(!p.w.says(refusal));
+    p.w.key(NamedKey::Enter);
+    assert!(p.w.says(refusal));
+    p.digits.set(2);
+    assert!(!p.w.says(refusal));
+    assert!(!in_error_colours(&mut p.w));
 }
 
 #[test]
@@ -1051,6 +1397,7 @@ fn a_status_line_says_its_words_in_its_tone_and_takes_no_room_with_none() {
     let said = made.get().expect("built");
     assert!(w.texts().is_empty());
     let words = Write::Change.stopped();
+    // An error is amber, as a hint is (her pick, 7/12/2026).
     for (line, hex) in [
         (Said::error(words), WARN_AMBER),
         (Said::done("saved"), OK_GREEN),
@@ -1162,7 +1509,7 @@ fn the_kits_page_shows_each_input_in_its_states() {
             .collect()
     });
     for typed in [
-        "Current",
+        "Card",
         "",
         "24/12/2026",
         "31/2/2026",
@@ -1175,6 +1522,32 @@ fn the_kits_page_shows_each_input_in_its_states() {
             "{typed:?}: {names:?}"
         );
     }
+    assert_eq!(typed_in(refs.from), "Card");
+    // The empty amount typed in, as `--shot kit` does: "1,2" on its way to
+    // 1,234.50 is refused and says nothing yet, so the comma's words show
+    // once, under "1,50", and its caption says it is being typed.
+    assert_eq!(typed_in(refs.typed), "");
+    o.click(refs.typed.rect().expect("laid out"));
+    for c in "1,2".chars() {
+        for pressed in [true, false] {
+            o.ui.handle_event(WindowEvent::Key(KeyEvent {
+                key: Key::Character(c.to_string()),
+                text: pressed.then(|| c.to_string()),
+                modifiers: Modifiers::default(),
+                pressed,
+                repeat: false,
+            }));
+        }
+        o.ui.update();
+    }
+    assert_eq!(typed_in(refs.typed), "1,2");
+    assert!(o.says("typing, not entered"));
+    let commas = o
+        .texts()
+        .into_iter()
+        .filter(|(text, _)| text == COMMA)
+        .count();
+    assert_eq!(commas, 1);
     book.borrow_mut().take();
 }
 

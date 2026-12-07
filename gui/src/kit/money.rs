@@ -27,9 +27,15 @@
 //!
 //! What is refused shows as the QML's `Field.invalid` did, in the field's
 //! error colours (modules/Field.qml:25, :36), and the words are under the
-//! field, where md3e's field says what is wrong with what is typed
-//! (`TextFieldStyle::complaint`, as its date field says that what is typed
-//! is no date): the QML put them in the form's status line.
+//! field, where md3e's field says what is wrong with what is typed: the
+//! QML put them in the form's status line. They show once what is typed is
+//! entered, by Enter or by leaving the field, and typing puts them away
+//! again until the next time, as md3e's date field says that what is typed
+//! is no date (`TextFieldStyle::complaint_once_entered`; her pick,
+//! 7/12/2026): "1," on the way to "1,234.50" says nothing. Every refusal
+//! waits so, the comma's, the forms' and the core's. The amount is refused
+//! all the while, so a form's button that reads it stays off, and what the
+//! field holds before anything is typed in it is said at once.
 
 use crate::theme::MONO_FAMILY;
 use anti_webui::prelude::*;
@@ -244,14 +250,15 @@ pub fn reading(
 /// A money field: an md3e outlined text field bound to `text`, in
 /// monospace (`Field.numeric`, modules/Field.qml:48-49), in its error
 /// colours while `read` is refused, with the words under it then and with
-/// nothing under it otherwise. `style` says the rest: its label, say,
-/// "amount (GBP)". As wide as an md3e field unless `.w(..)` says otherwise.
+/// nothing under it otherwise, once what is typed is entered: not while it
+/// is typed. `style` says the rest: its label, say, "amount (GBP)". As wide
+/// as an md3e field unless `.w(..)` says otherwise.
 pub fn money_field(text: Signal<String>, read: Memo<Amount>, style: TextFieldStyle) -> Div {
     outlined_text_field(
         text,
         style
             .font_family(MONO_FAMILY)
-            .complaint(move || read.with(|read| read.refusal().map(str::to_owned))),
+            .complaint_once_entered(move || read.with(|read| read.refusal().map(str::to_owned))),
     )
 }
 

@@ -5,9 +5,11 @@
 //! Over the seeded book (`shot::seed`), whose accounts the pickers offer
 //! and whose descriptions the description picker suggests. A row to each
 //! kind of input: the pickers, chosen and empty; the date field, empty,
-//! with a date in it and with what is no date; the money field, empty,
-//! with an amount, with a comma that separates no thousands and with an
-//! amount below zero, under the entry form's rule; the arming button,
+//! with a date in it and with what is no date; the money field, empty
+//! until a picture types in it (`--shot kit` types "1,2", which says
+//! nothing until it is entered), with an amount, and, as entered, with a
+//! comma that separates no thousands and with an amount below zero, under
+//! the entry form's rule; the arming button,
 //! before it is armed and armed, in the words of the accounts' "×" and of
 //! the rule editor's "Save"; a status line in each tone. And a snackbar,
 //! the rules panel's note, when the page is asked for one.
@@ -25,22 +27,27 @@ use crate::theme::*;
 use anti_webui::prelude::*;
 use anti_webui_md3e::components::TextFieldStyle;
 
-/// What the pictures act on: the inputs of the empty account picker and of
-/// the description picker, and the date field that holds a date, whose
-/// calendar a picture opens.
+/// What the pictures act on: the inputs of the account picker that holds
+/// an account, of the empty one and of the description picker, the date
+/// field that holds a date, whose calendar a picture opens, and the input
+/// of the money field that is empty, which a picture types in.
 #[derive(Clone, Copy)]
 pub struct Refs {
+    pub from: NodeRef,
     pub to: NodeRef,
     pub description: NodeRef,
     pub dated: NodeRef,
+    pub typed: NodeRef,
 }
 
 impl Refs {
     pub fn new() -> Refs {
         Refs {
+            from: node_ref(),
             to: node_ref(),
             description: node_ref(),
             dated: node_ref(),
+            typed: node_ref(),
         }
     }
 }
@@ -89,7 +96,7 @@ pub fn gallery(state: AppState, refs: Refs, confirming: bool) -> Div {
                 .child(section_label("INPUTS"))
                 .child(pickers(state, refs))
                 .child(dates(state, refs))
-                .child(money(state))
+                .child(money(state, refs))
                 .child(buttons())
                 .child(messages()),
         )
@@ -109,7 +116,7 @@ fn row(name: &'static str, cells: Vec<Div>) -> Div {
 }
 
 /// An input with what state it is in over it, in `textFaint`.
-fn cell(caption: &'static str, input: impl IntoView) -> Div {
+fn cell(caption: impl IntoTextSource, input: impl IntoView) -> Div {
     div()
         .flex_none()
         .w(CELL_W)
@@ -133,11 +140,13 @@ fn accounts(state: AppState) -> Vec<Choice> {
 }
 
 fn pickers(state: AppState, refs: Refs) -> Div {
-    let current = untrack(|| accounts(state))
+    // Card, the last account the list offers, so that `kit-tab` shows the
+    // list opened on it, scrolled to it.
+    let card = untrack(|| accounts(state))
         .into_iter()
-        .find(|account| account.name == "Current")
+        .find(|account| account.name == "Card")
         .map(|account| account.account_id);
-    let (from, to) = (signal(current), signal(None));
+    let (from, to) = (signal(card), signal(None));
     let description = signal(String::new());
     row(
         "PICKERS",
@@ -147,7 +156,7 @@ fn pickers(state: AppState, refs: Refs) -> Div {
                 account_picker(
                     move || accounts(state),
                     from,
-                    node_ref(),
+                    refs.from,
                     TextFieldStyle::new().label("from"),
                 )
                 .w_full(),
@@ -193,7 +202,7 @@ fn dates(state: AppState, refs: Refs) -> Div {
     )
 }
 
-fn money(state: AppState) -> Div {
+fn money(state: AppState, refs: Refs) -> Div {
     let scales = memo(move || {
         state.loaded.with(|loaded| {
             loaded
@@ -204,22 +213,33 @@ fn money(state: AppState) -> Div {
                 .unwrap_or_default()
         })
     });
-    let amount = |typed: &str| {
-        let text = signal(typed.to_owned());
+    let field = || TextFieldStyle::new().label("amount (GBP)");
+    let amount = move |text: Signal<String>, style: TextFieldStyle| {
         let read = reading(
             text,
             move || scales.with(|scales| scales.digits("GBP")),
             PAYMENT,
         );
-        money_field(text, read, TextFieldStyle::new().label("amount (GBP)")).w_full()
+        money_field(text, read, style).w_full()
+    };
+    let holding = move |typed: &str| amount(signal(typed.to_owned()), field());
+    // The first is empty until `--shot kit` types in it, and that picture
+    // neither presses Enter nor leaves it, so what is typed is not entered.
+    let typing = signal(String::new());
+    let caption = move || {
+        if typing.with(String::is_empty) {
+            "empty"
+        } else {
+            "typing, not entered"
+        }
     };
     row(
         "MONEY",
         vec![
-            cell("empty", amount("")),
-            cell("an amount", amount("1,234.50")),
-            cell("a comma, not thousands", amount("1,50")),
-            cell("below zero", amount("-5")),
+            cell(caption, amount(typing, field().input_ref(refs.typed))),
+            cell("an amount", holding("1,234.50")),
+            cell("a comma, entered", holding("1,50")),
+            cell("below zero, entered", holding("-5")),
         ],
     )
 }

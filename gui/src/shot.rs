@@ -36,12 +36,14 @@
 //!
 //! The `kit` views are not the window but the page of the inputs its forms
 //! are made of (`kit::gallery`), over the same small book: `kit` each input
-//! in its states, with a snackbar shown; `kit-accounts` with the empty
-//! account picker given the focus and "rent" typed, its list open and its
-//! first row lit; `kit-descriptions` with "C" typed in the description
-//! picker, the book asked once the pause is over and Down pressed, its
-//! list open on its first row; `kit-calendar` with the calendar of the
-//! date field that holds a date open.
+//! in its states, with "1,2" typed in the empty money field and a snackbar
+//! shown; `kit-accounts` with the empty account picker given the focus and
+//! "rent" typed, its list open and its first row lit; `kit-tab` with the
+//! account picker that holds Card given the focus by Tab, its list open on
+//! Card, the last row, lit; `kit-descriptions` with "C" typed in the
+//! description picker, the book asked once the pause is over and Down
+//! pressed, its list open on its first row; `kit-calendar` with the
+//! calendar of the date field that holds a date open.
 //!
 //! `--select`, `--copy` and `--pointer` ([`Acts`]) do in the window what
 //! someone at it would before it is drawn, as the toolkit's own events:
@@ -94,6 +96,9 @@ pub enum View {
     Kit,
     /// The same with the account picker's list open.
     KitAccounts,
+    /// The same with the list of the account picker that holds an account
+    /// open on that account, the picker given the focus by Tab.
+    KitTab,
     /// The same with the description picker's list open.
     KitDescriptions,
     /// The same with a date field's calendar open.
@@ -102,13 +107,14 @@ pub enum View {
 
 impl View {
     /// Every view, with the name `--shot` takes for it.
-    pub const ALL: [(&'static str, View); 8] = [
+    pub const ALL: [(&'static str, View); 9] = [
         ("refusal", View::Refusal),
         ("empty", View::Empty),
         ("seeded", View::Seeded),
         ("stopped", View::Stopped),
         ("kit", View::Kit),
         ("kit-accounts", View::KitAccounts),
+        ("kit-tab", View::KitTab),
         ("kit-descriptions", View::KitDescriptions),
         ("kit-calendar", View::KitCalendar),
     ];
@@ -140,7 +146,11 @@ impl View {
     pub fn is_kit(self) -> bool {
         matches!(
             self,
-            View::Kit | View::KitAccounts | View::KitDescriptions | View::KitCalendar
+            View::Kit
+                | View::KitAccounts
+                | View::KitTab
+                | View::KitDescriptions
+                | View::KitCalendar
         )
     }
 
@@ -598,9 +608,9 @@ fn account_row(name: &str) -> Option<RectI> {
 }
 
 /// The pixels of a picture of the kit's page (`kit::gallery`), at rest, as
-/// [`pixels`] draws the window's: for `kit-accounts`, `kit-descriptions`
-/// and `kit-calendar`, once what opens their popup is done in it, with that
-/// popup drawn over it.
+/// [`pixels`] draws the window's, once what the view does in it is done:
+/// for `kit`, "1,2" typed in the empty money field; for the others, what
+/// opens their popup, with that popup drawn over it.
 fn kit_pixels(
     drawn: Drawn,
     view: View,
@@ -616,9 +626,6 @@ fn kit_pixels(
         out.set(Some(refs));
         gallery(state, refs, view == View::Kit)
     };
-    if view == View::Kit {
-        return headless::render_rgba(width, height, scale, page);
-    }
     let failed: Rc<RefCell<Option<String>>> = Rc::default();
     let told = failed.clone();
     let drive = move |ui: &mut Ui| {
@@ -637,13 +644,15 @@ fn kit_pixels(
     }
 }
 
-/// Opens on the kit's page, laid out at `scale`, the popup `view` is of, as
-/// someone at it would: a click on the empty account picker and "rent"
-/// typed; a click on the description picker, "C" typed, the pause the
-/// picker waits for and Down; or a click on the calendar's button of the
-/// date field that holds a date, which is the field's last 34 logical
-/// pixels, the icon's box of 32 two in from its end, 36 high
-/// (anti-webui-md3e's text_field.rs:43-46, :647-668).
+/// Does on the kit's page, laid out at `scale`, what `view` shows, as
+/// someone at it would: a click on the empty money field and "1,2" typed;
+/// a click on the empty account picker and "rent" typed; Tab from the
+/// page's box, which has the keys at first, until the account picker that
+/// holds an account has them; a click on the description picker, "C"
+/// typed, the pause the picker waits for and Down; or a click on the
+/// calendar's button of the date field that holds a date, which is the
+/// field's last 34 logical pixels, the icon's box of 32 two in from its
+/// end, 36 high (anti-webui-md3e's text_field.rs:43-46, :647-668).
 fn open_on_the_kit(ui: &mut Ui, view: View, refs: Refs, scale: f64) -> Result<(), String> {
     let middle = |node: NodeRef, what: &str| {
         node.rect()
@@ -656,9 +665,28 @@ fn open_on_the_kit(ui: &mut Ui, view: View, refs: Refs, scale: f64) -> Result<()
             .ok_or_else(|| format!("the kit's {what} was not laid out"))
     };
     match view {
+        View::Kit => {
+            press(ui, middle(refs.typed, "money field")?);
+            type_in(ui, "1,2");
+        }
         View::KitAccounts => {
             press(ui, middle(refs.to, "account picker")?);
             type_in(ui, "rent");
+        }
+        View::KitTab => {
+            let has_the_keys =
+                || with_doc(|d| d.state.focused.is_some() && d.state.focused == refs.from.get());
+            for _ in 0..TABS_AT_MOST {
+                if has_the_keys() {
+                    break;
+                }
+                headless::press_key(ui, NamedKey::Tab);
+            }
+            if !has_the_keys() {
+                return Err(format!(
+                    "{TABS_AT_MOST} Tabs did not reach the kit's account picker"
+                ));
+            }
         }
         View::KitDescriptions => {
             press(ui, middle(refs.description, "description picker")?);
@@ -694,6 +722,10 @@ fn open_on_the_kit(ui: &mut Ui, view: View, refs: Refs, scale: f64) -> Result<()
     }
     Ok(())
 }
+
+/// How many Tabs `kit-tab` presses at most on its way to the account
+/// picker, the page's first input, which comes after the page's box.
+const TABS_AT_MOST: usize = 4;
 
 /// A click at `at`, in the window's physical pixels, with the pointer
 /// moved there first.
@@ -1555,14 +1587,15 @@ mod tests {
         assert_eq!(View::named("full"), None);
         assert_eq!(
             View::names(),
-            "refusal, empty, seeded, stopped, kit, kit-accounts, kit-descriptions, kit-calendar"
+            "refusal, empty, seeded, stopped, kit, kit-accounts, kit-tab, kit-descriptions, \
+             kit-calendar"
         );
         let kits: Vec<View> = View::ALL
             .map(|(_, view)| view)
             .into_iter()
             .filter(|view| view.is_kit())
             .collect();
-        assert_eq!(kits.len(), 4);
+        assert_eq!(kits.len(), 5);
         assert!(
             kits.iter()
                 .all(|view| view.has_a_book() && view.is_seeded())

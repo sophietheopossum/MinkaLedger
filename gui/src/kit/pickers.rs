@@ -6,17 +6,20 @@
 //! those it is given, with its kind beside its name, because two accounts
 //! can share a name (AccountPicker.qml:6-14). What is typed is searched
 //! for in the names and the kinds, best first ([`ranked`]), and Enter takes
-//! the row the arrows are on, which is the first until they move: typing an
-//! account's whole name and Enter lands on that account
-//! (AccountPicker.qml:183-208, :288-298). An Enter that takes no row, with
-//! nothing that matches or with the list closed, does nothing: Enter is the
-//! picker's alone and never reaches the form, as the QML's search box took
-//! every Enter (:291-298). The QML's picker was a button that opened a
-//! list with a search box of its own, by the mouse only (:140-149); here
-//! the field is the search box, and the list opens when it gets the focus,
-//! by a click or by Tab. The field is emptied then, as the QML's search box
-//! opened empty (:210-215), and shows the chosen account's name again when
-//! it is left.
+//! the row the arrows are on. Until they move, that is the account chosen
+//! already while nothing is typed, so that Tab into the picker and Enter
+//! keeps it (her pick, 7/12/2026), and the first once something is: typing
+//! an account's whole name and Enter lands on that account
+//! (AccountPicker.qml:183-208, :288-298). The QML lit the first row
+//! whenever its list opened (:210-215), which only a click did (:140-149).
+//! An Enter that takes no row, with nothing that matches or with the list
+//! closed, does nothing: Enter is the picker's alone and never reaches the
+//! form, as the QML's search box took every Enter (:291-298). The QML's
+//! picker was a button that opened a list with a search box of its own, by
+//! the mouse only (:140-149); here the field is the search box, and the
+//! list opens when it gets the focus, by a click or by Tab. The field is
+//! emptied then, as the QML's search box opened empty (:210-215), and shows
+//! the chosen account's name again when it is left.
 //!
 //! The description picker (modules/DescriptionPicker.qml) suggests and
 //! does not restrict: what is typed is the description, and the list,
@@ -29,15 +32,23 @@
 //! have reached a row (:23-27, :268-277).
 //!
 //! What both do as md3e's field does it, as the QML's did: Down opens the
-//! list on its first row or moves down; Up moves back, and from the first
-//! row goes back to what is typed, but in the account picker, whose first
-//! row Enter takes anyway; Escape closes the list and changes nothing else,
-//! and reaches the window only while the list is closed; a click takes a
-//! row; the list closes when the field loses the focus, so one picker's
-//! list at most is open in the window (AccountPicker.qml:312-316). The
-//! pointer over a row lights it and never moves the keyboard's row, in
-//! both: the QML's account picker let a pointer that moved take it
-//! (:402-408), which md3e's field does not.
+//! list on its first row, or the account picker's on the account chosen
+//! while nothing is typed (nothing since the field got the focus or a row
+//! was taken, or no more than spaces), or moves down; Up moves back, and
+//! from the first row goes back to what is typed, but in the account
+//! picker, whose first row Enter takes anyway; Escape closes the list and
+//! changes nothing else, and reaches the window only while the list is
+//! closed; a click takes a row; the list closes when the field loses the
+//! focus, so one picker's list at most is open in the window
+//! (AccountPicker.qml:312-316). A press outside the list and its field
+//! closes the list and does nothing else, and the field keeps the keys, as
+//! the QML's description picker swallowed that press
+//! (DescriptionPicker.qml:319-330), so from a picker whose list is open to
+//! another field is two presses (her pick, 7/12/2026); the QML's account
+//! picker let it through (AccountPicker.qml:312-316). The pointer over a
+//! row lights it and never moves the keyboard's row, in both: the QML's
+//! account picker let a pointer that moved take it (:402-408), which
+//! md3e's field does not.
 //!
 //! What differs in the look: the rows are md3e's compact menu's, 32 high
 //! where the QML's were 24, so the seven rows each list shows before it
@@ -129,7 +140,9 @@ const ACCOUNT_ROWS: usize = 7;
 /// focus it by. `style` says the rest of the field: its label, "from", say;
 /// it hints at [`SEARCH_HINT`] while it is empty, and its `input_ref` is
 /// `input`. Enter is the picker's alone: an `on_submit` in `style` is never
-/// called.
+/// called. The list opens on the account chosen, lit, while nothing is
+/// typed since the field got the focus or a row was taken, so Enter keeps
+/// it; and while no more than spaces are, which search for nothing.
 pub fn account_picker(
     accounts: impl Fn() -> Vec<Choice> + 'static,
     chosen: Signal<Option<i64>>,
@@ -190,6 +203,7 @@ pub fn account_picker(
             .field(field)
             .enter_takes(EnterTakes::First)
             .open_on_focus()
+            .open_on_selected()
             .trailing_font_family(MONO_FAMILY)
             .max_rows(ACCOUNT_ROWS)
             .on_take(move |id: &i64| {

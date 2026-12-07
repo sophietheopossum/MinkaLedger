@@ -90,9 +90,12 @@ that variable is unset), never from the book --db, MINKA_LEDGER_DB or
                     could not open its book;
                     kit: not the window, but the inputs its forms are made
                     of, each in its states, over the same small book as
-                    seeded, with a confirmation shown at the foot;
+                    seeded, with 1,2 typed in an amount and a confirmation
+                    shown at the foot;
                     kit-accounts: the same with the account picker's list
                     open, rent typed in it;
+                    kit-tab: the same with the list of the account picker
+                    that holds Card open on it, reached by Tab;
                     kit-descriptions: the same with the description
                     picker's list open, C typed in it;
                     kit-calendar: the same with a date field's calendar open
