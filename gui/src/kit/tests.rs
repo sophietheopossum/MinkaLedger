@@ -1052,7 +1052,7 @@ fn a_status_line_says_its_words_in_its_tone_and_takes_no_room_with_none() {
     assert!(w.texts().is_empty());
     let words = Write::Change.stopped();
     for (line, hex) in [
-        (Said::error(words), RED),
+        (Said::error(words), WARN_AMBER),
         (Said::done("saved"), OK_GREEN),
         (Said::hint("from and to must differ"), WARN_AMBER),
     ] {

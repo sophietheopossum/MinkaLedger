@@ -1159,7 +1159,7 @@ fn each_part_stands_on_its_own_when_a_reply_has_not_come_or_does_not_read() {
     assert!(o.says("123.45"));
     let said = "could not read currency.list: the answer is not a list";
     assert_eq!(count(&mut o, said), 3, "{:?}", o.texts());
-    // In red monospace, as the header's error line is.
+    // In amber monospace, as the header's error line is.
     let line = leftmost(&mut o, said);
-    assert_eq!(o.drawn_in(line), color(RED).snapped());
+    assert_eq!(o.drawn_in(line), color(WARN_AMBER).snapped());
 }

@@ -205,8 +205,10 @@ fn header(state: AppState) -> Div {
 }
 
 /// Whether the core runs, at the header's right end: "core up" in
-/// `textFaint` or "core down" in `red` (shell.qml:518-523), and "no core",
-/// faint, in a window that has no book and so starts none.
+/// `textFaint`, "core down" in `warnAmber`, where the QML's was `red`
+/// (shell.qml:518-523), as an error is amber in every app (her pick,
+/// 7/12/2026), and "no core", faint, in a window that has no book and so
+/// starts none.
 fn core_state(core: Status) -> Text {
     let state = core.state;
     small_mono(
@@ -220,7 +222,7 @@ fn core_state(core: Status) -> Text {
     .flex_none()
     .dyn_style(move |s| {
         s.text_color(color(if state.get() == State::Down {
-            RED
+            WARN_AMBER
         } else {
             TEXT_FAINT
         }))
@@ -262,9 +264,11 @@ fn book_line(book: Option<BookPath>) -> Div {
     .child(small_mono(name.to_owned(), TEXT_MUTED).flex_none())
 }
 
-/// The error line: what the core refused last, or how it ended, in `red`
-/// monospace (shell.qml:432-438). It takes no room while there is nothing
-/// to say, and a line longer than the window is wide wraps.
+/// The error line: what the core refused last, or how it ended, in
+/// `warnAmber` monospace, where the QML's was `red` (shell.qml:432-438):
+/// errors are amber in every app (her pick, 7/12/2026). It takes no room
+/// while there is nothing to say, and a line longer than the window is
+/// wide wraps.
 fn error_line(core: Status) -> Div {
     let error = core.error;
     div()
@@ -276,7 +280,7 @@ fn error_line(core: Status) -> Div {
                 s
             }
         })
-        .child(small_mono(move || error.get(), RED))
+        .child(small_mono(move || error.get(), WARN_AMBER))
 }
 
 /// md3e's tabs under the header, 36 high in the compact size: one for the
@@ -811,7 +815,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_refusal_and_the_cores_end_show_in_the_header_in_red() {
+    fn a_refusal_and_the_cores_end_show_in_the_header_in_amber() {
         let mut o = Open::over_a_stand_in(1.0);
         let before = o.text("ACCOUNTS").y;
         // A refused write: the header says why, and the panel is a line
@@ -824,23 +828,24 @@ pub(crate) mod tests {
         let said = "Opening balances is the book's own name";
         let line = o.text(said);
         assert_eq!(line.x, MARGIN as i32);
-        assert_eq!(o.drawn_in(line), token(RED));
+        assert_eq!(o.drawn_in(line), token(WARN_AMBER));
         assert!(o.text("ACCOUNTS").y > before);
         // A request that is answered clears it.
         o.state.request("account.list", serde_json::json!({}), |_| {});
         assert!(!o.says(said));
         assert_eq!(o.text("ACCOUNTS").y, before);
 
-        // The core ends: "core down" in red, and the error line with the
-        // last thing it wrote, as its last note.
+        // The core ends: "core down" in amber, where the QML's was red
+        // (shell.qml:518-523), and the error line in amber with the last
+        // thing it wrote, as its last note.
         o.state.core.told(News::Stderr(CANNOT_OPEN.into()));
         o.state.core.told(News::Exited);
         assert!(!o.says("core up"));
         let down = o.text("core down");
-        assert_eq!(o.drawn_in(down), token(RED));
+        assert_eq!(o.drawn_in(down), token(WARN_AMBER));
         let end = format!("ledger core exited; its last note: {CANNOT_OPEN}");
         let line = o.text(&end);
-        assert_eq!(o.drawn_in(line), token(RED));
+        assert_eq!(o.drawn_in(line), token(WARN_AMBER));
         // It is longer than the window is wide, so it wraps inside it.
         assert!(line.width <= WIDTH - 2 * MARGIN as i32, "{line:?}");
     }

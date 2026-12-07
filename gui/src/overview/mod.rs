@@ -266,8 +266,8 @@ fn list(
 }
 
 /// What a box says of the replies it needs that did not read: a line each,
-/// in `red` monospace as the header's error line is, and nothing, taking no
-/// room, while every one reads.
+/// in `warnAmber` monospace as the header's error line is, and nothing,
+/// taking no room, while every one reads.
 fn faults(of: impl Fn() -> Vec<Option<Unreadable>> + 'static) -> Div {
     let said = memo(move || {
         of().into_iter()
@@ -288,7 +288,7 @@ fn faults(of: impl Fn() -> Vec<Option<Unreadable>> + 'static) -> Div {
         })
         .child(dyn_view(move || {
             let lines = said.get();
-            untrack(|| fragment(lines.into_iter().map(|line| small_mono(line, RED))))
+            untrack(|| fragment(lines.into_iter().map(|line| small_mono(line, WARN_AMBER))))
         }))
 }
 

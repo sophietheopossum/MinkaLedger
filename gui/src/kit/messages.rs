@@ -8,8 +8,13 @@
 //! The QML had no snackbar, no toast and no dialog. Each panel had its own
 //! line of notes, in `red`, `okGreen` or `warnAmber`, and the rules panel's
 //! "saved" note was the one that went by itself, after 12 seconds
-//! (modules/RulesPanel.qml:117-127). The header's red error line, the core's
+//! (modules/RulesPanel.qml:117-127). The header's error line, the core's
 //! last refusal, stays the header's (`frame.rs`).
+//!
+//! An error is `warnAmber` here, where the QML's was `red`: errors are
+//! amber in every app, so that red marks only what is chosen (her pick,
+//! 7/12/2026). A hint was `warnAmber` already, so the two share it, and
+//! their words tell them apart.
 //!
 //! When the core stops with a write in flight, whether the write was done
 //! is not known, and each QML panel said so in its own words ([`Write`]).
@@ -26,7 +31,8 @@ pub const RULES_NOTE: Duration = Duration::from_secs(12);
 /// What a status line says it with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
-    /// What went wrong: `red` (modules/EntryForm.qml:534-540).
+    /// What went wrong: `warnAmber`, where the QML's was `red`
+    /// (modules/EntryForm.qml:534-540).
     Error,
     /// What was done: `okGreen` (modules/ExportPanel.qml:474-481).
     Done,
@@ -38,7 +44,7 @@ pub enum Tone {
 impl Tone {
     pub fn colour(self) -> u32 {
         match self {
-            Tone::Error => RED,
+            Tone::Error => WARN_AMBER,
             Tone::Done => OK_GREEN,
             Tone::Hint => WARN_AMBER,
         }
