@@ -8,10 +8,14 @@
 //!   too, with a calendar;
 //! - [`pickers`]: the account picker and the description picker;
 //! - [`arm`]: the button pressed twice, which arms and then acts;
-//! - [`messages`]: a panel's status line, what each says when the core
-//!   stops mid-write, and the window's snackbars (`AppState::confirm`).
+//! - [`buttons`]: the forms' small buttons;
+//! - [`messages`]: a form's writes, one at a time, a panel's status line,
+//!   what each says when the core stops mid-write, and the window's
+//!   snackbars (`AppState::confirm`);
+//! - [`focus`]: where the keys are, and giving them to an input.
 //!
-//! Nothing here writes to the book. The one call to the core is the
+//! Nothing here decides what is written to the book: `messages` sends a
+//! form's write as the form made it. The kit's own call to the core is the
 //! description picker's question, `txn.descriptions`, which only reads.
 //!
 //! [`gallery`] lays them all out on one page, for `--shot kit` and the
@@ -22,7 +26,11 @@
 #[allow(dead_code)]
 pub mod arm;
 #[allow(dead_code)]
+pub mod buttons;
+#[allow(dead_code)]
 pub mod date;
+#[allow(dead_code)]
+pub mod focus;
 pub mod gallery;
 #[allow(dead_code)]
 pub mod messages;

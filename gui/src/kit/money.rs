@@ -37,7 +37,7 @@
 //! all the while, so a form's button that reads it stays off, and what the
 //! field holds before anything is typed in it is said at once.
 
-use crate::theme::MONO_FAMILY;
+use crate::theme::{FIELD_W, MONO_FAMILY};
 use anti_webui::prelude::*;
 use anti_webui_md3e::components::{TextFieldStyle, outlined_text_field};
 use minka_ledger::money::{Minor, MoneyError, parse_minor};
@@ -192,12 +192,14 @@ pub fn amount(text: &str, digits: u32, rule: MoneyRule) -> Amount {
     if !commas_separate_thousands(text) {
         return Amount::Refused(COMMA.to_owned());
     }
+    // The one amount with no size in an i64 is its least, and as typed it
+    // is refused too: the core turns an amount about, an opening balance
+    // for its other leg (src/lib.rs:534), where it would wrap.
     let signed = match rule.sign {
-        Sign::AsTyped => Some(typed),
+        Sign::AsTyped => typed.checked_neg().map(|_| typed),
         Sign::Size => typed.checked_abs(),
         Sign::Owed => typed.checked_abs().map(|size| -size),
     };
-    // The one amount with no size in an i64 is its least.
     let Some(minor) = signed else {
         return Amount::Refused(MoneyError::Overflow(text.to_owned()).to_string());
     };
@@ -260,6 +262,34 @@ pub fn money_field(text: Signal<String>, read: Memo<Amount>, style: TextFieldSty
             .font_family(MONO_FAMILY)
             .complaint_once_entered(move || read.with(|read| read.refusal().map(str::to_owned))),
     )
+}
+
+/// A money field whose label is what `label` gives, as it changes: "amount
+/// (GBP)", say, which follows the account chosen. md3e's field takes its
+/// label as it is built, so this one is built again when the label
+/// changes, with the style `style` makes of the new label; what is typed is
+/// `text`'s, and stays. As wide as an md3e field unless `.w(..)` says
+/// otherwise.
+pub fn labelled_money_field(
+    text: Signal<String>,
+    read: Memo<Amount>,
+    label: impl Fn() -> String + 'static,
+    style: impl Fn(String) -> TextFieldStyle + 'static,
+) -> Div {
+    let label = memo(label);
+    div().flex_none().w(FIELD_W).child(dyn_view(move || {
+        let label = label.get();
+        untrack(|| money_field(text, read, style(label)).w_full())
+    }))
+}
+
+/// "amount (GBP)", or "amount" while nothing says which currency
+/// (modules/EntryForm.qml:356, :427, :502).
+pub fn labelled(word: &str, currency: Option<&str>) -> String {
+    match currency {
+        Some(code) => format!("{word} ({code})"),
+        None => word.to_owned(),
+    }
 }
 
 #[cfg(test)]
@@ -400,10 +430,15 @@ mod tests {
         // An opening balance as typed; a liability's is what is owed.
         assert_eq!(each(OPENING), [ready(500), ready(-500), ready(0), ready(0)]);
         assert_eq!(each(OWED), [ready(-500), ready(-500), ready(0), ready(0)]);
-        // The least i64 has no size: refused, not wrapped.
+        // The least i64 has no size, and the core would turn an opening of
+        // it about: refused, not wrapped, by every rule. The one above it
+        // is an amount like any other.
         let least = i64::MIN.to_string();
-        assert_eq!(amount(&least, 0, OPENING), Amount::Ready(i64::MIN));
-        for rule in [SERIES, OWED] {
+        assert_eq!(
+            amount(&(i64::MIN + 1).to_string(), 0, OPENING),
+            Amount::Ready(i64::MIN + 1)
+        );
+        for rule in [OPENING, SERIES, OWED] {
             assert_eq!(
                 amount(&least, 0, rule),
                 Amount::Refused(format!("amount out of range: {least:?}"))

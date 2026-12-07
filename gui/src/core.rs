@@ -412,8 +412,6 @@ impl Core {
     }
 
     /// A write: a request that bumps the revision when the core answers it.
-    // No panel is built yet, so only the tests make one.
-    #[allow(dead_code)]
     pub fn write(&self, method: &str, params: Value, on_reply: impl FnOnce(Reply) + 'static) {
         self.call(Kind::Write, method, params, on_reply);
     }

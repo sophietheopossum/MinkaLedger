@@ -20,9 +20,7 @@ use super::messages::{RULES_NOTE, Said, Write, status_line};
 use super::money::{PAYMENT, money_field, reading};
 use super::pickers::{Choice, Suggesting, account_picker, asking, description_picker};
 use crate::frame::window_box;
-use crate::model::Scales;
-use crate::model::reply;
-use crate::state::AppState;
+use crate::state::{AppState, Loaded};
 use crate::theme::*;
 use anti_webui::prelude::*;
 use anti_webui_md3e::components::TextFieldStyle;
@@ -129,14 +127,9 @@ fn cell(caption: impl IntoTextSource, input: impl IntoView) -> Div {
 
 /// The book's open accounts, as the pickers offer them.
 fn accounts(state: AppState) -> Vec<Choice> {
-    state.loaded.with(|loaded| {
-        loaded
-            .balances
-            .as_ref()
-            .and_then(|answer| reply::balances(answer).ok())
-            .map(|balances| Choice::of(&balances))
-            .unwrap_or_default()
-    })
+    state
+        .loaded
+        .with(|loaded| Choice::of(&loaded.open_accounts()))
 }
 
 fn pickers(state: AppState, refs: Refs) -> Div {
@@ -203,16 +196,7 @@ fn dates(state: AppState, refs: Refs) -> Div {
 }
 
 fn money(state: AppState, refs: Refs) -> Div {
-    let scales = memo(move || {
-        state.loaded.with(|loaded| {
-            loaded
-                .currencies
-                .as_ref()
-                .and_then(|answer| reply::currencies(answer).ok())
-                .map(|currencies| Scales::of(&currencies))
-                .unwrap_or_default()
-        })
-    });
+    let scales = memo(move || state.loaded.with(Loaded::scales));
     let field = || TextFieldStyle::new().label("amount (GBP)");
     let amount = move |text: Signal<String>, style: TextFieldStyle| {
         let read = reading(

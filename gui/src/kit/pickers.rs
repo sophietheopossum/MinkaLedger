@@ -14,7 +14,11 @@
 //! whenever its list opened (:210-215), which only a click did (:140-149).
 //! An Enter that takes no row, with nothing that matches or with the list
 //! closed, does nothing: Enter is the picker's alone and never reaches the
-//! form, as the QML's search box took every Enter (:291-298). The QML's
+//! form, as the QML's search box took every Enter (:291-298). Only an
+//! Enter held with Ctrl, Alt or the logo key does, taking nothing: the
+//! payment form's Ctrl+Enter (Sophie's pick, 7/12/2026), which records
+//! nothing while what is typed in a picker is not its account's name, a
+//! search no row was taken for ([`account_picker_telling`]). The QML's
 //! picker was a button that opened a list with a search box of its own, by
 //! the mouse only (:140-149); here the field is the search box, and the
 //! list opens when it gets the focus, by a click or by Tab. The field is
@@ -153,10 +157,30 @@ const ACCOUNT_ROWS: usize = 7;
 /// with none taken, so Enter keeps it; and while no more than spaces are,
 /// which search for nothing. A list closed with no row taken puts the
 /// account chosen back in the field, chosen whole, or leaves the field
-/// empty with none chosen.
+/// empty with none chosen. An Enter held with Ctrl, Alt or the logo key
+/// takes nothing and goes on to what is around the picker, a form's
+/// shortcut.
 pub fn account_picker(
     accounts: impl Fn() -> Vec<Choice> + 'static,
     chosen: Signal<Option<i64>>,
+    input: NodeRef,
+    style: TextFieldStyle,
+) -> Div {
+    account_picker_telling(accounts, chosen, signal(false), input, style)
+}
+
+/// [`account_picker`], which keeps `untaken` set while its field holds
+/// what was typed in it and is not the chosen account's name as the picker
+/// writes it: a search that no row was taken for, so that a form that
+/// writes what its fields show counts that account as not chosen (the
+/// payment form's, Sophie's pick, 7/12/2026). It is clear while nothing is
+/// typed since the field got the keys, once a row is taken, once the list
+/// closes with none taken and the name is put back, and once the field is
+/// left; and while what is typed is that name, letter for letter.
+pub fn account_picker_telling(
+    accounts: impl Fn() -> Vec<Choice> + 'static,
+    chosen: Signal<Option<i64>>,
+    untaken: Signal<bool>,
     input: NodeRef,
     style: TextFieldStyle,
 ) -> Div {
@@ -180,6 +204,10 @@ pub fn account_picker(
         if !untrack(|| focused.get()) {
             text.set_if_changed(name);
         }
+    });
+    effect(move || {
+        let searching = typed.get() && text.with(|text| *text != name());
+        untaken.set_if_changed(searching);
     });
     let field = style
         .placeholder(SEARCH_HINT)
@@ -236,11 +264,17 @@ pub fn account_picker(
             }),
     )
     // After md3e's field has taken a row with it, if it did: an Enter that
-    // took none is not the field's `on_submit`, nor the form's.
+    // took none is not the field's `on_submit`, nor the form's. One held
+    // with Ctrl, Alt or the logo key, which md3e's field leaves alone, is
+    // not the field's either, and goes on to the form, whose shortcut it
+    // is: Ctrl+Enter records a payment (`entry`).
     .on_key_down(|key| {
         if matches!(key.key, Key::Named(NamedKey::Enter)) {
             key.prevent_default();
-            key.stop_propagation();
+            let m = key.modifiers;
+            if !(m.ctrl || m.alt || m.logo) {
+                key.stop_propagation();
+            }
         }
     })
 }

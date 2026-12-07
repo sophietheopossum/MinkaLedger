@@ -14,7 +14,7 @@
 //! form hands the core is the ISO date ([`for_core`]).
 
 use crate::model::dates::{date_of, typed};
-use crate::theme::MONO_FAMILY;
+use crate::theme::{FIELD_W, MONO_FAMILY};
 use crate::today::iso;
 use anti_webui::prelude::*;
 use anti_webui_md3e::components::{
@@ -51,8 +51,20 @@ pub fn date_field(
     today: Signal<NaiveDate>,
     style: impl Fn() -> TextFieldStyle + 'static,
 ) -> Div {
+    date_field_hinting(text, today, HINT, style)
+}
+
+/// The same, hinting at `hint` while it is empty and has the focus: what
+/// a field left blank means, "same day" for a chain's stop, say
+/// (modules/EntryForm.qml:420).
+pub fn date_field_hinting(
+    text: Signal<String>,
+    today: Signal<NaiveDate>,
+    hint: &'static str,
+    style: impl Fn() -> TextFieldStyle + 'static,
+) -> Div {
     let style = Rc::new(style);
-    div().flex_none().w(280.0_f32).child(dyn_view(move || {
+    div().flex_none().w(FIELD_W).child(dyn_view(move || {
         let today = today.get();
         let style = style.clone();
         untrack(move || {
@@ -61,7 +73,7 @@ pub fn date_field(
                 DateFieldStyle::new()
                     .format(DateFormat::DayMonthYear)
                     .invalid_text(NOT_A_DATE)
-                    .field(style().font_family(MONO_FAMILY).placeholder(HINT))
+                    .field(style().font_family(MONO_FAMILY).placeholder(hint))
                     .calendar(
                         DatePickerStyle::new()
                             .today(date_of(today))

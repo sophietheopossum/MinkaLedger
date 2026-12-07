@@ -18,10 +18,13 @@
 //!
 //! When the core stops with a write in flight, whether the write was done
 //! is not known, and each QML panel said so in its own words ([`Write`]).
+//! A form sends its writes through [`write_once`], one at a time.
 
 use crate::core::Failed;
+use crate::state::AppState;
 use crate::theme::*;
 use anti_webui::prelude::*;
+use serde_json::Value;
 use std::time::Duration;
 
 /// How long the rules panel's note stays (RulesPanel.qml:123-127). Other
@@ -203,6 +206,57 @@ impl Write {
             Failed::NotRunning => self.not_running(),
         }
     }
+}
+
+/// A form's write, one at a time (`saving`, modules/EntryForm.qml:60-64,
+/// and the same in every QML form that writes): none is sent while `busy`
+/// says one is in flight, for the core would do it twice. Otherwise `busy`
+/// is set and `said` emptied as it goes, and once the core has answered,
+/// in one batch, `busy` is cleared and `done` hears the core's result, or
+/// `said` says what went wrong, in `what`'s words ([`Write::failed`]).
+pub fn write_once(
+    state: AppState,
+    busy: Signal<bool>,
+    said: Signal<Option<Said>>,
+    what: Write,
+    method: &str,
+    params: Value,
+    done: impl FnOnce(Value) + 'static,
+) {
+    write_once_or(state, busy, said, method, params, done, move |failed| {
+        said.set(Some(Said::error(what.failed(&failed))))
+    });
+}
+
+/// [`write_once`], with what went wrong handed to `failed`, in the same
+/// batch, for a form that says some of it in words or in a place of its
+/// own: the new account form says a name that is taken in plain words, and
+/// under the name (`overview::new_account`).
+pub fn write_once_or(
+    state: AppState,
+    busy: Signal<bool>,
+    said: Signal<Option<Said>>,
+    method: &str,
+    params: Value,
+    done: impl FnOnce(Value) + 'static,
+    failed: impl FnOnce(Failed) + 'static,
+) {
+    if busy.get_untracked() {
+        return;
+    }
+    batch(|| {
+        busy.set(true);
+        said.set(None);
+    });
+    state.write(method, params, move |reply| {
+        batch(|| {
+            busy.set(false);
+            match reply {
+                Ok(result) => done(result),
+                Err(why) => failed(why),
+            }
+        });
+    });
 }
 
 /// What the backups' panel says while the core is not running, above its

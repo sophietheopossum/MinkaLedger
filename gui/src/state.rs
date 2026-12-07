@@ -10,8 +10,9 @@
 //! written once ([`Panel::closes_to`]).
 
 use crate::core::{Core, Reply, Status};
+use crate::model::Scales;
 use crate::model::lines::{kept, picked, toggled};
-use crate::model::reply::balances as read_balances;
+use crate::model::reply::{Balance, balances as read_balances, currencies as read_currencies};
 use crate::rail::BookPath;
 use crate::today::{AsOf, iso};
 use anti_webui::prelude::*;
@@ -271,6 +272,27 @@ pub struct Loaded {
     pub projection: Option<Value>,
 }
 
+impl Loaded {
+    /// The open accounts, as `account.balances` answered (`accounts`,
+    /// shell.qml:32): none while it has not, or does not read.
+    pub fn open_accounts(&self) -> Vec<Balance> {
+        self.balances
+            .as_ref()
+            .and_then(|answer| read_balances(answer).ok())
+            .unwrap_or_default()
+    }
+
+    /// Each currency's scale, as `currency.list` answered, or 2 for all
+    /// while it has not, or does not read (services/Money.qml:42-47).
+    pub fn scales(&self) -> Scales {
+        self.currencies
+            .as_ref()
+            .and_then(|answer| read_currencies(answer).ok())
+            .map(|currencies| Scales::of(&currencies))
+            .unwrap_or_default()
+    }
+}
+
 /// The window's state: signals, so it is `Copy` and every view reads the
 /// same ones.
 #[derive(Clone, Copy)]
@@ -362,8 +384,6 @@ impl AppState {
 
     /// A write (`Core::write`): when the core answers it the revision is
     /// bumped, and what shows the book asks again.
-    // No panel is built yet, so only the tests make one.
-    #[allow(dead_code)]
     pub fn write(self, method: &str, params: Value, on_reply: impl FnOnce(Reply) + 'static) {
         self.calls().write(method, params, on_reply);
     }
