@@ -758,7 +758,7 @@ pub(crate) mod tests {
         for heading in ["ACCOUNTS", "BALANCE", "UPCOMING"] {
             assert!(o.says(heading), "{heading}");
         }
-        assert!(o.says("2025-12-05  to  2027-12-05"));
+        assert!(o.says("5/12/2025  to  5/12/2027"));
         assert_eq!(STARTED.with(Cell::get), 1, "one core");
     }
 
@@ -971,7 +971,7 @@ pub(crate) mod tests {
             assert_eq!(run.size, 12.0, "{line:?}");
         }
         // And BALANCE's dates, 11 px (shell.qml:798-801).
-        let range = "2025-12-05  to  2027-12-05";
+        let range = "5/12/2025  to  5/12/2027";
         let run = run_of(&mut o, range);
         assert!(run.font == mono.font);
         assert_eq!(run.size, 11.0);

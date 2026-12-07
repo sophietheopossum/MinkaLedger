@@ -11,12 +11,12 @@ use crate::core::tests::{Scratch, book as named_book};
 use crate::frame::tests::{Open, quads, runs};
 use crate::frame::{self, HEIGHT, WIDTH};
 use crate::model::chart::{Chart, PAD_LEFT, PAD_RIGHT, PAD_TOP, Plot, readout_at, strokes};
+use crate::model::dates::{WIDEST, dmy};
 use crate::model::upcoming::Tone;
 use crate::shot::seed;
 use crate::state::Loaded;
 use crate::state::tests::nothing_coming;
 use crate::today::tests::day;
-use crate::today::iso;
 use anti_webui::app::headless::{popups_shown, press_key};
 use anti_webui::core::event::WindowEvent;
 use anti_webui::core::geometry::PointI;
@@ -660,7 +660,7 @@ fn the_chart_draws_its_axis_today_and_each_line_where_the_model_places_them() {
         }
         assert_eq!(projected, 2, "at {scale}");
         // The two dates under it, and "today" (ForecastChart.qml:253-274).
-        for said in ["2025-12-05", "2027-12-01", "today"] {
+        for said in ["5/12/2025", "1/12/2027", "today"] {
             assert!(s.o.says(said), "at {scale}: {said}");
         }
         // Nothing dashed while the pointer is away.
@@ -688,7 +688,7 @@ fn under_the_pointer_the_chart_reads_the_day_and_each_lines_balance_on_it() {
         let scene = s.o.settled();
         // The day, and each line's balance on it in its currency
         // (ForecastChart.qml:180-196, :364-397).
-        assert!(s.o.says("2026-06-30"), "at {scale}: {:?}", s.o.texts());
+        assert!(s.o.says("30/6/2026"), "at {scale}: {:?}", s.o.texts());
         // Every total has a point on the window's first day, so each has a
         // row (shell.qml:318-324).
         let rows = chart.readout(on);
@@ -728,19 +728,29 @@ fn under_the_pointer_the_chart_reads_the_day_and_each_lines_balance_on_it() {
             modifiers: Modifiers::default(),
         });
         s.o.settled();
-        assert!(!s.o.says("2026-06-30"), "at {scale}");
+        assert!(!s.o.says("30/6/2026"), "at {scale}");
     }
 }
 
 /// That `rows`, the first of UPCOMING's, show as the model says, in its
 /// order: on each line the date, the text, the tag and the amount, each in
-/// its colour, and each line a row's height under the one before.
+/// its colour, and each line a row's height under the one before. The
+/// dates are written d/M/yyyy, each at the right of the column of dates, so
+/// every one ends where the first does.
 fn shown_as_the_models(o: &mut Open, rows: &[UpcomingRow]) {
     let pitch = upcoming::row_height();
     let mut last = None;
+    let mut ends = None;
     for row in rows {
-        let date = o.text(&iso(row.value_on));
+        let date = o.text(&dmy(row.value_on));
         assert_eq!(o.drawn_in(date), color(row.date_colour()).snapped(), "{}", row.text());
+        let end = date.x + date.width;
+        let first = *ends.get_or_insert(end);
+        assert!(
+            (end - first).abs() <= 1,
+            "{}: ends at {end}, not {first}",
+            row.text()
+        );
         // The rest of the row is on its line.
         let line = date.y + date.height / 2;
         let on_line: Vec<(String, RectI)> = o
@@ -771,6 +781,24 @@ fn upcomings_rows_are_the_models_in_its_order_with_its_colours() {
     let (_, rows, _) = s.model();
     assert_eq!(rows.len(), 14);
     shown_as_the_models(&mut s.o, &rows[..5]);
+    // Dates of three widths among them, 9/12/2026, 20/12/2026 and
+    // 1/1/2027: the longest fills the column, which is as wide as the
+    // widest date, and the shorter end where it ends.
+    let said: Vec<String> = rows[..5].iter().map(|row| dmy(row.value_on)).collect();
+    for (date, width) in [("9/12/2026", 9), ("20/12/2026", 10), ("1/1/2027", 8)] {
+        assert!(said.iter().any(|said| said == date), "{said:?}");
+        assert_eq!(date.len(), width);
+    }
+    let widest = s.o.text("20/12/2026");
+    let column = f64::from(upcoming::date_width()) * s.scale;
+    assert!(
+        (f64::from(widest.width) - column).abs() <= 1.0,
+        "{widest:?} in {column}"
+    );
+    assert_eq!(WIDEST.len(), 10);
+    let narrow = s.o.text("1/1/2027");
+    assert!(narrow.x > widest.x, "{narrow:?} {widest:?}");
+    assert!((narrow.x + narrow.width - widest.x - widest.width).abs() <= 1);
     // The shop of the 9th first, in the book already; then the card's
     // payment, from one charted account to another; then the rent.
     assert_eq!(rows[0].tag(), Some(("recorded", TEXT_FAINT)));

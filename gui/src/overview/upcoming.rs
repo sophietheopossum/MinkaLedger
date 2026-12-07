@@ -3,7 +3,9 @@
 //! shell.qml:206-216, the model's `group_upcoming`).
 //!
 //! A row reads as the QML's (shell.qml:1077-1117): the day the money moves
-//! in monospace, `textFaint`, or `warnAmber` while it is due; what it is,
+//! in monospace, `textFaint`, or `warnAmber` while it is due, written as the
+//! window shows a date and set at the right of a column as wide as the
+//! widest date, so the years line up; what it is,
 //! with a chain's hops, that it is due or where a weekend moved it from, and
 //! its route, cut with "…" at the end when the row has no room for all of
 //! it; "recorded" or "what-if" after that; and the amount in monospace,
@@ -11,8 +13,8 @@
 //! editor comes with the forms.
 
 use super::{Read, Shown, UPCOMING_H, boxed, fault, faults, list};
+use crate::model::dates::{WIDEST, dmy};
 use crate::theme::*;
-use crate::today::iso;
 use anti_webui::prelude::*;
 
 /// Between UPCOMING's name and its rows (shell.qml:1043), and between the
@@ -51,12 +53,23 @@ pub fn row_height() -> f32 {
             .font_family(family)
             .text_size(size)
             .line_height(LineHeight::Normal);
-        svg::measure_text("2026-12-05 Rent -900.00", &style).1
+        svg::measure_text("5/12/2026 Rent -900.00", &style).1
     };
     line(MONO_FAMILY, FONT_SIZE - 1.0)
         .max(line(FONT_FAMILY, FONT_SIZE - 1.0))
         .max(line(FONT_FAMILY, FONT_SIZE - 3.0))
         .ceil()
+}
+
+/// How wide the column of dates is: the widest date, "00/00/0000", in
+/// 12 px monospace, to the whole pixel above. A date is set at its right,
+/// so a day or a month of one digit does not move the year.
+pub fn date_width() -> f32 {
+    let style = Style::default()
+        .font_family(MONO_FAMILY)
+        .text_size(FONT_SIZE - 1.0)
+        .line_height(LineHeight::Normal);
+    svg::measure_text(WIDEST, &style).0.ceil()
 }
 
 /// The `i`th row.
@@ -70,6 +83,7 @@ fn row(shown: Shown, i: usize) -> Div {
         }
     };
     let tag = move || shown.upcoming.with(|rows| rows.get(i).and_then(|row| row.tag()));
+    let date_w = date_width();
     div()
         .w_full()
         .h_full()
@@ -79,14 +93,22 @@ fn row(shown: Shown, i: usize) -> Div {
         .gap(ROW_SPACING)
         .whitespace_nowrap()
         .child(
-            mono_text(of(|row| iso(row.value_on)), FONT_SIZE - 1.0, TEXT_FAINT)
+            div()
                 .flex_none()
-                .dyn_style(move |s| {
-                    let hex = shown
-                        .upcoming
-                        .with(|rows| rows.get(i).map_or(TEXT_FAINT, |row| row.date_colour()));
-                    s.text_color(color(hex))
-                }),
+                .w(date_w)
+                .flex()
+                .flex_row()
+                .justify_end()
+                .child(
+                    mono_text(of(|row| dmy(row.value_on)), FONT_SIZE - 1.0, TEXT_FAINT)
+                        .flex_none()
+                        .dyn_style(move |s| {
+                            let hex = shown.upcoming.with(|rows| {
+                                rows.get(i).map_or(TEXT_FAINT, |row| row.date_colour())
+                            });
+                            s.text_color(color(hex))
+                        }),
+                ),
         )
         .child(
             ui_text(of(|row| row.text()), FONT_SIZE - 1.0, TEXT)

@@ -53,8 +53,9 @@ pub(super) fn balance(state: AppState, read: Read, shown: Shown) -> Div {
 /// BALANCE's first row (shell.qml:780-803): its name in `textMuted`
 /// (`fontSize - 2`), what clicking does in `textFaint` (`fontSize - 4`), and
 /// at the right the dates from a year back to a year on, in `textFaint`
-/// monospace (`fontSize - 2`). The words in the middle give way to the
-/// dates in a window too narrow for all three, and end in "…".
+/// monospace (`fontSize - 2`), written as the window shows a date where the
+/// QML wrote them as the core sends them. The words in the middle give way
+/// to the dates in a window too narrow for all three, and end in "…".
 fn head(state: AppState) -> Div {
     div()
         .flex_none()

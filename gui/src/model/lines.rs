@@ -12,10 +12,11 @@
 //! last point of a day counts, since it counts what is due today; so the
 //! chart's today can differ from the sidebar's.
 
+use super::dates::dmy;
 use super::reply::{Balance, BalancePoint, History, Point};
 use super::{Scales, total};
 use crate::theme::{RED, SERIES_PALETTE, TEXT, TEXT_FAINT};
-use crate::today::{AsOf, iso};
+use crate::today::AsOf;
 use chrono::NaiveDate;
 use minka_ledger::money::Minor;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -209,9 +210,9 @@ pub fn chart_currency(lines: &[Line]) -> &str {
 }
 
 /// The dates over the chart: where its history starts and where its
-/// projection ends (shell.qml:798).
+/// projection ends (shell.qml:798), as the window shows a date.
 pub fn range_text(window: &AsOf) -> String {
-    format!("{}  to  {}", iso(window.history_from), iso(window.horizon))
+    format!("{}  to  {}", dmy(window.history_from), dmy(window.horizon))
 }
 
 /// An account in the sidebar (shell.qml:739-752): its name, and its
@@ -802,11 +803,11 @@ pub(crate) mod tests {
 
     #[test]
     fn the_dates_over_the_chart_are_a_year_back_to_a_year_on() {
-        // shell.qml:798, with the dates of today.rs.
-        assert_eq!(range_text(&window()), "2025-12-05  to  2027-12-05");
+        // shell.qml:798, with the dates of today.rs, written d/M/yyyy.
+        assert_eq!(range_text(&window()), "5/12/2025  to  5/12/2027");
         assert_eq!(
             range_text(&AsOf::of(day(2028, 2, 29))),
-            "2027-03-01  to  2029-03-01"
+            "1/3/2027  to  1/3/2029"
         );
     }
 

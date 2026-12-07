@@ -4,8 +4,8 @@
 //! from. UPCOMING's rows are [`upcoming`]'s; the chart's lines, the
 //! sidebar's figures and the legend are [`lines`]'s; how the chart scales,
 //! places and colours its lines, and what its readout says, are
-//! [`chart`]'s. The dates everything is as of are `today::AsOf`'s. Nothing
-//! here draws.
+//! [`chart`]'s. The dates everything is as of are `today::AsOf`'s, and how
+//! a date is shown is [`dates`]'s. Nothing here draws.
 //!
 //! Amounts are minor units in an i64 ([`Minor`]), as the core keeps them.
 //! The QML held them as JavaScript numbers, which are doubles: exact up to
@@ -23,6 +23,7 @@
 //! the double the amount had been rounded to.
 
 pub mod chart;
+pub mod dates;
 pub mod lines;
 pub mod reply;
 pub mod upcoming;

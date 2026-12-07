@@ -17,8 +17,9 @@
 //! what is coming, from what the core answered to the window's first
 //! requests, worked out in `model/`; it only reads, and every other panel
 //! is only its title yet. Everything shown is as of today, and moves when
-//! the date does (`today.rs`). The colours are Proustite's and the controls
-//! md3e's compact ones (`theme.rs`).
+//! the date does (`today.rs`), and every date shows as 7/12/2026
+//! (`model::dates`). The colours are Proustite's and the controls md3e's
+//! compact ones (`theme.rs`).
 //!
 //! The core is a process of its own, the same binary under the name
 //! `minka-ledger`, always started with `--db` and the book's absolute

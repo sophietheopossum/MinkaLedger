@@ -1301,7 +1301,7 @@ mod tests {
         let mut o = shown(move || Drawn::Book(named, given), Panel::Overview);
         assert!(o.says("core up"));
         assert!(o.says("/try.db"));
-        assert!(o.says("2025-12-05  to  2027-12-05"));
+        assert!(o.says("5/12/2025  to  5/12/2027"));
         assert!(!said_unread(&mut o), "{:?}", o.texts());
         // ACCOUNTS: every open account the book itself answers, with its
         // balance as of the day, in pounds and euros, both 2 digits.
@@ -1325,7 +1325,7 @@ mod tests {
             assert!(o.says(line), "{line}: {:?}", o.texts());
         }
         // UPCOMING: the shop of the 9th, in the book already, first.
-        for line in ["2026-12-09", "Weekly shop   Current → Groceries", "recorded", "-45.00"] {
+        for line in ["9/12/2026", "Weekly shop   Current → Groceries", "recorded", "-45.00"] {
             assert!(o.says(line), "{line}: {:?}", o.texts());
         }
     }
@@ -1365,7 +1365,7 @@ mod tests {
                 .any(|text| text.starts_with("all assets") || text.starts_with("total liabilities")),
             "{texts:?}"
         );
-        assert!(o.says("2025-12-05  to  2027-12-05"));
+        assert!(o.says("5/12/2025  to  5/12/2027"));
         book.borrow_mut().take();
     }
 

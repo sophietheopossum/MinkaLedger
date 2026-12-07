@@ -15,13 +15,17 @@
 //! a dot on each line at the balance it held, and the readout: the day and
 //! each line's balance on it, in its own currency. The pointer's place is
 //! taken in logical pixels, as the QML's `MouseArea` gives it.
+//!
+//! Its dates, under it and in the readout, are written as the window shows
+//! a date (`model::dates`), where the QML wrote them as the core sends
+//! them.
 
 use super::Shown;
 use crate::model::chart::{Chart, PAD_LEFT, PAD_TOP, Plot, TODAY_BELOW, readout_at, strokes};
+use crate::model::dates::dmy;
 use crate::model::lines::Line;
 use crate::state::AppState;
 use crate::theme::*;
-use crate::today::iso;
 use anti_webui::prelude::*;
 use chrono::NaiveDate;
 
@@ -155,8 +159,8 @@ fn drawn(lines: &[Line], today: NaiveDate, plot: Option<Plot>) -> View {
     if let Some((first, last)) = chart.ends() {
         let baseline = plot.date_baseline();
         drawn = drawn
-            .child(label(iso(first), PAD_LEFT, baseline, svg::TextAnchor::Start))
-            .child(label(iso(last), plot.right(), baseline, svg::TextAnchor::End));
+            .child(label(dmy(first), PAD_LEFT, baseline, svg::TextAnchor::Start))
+            .child(label(dmy(last), plot.right(), baseline, svg::TextAnchor::End));
     }
     if let Some(x) = chart.today_x(plot) {
         drawn = drawn
@@ -311,7 +315,7 @@ fn readout(
 }
 
 /// The readout's day, in `textMuted` 9 px monospace (`fontSize - 4`,
-/// ForecastChart.qml:364-369).
+/// ForecastChart.qml:364-369), as the window shows a date.
 fn small_tip_date(day: NaiveDate) -> Text {
-    mono_text(iso(day), FONT_SIZE - 4.0, TEXT_MUTED)
+    mono_text(dmy(day), FONT_SIZE - 4.0, TEXT_MUTED)
 }

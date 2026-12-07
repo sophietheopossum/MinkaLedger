@@ -8,6 +8,7 @@
 //! account the chart draws, and its amount is what those accounts gain or
 //! lose by it.
 
+use super::dates::dmy;
 use super::reply::Occurrence;
 use super::{Scales, total};
 use crate::theme::{OK_GREEN, PURPLE, RED, TEXT, TEXT_FAINT, WARN_AMBER};
@@ -132,7 +133,9 @@ pub struct UpcomingRow {
 impl UpcomingRow {
     /// What the row says between its date and its amount
     /// (shell.qml:1089-1093): the description, the hops of a chain, that it
-    /// is due or where a weekend moved it from, and the route.
+    /// is due or where a weekend moved it from, and the route. The day it
+    /// was moved from is written as the window shows a date, where the QML
+    /// wrote it as the core sends it.
     pub fn text(&self) -> String {
         let mut text = self.description.clone();
         if self.chain_len > 1 {
@@ -141,7 +144,7 @@ impl UpcomingRow {
         if self.due {
             text.push_str("  (due, not yet recorded)");
         } else if self.moved {
-            text.push_str(&format!("  (moved from {})", iso(self.occurrence_on)));
+            text.push_str(&format!("  (moved from {})", dmy(self.occurrence_on)));
         }
         text.push_str("   ");
         text.push_str(&self.route);
@@ -757,7 +760,7 @@ mod tests {
         let row = &found[0];
         assert!(row.moved);
         assert!(!row.due);
-        assert_eq!(row.text(), "Rent  (moved from 2026-12-12)   Current → Rent");
+        assert_eq!(row.text(), "Rent  (moved from 12/12/2026)   Current → Rent");
     }
 
     #[test]
