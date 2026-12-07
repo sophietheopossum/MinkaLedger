@@ -9,14 +9,15 @@
 //! QML's has the line it comes from.
 //!
 //! What is here so far is the window's skeleton, its overview and its
-//! first two forms. It opens over the book that was named and no other
+//! first three forms. It opens over the book that was named and no other
 //! (`rail.rs`), starts the core on it and talks to it over its stdio
 //! (`core.rs`), and shows which book is open and whether the core runs in
 //! its header (`frame.rs`). Under the header are the navigation and the
 //! panels (`state.rs`). The overview (`overview/`) shows the accounts, the
 //! balance chart of those chosen and what is coming, from what the core
-//! answered to the window's first requests, worked out in `model/`. Two
-//! forms write: the new account form in ACCOUNTS, on the overview, and
+//! answered to the window's first requests, worked out in `model/`. Three
+//! forms write: the new account form in ACCOUNTS and the occurrence
+//! editor, which a row of what is coming opens, both on the overview, and
 //! the payment form (`entry/`). Every other panel is only its title yet.
 //! Everything shown is as of today, and moves when the date does
 //! (`today.rs`), and every date shows as 7/12/2026 (`model::dates`). The

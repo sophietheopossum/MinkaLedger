@@ -31,8 +31,14 @@ const SWATCH_W: f32 = 10.0;
 const SWATCH_H: f32 = 3.0;
 const SWATCH_RADIUS: f32 = 1.0;
 
-/// BALANCE's box, as wide as the room ACCOUNTS leaves.
-pub(super) fn balance(state: AppState, read: Read, shown: Shown) -> Div {
+/// BALANCE's box, as wide as the room ACCOUNTS leaves. The chart's size is
+/// kept in `chart`.
+pub(super) fn balance(
+    state: AppState,
+    read: Read,
+    shown: Shown,
+    chart: Signal<Option<(f32, f32)>>,
+) -> Div {
     boxed(SPACING)
         .flex_1()
         .child(head(state))
@@ -46,7 +52,7 @@ pub(super) fn balance(state: AppState, read: Read, shown: Shown) -> Div {
             ]
         }))
         .child(legend(shown))
-        .child(plot::chart(state, shown))
+        .child(plot::chart(state, shown, chart))
         .child(scenarios(state, read))
 }
 

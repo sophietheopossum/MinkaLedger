@@ -763,6 +763,53 @@ fn type_in(ui: &mut Ui, text: &str) {
     }
 }
 
+/// Adds to the book a recurring chain, "Card top-up", from Current through
+/// Savings to the card, on the 15th of each month from 15/12/2026, 100.00
+/// on its first leg and 99.50 on its second, a fee taken on the way: the
+/// seeded book has none, and a picture or a test of a chain's occurrence
+/// needs one. Written through `state`'s core, as the window writes.
+// Only the occurrence editor's tests add it, until a picture does.
+#[cfg(test)]
+pub(crate) fn card_top_up(state: AppState) -> Result<(), String> {
+    let id = |name: &str| account_named(state, name);
+    let (current, savings, card) = (id("Current")?, id("Savings")?, id("Card")?);
+    let failed: Rc<RefCell<Option<String>>> = Rc::default();
+    let told = failed.clone();
+    state.write(
+        "series.create_chain",
+        json!({
+            "description": "Card top-up", "rrule": "FREQ=MONTHLY;BYMONTHDAY=15",
+            "dtstart": "2026-12-15", "from_account": current,
+            "hops": [
+                { "to_account": savings, "amount_minor": 10_000 },
+                { "to_account": card, "amount_minor": 9_950 },
+            ],
+        }),
+        move |reply| {
+            if let Err(failed) = reply {
+                *told.borrow_mut() = Some(format!("the sample chain could not be made: {failed}"));
+            }
+        },
+    );
+    let failed = failed.borrow_mut().take();
+    failed.map_or(Ok(()), Err)
+}
+
+/// The id of the open account named `name` in the sample book.
+#[cfg(test)]
+fn account_named(state: AppState, name: &str) -> Result<i64, String> {
+    state
+        .loaded
+        .with_untracked(|loaded| {
+            loaded
+                .open_accounts()
+                .into_iter()
+                .find(|account| account.name == name)
+                .map(|account| account.account_id)
+        })
+        .ok_or_else(|| format!("the sample book shows no account named {name:?}"))
+}
+
 /// The window's state for a picture, settled: every request the window
 /// makes as it opens is answered before this returns.
 fn state_for(drawn: Drawn, panel: Panel, today: NaiveDate) -> AppState {

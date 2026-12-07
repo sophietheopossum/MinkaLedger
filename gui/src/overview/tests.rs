@@ -203,7 +203,7 @@ fn key(o: &mut Open, named: NamedKey) {
 
 /// The overview's three boxes, left to right and top to bottom: those of
 /// `surface` that are not the window's or a panel's.
-fn boxes(scene: &Scene) -> Vec<RectI> {
+pub(crate) fn boxes(scene: &Scene) -> Vec<RectI> {
     let mut found: Vec<RectI> = quads(scene)
         .into_iter()
         .filter(|q| q.background == color(SURFACE).snapped() && q.border_widths != [0; 4])
@@ -214,7 +214,7 @@ fn boxes(scene: &Scene) -> Vec<RectI> {
 }
 
 /// The chart's box, in physical pixels: where its vectors start.
-fn chart_box(o: &mut Open) -> RectI {
+pub(crate) fn chart_box(o: &mut Open) -> RectI {
     o.ui.update();
     with_doc(|d| {
         d.nodes

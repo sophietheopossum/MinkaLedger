@@ -58,11 +58,10 @@ const TIP_DOT: f32 = 6.0;
 const TIP_NAME_W: f32 = 110.0;
 const TIP_ROW_SPACING: f32 = 8.0;
 
-/// The chart, filling what it is given.
-pub(super) fn chart(state: AppState, shown: Shown) -> Div {
-    // The chart's size, once laid out, and the pointer's place in it, both
-    // in logical pixels.
-    let size = signal(None::<(f32, f32)>);
+/// The chart, filling what it is given, its size kept in `size` once it is
+/// laid out, in logical pixels.
+pub(super) fn chart(state: AppState, shown: Shown, size: Signal<Option<(f32, f32)>>) -> Div {
+    // The pointer's place in it, in logical pixels.
     let pointer = signal(None::<(f64, f64)>);
     let plot = move || size.get().map(plot_of);
     // The day under the pointer: it moves only when the pointer crosses

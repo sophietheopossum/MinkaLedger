@@ -11,11 +11,14 @@
 //! it on or off, which asks the book again with it counted in the
 //! projection and writes nothing (shell.qml:111-121).
 //!
-//! ACCOUNTS' "+ account" writes to the book: it shows the new account form
-//! under ACCOUNTS' name ([`new_account`], shell.qml:558-705). What the QML
-//! did besides here writes to the book too, and comes with the forms it
-//! opens: ACCOUNTS' "edit" (shell.qml:564-569), and a click on a row of
-//! UPCOMING, which opened the occurrence's editor (shell.qml:1072-1076).
+//! Two things in it write to the book. ACCOUNTS' "+ account" shows the new
+//! account form under ACCOUNTS' name ([`new_account`], shell.qml:558-705).
+//! A click on the row of a recurring payment's slot in UPCOMING opens that
+//! occurrence in its editor, a card between the chart and UPCOMING
+//! ([`occurrence`], shell.qml:1014-1021, :1068-1076), and while it is open
+//! the chart is never shorter than [`CHART_LEAST_H`]: UPCOMING gives way.
+//! The QML's "edit" in ACCOUNTS comes with the accounts' editor
+//! (shell.qml:564-569).
 //!
 //! Every figure, colour and order shown is the model's (`crate::model`),
 //! worked out from the core's replies, each read on its own ([`Read`]). A
@@ -25,11 +28,13 @@
 //! from the others: the QML had no such answer to show.
 //!
 //! Sizes are logical pixels, and a size or a word that is the QML's has
-//! its line in `shell.qml` or `modules/ForecastChart.qml`.
+//! its line in `shell.qml`, `modules/ForecastChart.qml` or
+//! `modules/OccurrenceEditor.qml`.
 
 mod accounts;
 mod balance;
 pub mod new_account;
+pub mod occurrence;
 mod plot;
 #[cfg(test)]
 mod tests;
@@ -63,6 +68,16 @@ pub const ROW_SPACING: f32 = 5.0;
 /// scrollbar: the thumb is drawn in it, and a press in it takes the bar
 /// (anti-webui-core's paint.rs, `scrollbars`, and ui.rs, `scrollbar_hit`).
 pub const SCROLLBAR_ZONE: f32 = 12.0;
+/// How high the balance chart's box is at least while the occurrence editor
+/// is open: 60 for its lines (Sophie's pick, 7/12/2026), and the room the
+/// chart keeps above them and for the dates under them
+/// (`model::chart::PAD_TOP`, `PAD_BOTTOM`). UPCOMING gives way to it,
+/// showing fewer rows, down to its name and one row (`upcoming`), and so
+/// does ACCOUNTS beside it; the chart does not. The QML's chart had no least
+/// height, and the editor's refusal, said in the card and in the header,
+/// flattened it to a line at the window's first size.
+pub const CHART_LEAST_H: f32 =
+    60.0 + (crate::model::chart::PAD_TOP + crate::model::chart::PAD_BOTTOM) as f32;
 
 /// A reply as the overview has it: not come yet, read, or not readable.
 pub type Answer<T> = Option<Result<T, Unreadable>>;
@@ -197,10 +212,15 @@ fn projected(answer: &Answer<Projection>) -> &[reply::BalancePoint] {
 }
 
 /// The overview, for the window's state. Its parts are built once, as the
-/// window opens, and follow the state from then on.
+/// window opens, and follow the state from then on. The occurrence editor
+/// is under ACCOUNTS and BALANCE and over UPCOMING, across the window, and
+/// takes no room while nothing is open in it.
 pub fn overview(state: AppState) -> Div {
     let read = Read::of(state);
     let shown = Shown::of(state, read);
+    // The chart's size and the height of the row it is in, once laid out,
+    // in logical pixels: the row is the chart and what BALANCE holds besides.
+    let (chart, row) = (signal(None::<(f32, f32)>), signal(None::<f32>));
     div()
         .flex_1()
         .min_h(0.0_f32)
@@ -215,10 +235,22 @@ pub fn overview(state: AppState) -> Div {
                 .flex()
                 .flex_row()
                 .gap(GAP)
+                .on_resized(move |_, height| row.set_if_changed(Some(height)))
+                // While the editor is open, never so short that the chart
+                // is under its least height: as high as what BALANCE holds
+                // besides the chart, which the chart's height does not
+                // change, and that least height.
+                .dyn_style(
+                    move |s| match (state.editing.is_open(), row.get(), chart.get()) {
+                        (true, Some(row), Some((_, chart))) => s.min_h(row - chart + CHART_LEAST_H),
+                        _ => s,
+                    },
+                )
                 .child(accounts::accounts(state, read, shown))
-                .child(balance::balance(state, read, shown)),
+                .child(balance::balance(state, read, shown, chart)),
         )
-        .child(upcoming::upcoming(read, shown))
+        .child(occurrence::card(state, shown))
+        .child(upcoming::upcoming(state, read, shown))
 }
 
 /// A box of the overview (shell.qml:537-547, :772-778, :1031-1043):

@@ -9,11 +9,18 @@
 //! with a chain's hops, that it is due or where a weekend moved it from, and
 //! its route, cut with "…" at the end when the row has no room for all of
 //! it; "recorded" or "what-if" after that; and the amount in monospace,
-//! `red` out, `okGreen` in. Nothing opens from a row yet: the occurrence's
-//! editor comes with the forms.
+//! `red` out, `okGreen` in.
+//!
+//! A click on the row of a recurring payment's slot that is not in the
+//! book yet opens that occurrence in its editor (`occurrence`), and the
+//! pointer is a hand over such a row; any other row keeps the arrow and
+//! opens nothing (`UpcomingRow::editable`, shell.qml:1068-1076). So does
+//! every row while the rows are of the book as it was before its last
+//! write (`occurrence::rows_are_current`).
 
-use super::{Read, Shown, UPCOMING_H, boxed, fault, faults, list};
+use super::{INSIDE, Read, Shown, UPCOMING_H, boxed, fault, faults, list, occurrence};
 use crate::model::dates::{WIDEST, dmy};
+use crate::state::AppState;
 use crate::theme::*;
 use anti_webui::prelude::*;
 
@@ -22,12 +29,23 @@ use anti_webui::prelude::*;
 const SPACING: f32 = 4.0;
 const ROW_SPACING: f32 = 10.0;
 
-/// UPCOMING's box, as wide as the window inside its margins.
-pub(super) fn upcoming(read: Read, shown: Shown) -> Div {
+/// UPCOMING's box, as wide as the window inside its margins: 150 high, or
+/// while the occurrence editor is open as high as that leaves room for,
+/// with the chart at its least height (`CHART_LEAST_H`), and no less than
+/// its name and a row.
+pub(super) fn upcoming(state: AppState, read: Read, shown: Shown) -> Div {
     let row_h = row_height();
+    let least = 2.0 * INSIDE + name_height() + SPACING + row_h;
     boxed(SPACING)
         .h(UPCOMING_H)
         .flex_none()
+        .dyn_style(move |s| {
+            if state.editing.is_open() {
+                s.flex_shrink(1.0_f32).min_h(least)
+            } else {
+                s
+            }
+        })
         .child(section_label("UPCOMING").flex_none())
         .child(faults(move || {
             vec![
@@ -39,7 +57,7 @@ pub(super) fn upcoming(read: Read, shown: Shown) -> Div {
         .child(list(
             move || shown.upcoming.with(Vec::len),
             row_h,
-            move |i| row(shown, i),
+            move |i| row(state, shown, i),
         ))
 }
 
@@ -61,6 +79,16 @@ pub fn row_height() -> f32 {
         .ceil()
 }
 
+/// How high UPCOMING's name is: a line of its font at its size
+/// (`section_label`), to the whole pixel above.
+fn name_height() -> f32 {
+    let style = Style::default()
+        .font_family(FONT_FAMILY)
+        .text_size(FONT_SIZE - 2.0)
+        .line_height(LineHeight::Normal);
+    svg::measure_text("UPCOMING", &style).1.ceil()
+}
+
 /// How wide the column of dates is: the widest date, "00/00/0000", in
 /// 12 px monospace, to the whole pixel above. A date is set at its right,
 /// so a day or a month of one digit does not move the year.
@@ -73,7 +101,7 @@ pub fn date_width() -> f32 {
 }
 
 /// The `i`th row.
-fn row(shown: Shown, i: usize) -> Div {
+fn row(state: AppState, shown: Shown, i: usize) -> Div {
     let of = move |f: fn(&crate::model::upcoming::UpcomingRow) -> String| {
         move || {
             shown
@@ -83,6 +111,15 @@ fn row(shown: Shown, i: usize) -> Div {
         }
     };
     let tag = move || shown.upcoming.with(|rows| rows.get(i).and_then(|row| row.tag()));
+    // The leg that speaks for the row, while it is a slot that can be
+    // changed (shell.qml:1071-1076).
+    let editable = move || {
+        shown.upcoming.with(|rows| {
+            rows.get(i)
+                .filter(|row| row.editable)
+                .map(|row| row.rep.clone())
+        })
+    };
     let date_w = date_width();
     div()
         .w_full()
@@ -92,6 +129,22 @@ fn row(shown: Shown, i: usize) -> Div {
         .items_center()
         .gap(ROW_SPACING)
         .whitespace_nowrap()
+        .dyn_style(move |s| {
+            if shown
+                .upcoming
+                .with(|rows| rows.get(i).is_some_and(|row| row.editable))
+                && occurrence::rows_are_current(state)
+            {
+                s.cursor(CursorIcon::Pointer)
+            } else {
+                s
+            }
+        })
+        .on_click(move |_| {
+            if let Some(rep) = untrack(editable) {
+                occurrence::open(state, rep);
+            }
+        })
         .child(
             div()
                 .flex_none()

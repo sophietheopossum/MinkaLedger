@@ -1,8 +1,9 @@
 //! What the window holds while it is open: which panel shows, the date it
 //! is as of, what it shows of the core, what the core answered to the
 //! requests it makes as it opens, which accounts are chosen and which
-//! scenarios are on, and what is typed in the payment form and in the new
-//! account form.
+//! scenarios are on, what is typed in the payment form and in the new
+//! account form, the occurrence open in its editor, and the rule that
+//! editor asked the rules panel to open.
 //!
 //! The QML keeps which panel shows in eleven booleans (shell.qml:34-38,
 //! :98-108), switched on and off by hand in each button's handler
@@ -16,6 +17,7 @@ use crate::model::Scales;
 use crate::model::lines::{kept, picked, toggled};
 use crate::model::reply::{Balance, balances as read_balances, currencies as read_currencies};
 use crate::overview::new_account::NewAccount;
+use crate::overview::occurrence::Editing;
 use crate::rail::BookPath;
 use crate::today::{AsOf, iso};
 use anti_webui::prelude::*;
@@ -271,6 +273,10 @@ pub struct Loaded {
     /// `forecast.project`: what is coming in the year after today
     /// (`projection`, shell.qml:79).
     pub projection: Option<Value>,
+    /// The core's revision when the projection kept was asked for: what
+    /// UPCOMING shows from it is of the book as it was then
+    /// (`overview::occurrence::rows_are_current`).
+    pub projection_at: u64,
 }
 
 impl Loaded {
@@ -292,6 +298,25 @@ impl Loaded {
             .map(|currencies| Scales::of(&currencies))
             .unwrap_or_default()
     }
+}
+
+/// What "Edit rule…" in the occurrence editor asks the rules panel to open:
+/// the rule the occurrence comes from, as a change from that occurrence's
+/// slot (`openRule`, shell.qml:158-166, and `rulesPanel.openRule`). Ids are
+/// reused once they are free (no table has AUTOINCREMENT), so it stands
+/// only while the book has not been written to since it was asked:
+/// [`AppState::take_rule_to_open`] gives it while the core's revision is
+/// still `revision`, and none once it has moved. It is given once, so a
+/// later visit to the rules opens no rule asked for before.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RuleAsked {
+    /// The recurring payment, by its id: for a chain's occurrence, the hop
+    /// that was clicked.
+    pub series_id: i64,
+    /// The slot the change is to start from.
+    pub occurrence_on: NaiveDate,
+    /// The core's revision when it was asked.
+    pub revision: u64,
 }
 
 /// The window's state: signals, so it is `Copy` and every view reads the
@@ -333,6 +358,12 @@ pub struct AppState {
     /// (`overview::new_account`), which lasts while another panel shows,
     /// as the QML's did.
     pub account: NewAccount,
+    /// The occurrence open in the overview's editor, if one is, and what
+    /// is typed in it (`overview::occurrence`).
+    pub editing: Editing,
+    /// The rule "Edit rule…" asked the rules panel to open, which that
+    /// panel takes while it stands ([`AppState::take_rule_to_open`]).
+    pub asked_rule: Signal<Option<RuleAsked>>,
     /// The book that is open, or none: the header shows it, and with none
     /// the window is the page that says no book was named.
     book: Signal<Option<BookPath>>,
@@ -358,6 +389,8 @@ impl AppState {
             snackbars: snackbars(),
             payment: Payment::new(today),
             account: NewAccount::new(),
+            editing: Editing::new(),
+            asked_rule: signal(None),
             book: signal(book),
             calls: signal(Core::none(core)),
         }
@@ -447,6 +480,22 @@ impl AppState {
         self.open(self.panel.get_untracked().closes_to());
     }
 
+    /// The rule the occurrence editor asked the rules panel to open, while
+    /// the book has not been written to since: after a write its id may be
+    /// another rule's ([`RuleAsked`]). Taken: what was asked is gone after,
+    /// whether it was given or had gone stale.
+    // The rules panel is not built yet: until it is, only the tests read
+    // it.
+    #[allow(dead_code)]
+    pub fn take_rule_to_open(self) -> Option<RuleAsked> {
+        let revision = self.core.revision.get_untracked();
+        let asked = self.asked_rule.get_untracked();
+        if asked.is_some() {
+            self.asked_rule.set(None);
+        }
+        asked.filter(|asked| asked.revision == revision)
+    }
+
     /// What a click on an account does: it alone is chosen, or with
     /// `extend`, a shift-click, it is added to what is chosen or taken out
     /// of it (`pickAccount`, shell.qml:297-306).
@@ -516,10 +565,18 @@ impl AppState {
         self.request("account.list", json!({}), keep(|loaded| &mut loaded.accounts));
         self.request("currency.list", json!({}), keep(|loaded| &mut loaded.currencies));
         let scenarios = self.scenarios_on.get_untracked();
+        let asked_at = self.core.revision.get_untracked();
         self.request(
             "forecast.project",
             json!({ "as_of": today, "horizon": horizon, "scenarios": scenarios }),
-            keep(|loaded| &mut loaded.projection),
+            move |reply: Reply| {
+                if let Ok(answer) = reply {
+                    loaded.update(|loaded| {
+                        loaded.projection = Some(answer);
+                        loaded.projection_at = asked_at;
+                    });
+                }
+            },
         );
     }
 
