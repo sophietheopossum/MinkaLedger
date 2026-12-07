@@ -257,6 +257,18 @@ fn typed_in(node: NodeRef) -> String {
     })
 }
 
+/// What of the input `node`'s text is selected, from where to where, in
+/// bytes.
+fn selected_in(node: NodeRef) -> (usize, usize) {
+    with_doc(|d| {
+        node.get()
+            .and_then(|id| d.get(id))
+            .and_then(|node| node.edit())
+            .map(|edit| edit.selection_range())
+            .expect("an input")
+    })
+}
+
 /// The ring the keys draw on the row they are on, if a row has it: md3e's
 /// focus ring, `text` in Proustite (`focus_indicator`).
 fn ring(scene: &Scene) -> bool {
@@ -569,6 +581,91 @@ fn after_a_take_the_list_opens_on_the_account_taken() {
     assert_eq!(chosen.get_untracked(), Some(2));
 }
 
+#[test]
+fn a_list_closed_without_a_pick_puts_card_back() {
+    // Her pick (7/12/2026), "Put Card back": a list that closes with no row
+    // taken leaves the account chosen in the field, chosen whole as after a
+    // take, and the field keeps the keys. The QML's button showed it
+    // whenever its list was closed (AccountPicker.qml:124).
+    let (mut w, chosen, input) = account_page(with_card());
+    chosen.set(Some(3));
+    w.sync();
+    let card_back = |w: &mut Window, how: &str| {
+        assert!(!w.open(), "{how}: closed");
+        assert_eq!(typed_in(input), "Card", "{how}");
+        assert_eq!(selected_in(input), (0, 4), "{how}: chosen whole");
+        assert!(has_the_keys(input), "{how}: the keys stay");
+        assert_eq!(chosen.get_untracked(), Some(3), "{how}: still Card");
+    };
+    // A click into it empties it and opens the list. A click inside the
+    // field again only moves the caret: the list stays open, and the field
+    // empty. A press outside closes the list and puts Card back.
+    w.click_on(input);
+    assert_eq!(typed_in(input), "");
+    assert!(w.open());
+    w.click_on(input);
+    assert!(w.open(), "a click in the field keeps the list");
+    assert_eq!(typed_in(input), "");
+    w.click_away();
+    card_back(&mut w, "a press outside");
+    // Typing over the name starts a new search; a press outside drops it.
+    w.type_in("sa");
+    assert_eq!(typed_in(input), "sa");
+    let list = w.settle().expect("typing opens the list");
+    assert_eq!(rows(&list, 280).len(), 1, "Savings alone");
+    w.click_away();
+    card_back(&mut w, "sa, then a press outside");
+    // Escape drops it too.
+    w.type_in("sa");
+    assert!(w.open());
+    w.key(NamedKey::Escape);
+    card_back(&mut w, "sa, then Escape");
+    // Down then opens the list on every account with Card lit, as nothing
+    // is typed, and Enter keeps Card.
+    w.key(NamedKey::ArrowDown);
+    let list = w.settle().expect("Down opens the list");
+    assert_eq!(rows(&list, 280).len(), 5, "every account");
+    assert_eq!(lit_row(&list, 280), Some(2), "Card lit after Escape");
+    w.key(NamedKey::Enter);
+    assert_eq!(chosen.get_untracked(), Some(3));
+    assert_eq!(typed_in(input), "Card");
+    // A click on the field after a press outside: the same.
+    w.type_in("re");
+    w.click_away();
+    card_back(&mut w, "re, then a press outside");
+    w.click_on(input);
+    let list = w.settle().expect("a click opens the list");
+    assert_eq!(
+        lit_row(&list, 280),
+        Some(2),
+        "Card lit after a press outside"
+    );
+    w.key(NamedKey::Enter);
+    assert_eq!(chosen.get_untracked(), Some(3));
+    assert_eq!(typed_in(input), "Card");
+
+    // With nothing chosen the field stays empty, and a search is dropped
+    // all the same.
+    let (mut w, chosen, input) = account_page(with_card());
+    w.click_on(input);
+    assert!(w.open());
+    w.click_away();
+    assert!(!w.open());
+    assert_eq!(typed_in(input), "");
+    assert!(has_the_keys(input));
+    w.type_in("sa");
+    w.key(NamedKey::Escape);
+    assert!(!w.open());
+    assert_eq!(typed_in(input), "");
+    assert!(has_the_keys(input));
+    assert_eq!(chosen.get_untracked(), None);
+    // Then Down opens the list on the first, which Enter takes, as before.
+    w.key(NamedKey::ArrowDown);
+    assert_eq!(lit_row(&w.settle().expect("the list"), 280), Some(0));
+    w.key(NamedKey::Enter);
+    assert_eq!(chosen.get_untracked(), Some(1));
+}
+
 /// Questions held until a test answers them, each with the text asked.
 type Held = Rc<RefCell<Vec<(String, Option<Box<dyn FnOnce(Option<Vec<Used>>)>>)>>>;
 
@@ -853,18 +950,21 @@ fn an_enter_the_account_picker_takes_no_row_with_reaches_nothing_else() {
     w.type_in("zz");
     assert!(!w.open());
     w.key(NamedKey::Enter);
-    // The list closed by Escape: the same.
+    // The list closed by Escape, which puts Rent back: the same.
     w.key(NamedKey::Backspace);
     w.key(NamedKey::Backspace);
     w.type_in("cur");
     w.key(NamedKey::Escape);
     assert!(!w.open());
+    assert_eq!(typed_in(input), "Rent");
     w.key(NamedKey::Enter);
     assert_eq!(chosen.get_untracked(), Some(2));
     assert_eq!(submitted.get_untracked(), Vec::<String>::new());
     assert_eq!(heard.get_untracked(), 0);
-    // An Enter that takes a row is the picker's too.
+    // An Enter that takes a row is the picker's too: Down opens the list
+    // on Rent, and Up goes to Current account.
     w.key(NamedKey::ArrowDown);
+    w.key(NamedKey::ArrowUp);
     w.key(NamedKey::Enter);
     assert_eq!(chosen.get_untracked(), Some(1));
     assert_eq!(submitted.get_untracked(), Vec::<String>::new());

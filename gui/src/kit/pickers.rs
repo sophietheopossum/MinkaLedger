@@ -19,7 +19,13 @@
 //! the mouse only (:140-149); here the field is the search box, and the
 //! list opens when it gets the focus, by a click or by Tab. The field is
 //! emptied then, as the QML's search box opened empty (:210-215), and shows
-//! the chosen account's name again when it is left.
+//! the chosen account's name again when it is left, and when the list
+//! closes with no row taken, by a press outside it, by Escape or otherwise
+//! (her pick, 7/12/2026): chosen whole then, as after a take, so that what
+//! is typed next searches afresh, with what was typed before dropped, and
+//! the field empty with no account chosen. The QML's button showed the
+//! account chosen whenever its list was closed (:124), and its search was
+//! dropped however the list closed (:210-215).
 //!
 //! The description picker (modules/DescriptionPicker.qml) suggests and
 //! does not restrict: what is typed is the description, and the list,
@@ -33,22 +39,24 @@
 //!
 //! What both do as md3e's field does it, as the QML's did: Down opens the
 //! list on its first row, or the account picker's on the account chosen
-//! while nothing is typed (nothing since the field got the focus or a row
-//! was taken, or no more than spaces), or moves down; Up moves back, and
-//! from the first row goes back to what is typed, but in the account
-//! picker, whose first row Enter takes anyway; Escape closes the list and
-//! changes nothing else, and reaches the window only while the list is
+//! while nothing is typed (nothing since the field got the focus, a row was
+//! taken or the list closed with none taken, or no more than spaces), or
+//! moves down; Up moves back, and from the first row goes back to what is
+//! typed, but in the account picker, whose first row Enter takes anyway;
+//! Escape closes the list, and reaches the window only while the list is
 //! closed; a click takes a row; the list closes when the field loses the
 //! focus, so one picker's list at most is open in the window
 //! (AccountPicker.qml:312-316). A press outside the list and its field
-//! closes the list and does nothing else, and the field keeps the keys, as
-//! the QML's description picker swallowed that press
+//! closes the list and does nothing else in the window, and the field keeps
+//! the keys, as the QML's description picker swallowed that press
 //! (DescriptionPicker.qml:319-330), so from a picker whose list is open to
 //! another field is two presses (her pick, 7/12/2026); the QML's account
-//! picker let it through (AccountPicker.qml:312-316). The pointer over a
-//! row lights it and never moves the keyboard's row, in both: the QML's
-//! account picker let a pointer that moved take it (:402-408), which
-//! md3e's field does not.
+//! picker let it through (AccountPicker.qml:312-316). A list closed with
+//! no row taken puts the account picker's account back, as above, and
+//! leaves the description picker's text as it is: that is the description
+//! typed, not a search over a choice. The pointer over a row lights it and
+//! never moves the keyboard's row, in both: the QML's account picker let a
+//! pointer that moved take it (:402-408), which md3e's field does not.
 //!
 //! What differs in the look: the rows are md3e's compact menu's, 32 high
 //! where the QML's were 24, so the seven rows each list shows before it
@@ -141,8 +149,11 @@ const ACCOUNT_ROWS: usize = 7;
 /// it hints at [`SEARCH_HINT`] while it is empty, and its `input_ref` is
 /// `input`. Enter is the picker's alone: an `on_submit` in `style` is never
 /// called. The list opens on the account chosen, lit, while nothing is
-/// typed since the field got the focus or a row was taken, so Enter keeps
-/// it; and while no more than spaces are, which search for nothing.
+/// typed since the field got the focus, a row was taken or the list closed
+/// with none taken, so Enter keeps it; and while no more than spaces are,
+/// which search for nothing. A list closed with no row taken puts the
+/// account chosen back in the field, chosen whole, or leaves the field
+/// empty with none chosen.
 pub fn account_picker(
     accounts: impl Fn() -> Vec<Choice> + 'static,
     chosen: Signal<Option<i64>>,
@@ -213,6 +224,15 @@ pub fn account_picker(
                 // typed next searches afresh.
                 let name = untrack(name);
                 input.set_text(&name, (0, name.len()));
+            })
+            // Closed with no row taken, the list leaves the account
+            // chosen in the field, chosen whole as after a take, and what
+            // was typed is dropped. The field keeps the keys.
+            .on_close(move || {
+                typed.set(false);
+                let name = untrack(name);
+                input.set_text(&name, (0, name.len()));
+                text.set(name);
             }),
     )
     // After md3e's field has taken a row with it, if it did: an Enter that
