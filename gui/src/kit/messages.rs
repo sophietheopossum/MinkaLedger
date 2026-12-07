@@ -193,8 +193,9 @@ impl Write {
     }
 
     /// What the panel says of the write, which failed: the core's refusal,
-    /// in its words, or the panel's own when the core stopped or was not
-    /// running.
+    /// in its words with its days as the window writes a day (`Failed`'s
+    /// `Display`, `core.rs`), or the panel's own when the core stopped or was
+    /// not running.
     pub fn failed(self, failed: &Failed) -> String {
         match failed {
             Failed::Refused { .. } => failed.to_string(),
@@ -269,6 +270,15 @@ mod tests {
         };
         assert_eq!(Write::Change.failed(&refused), "Rent is in use");
         assert_eq!(Write::Backup.failed(&refused), "Rent is in use");
+        // With each of its days as the window writes a day (`core.rs`).
+        let dated = Failed::Refused {
+            code: "chain".into(),
+            message: "hop 2 is dated 2026-12-01 … 2026-12-05".into(),
+        };
+        assert_eq!(
+            Write::Payment.failed(&dated),
+            "hop 2 is dated 1/12/2026 … 5/12/2026"
+        );
         assert_eq!(
             Write::Payment.failed(&Failed::Stopped),
             Write::Payment.stopped()

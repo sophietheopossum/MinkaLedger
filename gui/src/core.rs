@@ -66,6 +66,7 @@
 //! written on to this window's own stderr as it comes, so the core's notes
 //! land in the window's log as they did when the stderr was shared.
 
+use crate::model::dates::shown_in;
 use crate::rail::{BookPath, LEDGER_DB};
 use anti_webui::prelude::*;
 use minka_ipc::child::{self, Answer, News};
@@ -112,11 +113,15 @@ impl Failed {
 }
 
 /// The words a user reads. A panel that has its own for a write the core
-/// did not confirm adds them after these, as the QML's panels did.
+/// did not confirm adds them after these, as the QML's panels did. A
+/// refusal is the core's words with each date in them that the core wrote
+/// as 2026-12-01 written as the window shows a date, 1/12/2026
+/// (`model::dates::shown_in`): in the header's error line and on a panel's
+/// status line, which both say it from here.
 impl fmt::Display for Failed {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Failed::Refused { message, .. } => f.write_str(message),
+            Failed::Refused { message, .. } => f.write_str(&shown_in(message)),
             // The first words of modules/ExportPanel.qml:209, :283 and
             // :407, which start a sentence there.
             Failed::NotRunning => f.write_str("the ledger core is not running"),
@@ -913,5 +918,25 @@ done
         );
         assert_eq!(Failed::refused(&json!({ "code": 7 })).to_string(), "7");
         assert_eq!(Failed::refused(&json!({ "message": "" })).to_string(), r#"{"message":""}"#);
+    }
+
+    #[test]
+    fn a_refusal_names_its_days_as_the_window_shows_a_date_in_the_header_and_to_its_caller() {
+        let said = "hop 2 is dated 2026-12-01 but the hop before it is dated 2026-12-05: a chain \
+                    runs forward in time";
+        let shown = "hop 2 is dated 1/12/2026 but the hop before it is dated 5/12/2026: a chain \
+                     runs forward in time";
+        let status = Status::new();
+        let core = Core::local(status, move |_, _| {
+            Err(json!({ "code": "chain", "message": said }))
+        });
+        let heard = Heard::default();
+        core.write("txn.create_chain", json!({}), hear(&heard, "write"));
+        // The caller is given the core's words as they are, and says them
+        // with its days as the window writes a day; the header the same.
+        let reply = heard.borrow()[0].1.clone();
+        assert_eq!(reply, refused("chain", said));
+        assert_eq!(reply.unwrap_err().to_string(), shown);
+        assert_eq!(status.error.get_untracked(), shown);
     }
 }

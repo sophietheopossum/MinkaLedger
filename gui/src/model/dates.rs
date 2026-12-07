@@ -3,7 +3,8 @@
 //! most of its dates as the core sends them, 2026-12-07, and the rules'
 //! as this does (`dmy`, modules/RulesPanel.qml:130-134,
 //! modules/RuleEditor.qml:76-80). The core still takes and gives ISO
-//! dates (`today::iso`).
+//! dates (`today::iso`), and writes them so in its refusals, which the
+//! window shows with each such date as it writes one ([`shown_in`]).
 //!
 //! The rule is md3e's `DateFormat::DayMonthYear`, the one the window's date
 //! fields write a picked or entered date in, so a date reads the same in a
@@ -34,6 +35,52 @@ pub fn date_of(day: NaiveDate) -> Date {
 pub fn typed(text: &str) -> Option<NaiveDate> {
     let date = Date::parse(text)?;
     NaiveDate::from_ymd_opt(date.year, date.month, date.day)
+}
+
+/// `text` with each date in it that is written as the core writes one,
+/// 2026-12-07, written as the window shows a date, 7/12/2026: the core's
+/// refusals name their days so ("hop 2 is dated 2026-12-01 ..."), and every
+/// date the window shows is d/M/yyyy (her rule). Such a date is four
+/// digits, a hyphen, two digits, a hyphen and two digits, a day the calendar
+/// has, and a word of its own: no letter, digit, hyphen, underscore or
+/// slash touches it on either side. Anything else stays as it is written:
+/// 2026-13-01, which is no day, 12026-01-01, or 2026-12-01T10:00.
+pub fn shown_in(text: &str) -> String {
+    const ISO: usize = "2026-12-07".len();
+    // What a date that is a word of its own has on neither side.
+    let joins = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || "-_/".contains(c));
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let (mut copied, mut at) = (0, 0);
+    while at + ISO <= bytes.len() {
+        let shaped = bytes[at..at + ISO].iter().enumerate().all(|(k, &b)| {
+            if k == 4 || k == 7 {
+                b == b'-'
+            } else {
+                b.is_ascii_digit()
+            }
+        });
+        // All of it ASCII, so `at` and its end are where characters start.
+        let day = if shaped
+            && !joins(text[..at].chars().next_back())
+            && !joins(text[at + ISO..].chars().next())
+        {
+            typed(&text[at..at + ISO])
+        } else {
+            None
+        };
+        match day {
+            Some(day) => {
+                out.push_str(&text[copied..at]);
+                out.push_str(&dmy(day));
+                at += ISO;
+                copied = at;
+            }
+            None => at += 1,
+        }
+    }
+    out.push_str(&text[copied..]);
+    out
 }
 
 #[cfg(test)]
@@ -102,5 +149,58 @@ mod tests {
         ] {
             assert_eq!(typed(text), None, "{text:?}");
         }
+    }
+
+    #[test]
+    fn a_date_the_core_writes_in_its_words_is_shown_as_the_window_shows_one() {
+        // The core's refusal of a chain dated backwards (src/entry.rs).
+        assert_eq!(
+            shown_in(
+                "hop 2 is dated 2026-12-01 but the hop before it is dated 2026-12-05: a chain \
+                 runs forward in time"
+            ),
+            "hop 2 is dated 1/12/2026 but the hop before it is dated 5/12/2026: a chain runs \
+             forward in time"
+        );
+        assert_eq!(
+            shown_in("hop 2 is dated 2026-12-01 … 2026-12-05"),
+            "hop 2 is dated 1/12/2026 … 5/12/2026"
+        );
+        // At either end, beside a stop, a comma or brackets, and after a
+        // letter that is not ASCII's.
+        for (said, shown) in [
+            ("2027-01-01", "1/1/2027"),
+            ("no such day: 2028-02-29.", "no such day: 29/2/2028."),
+            ("(2026-12-31, 2027-01-01)", "(31/12/2026, 1/1/2027)"),
+            ("é 2026-03-05", "é 5/3/2026"),
+        ] {
+            assert_eq!(shown_in(said), shown, "{said:?}");
+        }
+        // What is no day, or not a word of its own, or not four, two and
+        // two digits, stays as the core wrote it.
+        for said in [
+            "2026-13-01",
+            "2026-02-30",
+            "2027-02-29",
+            "12026-01-01",
+            "2026-01-012",
+            "x2026-01-01",
+            "2026-01-01x",
+            "2026-12-01T10:00",
+            "-2026-12-01",
+            "2026-12-01-",
+            "a/2026-12-01",
+            "2026_2026-12-01",
+            "2026-1-01",
+            "26-12-01",
+            "payment 2026120 of 2026",
+            "id 20261201",
+            "",
+            "hop …",
+        ] {
+            assert_eq!(shown_in(said), said, "{said:?}");
+        }
+        // One left, the next shown.
+        assert_eq!(shown_in("2026-13-01 2026-12-01"), "2026-13-01 1/12/2026");
     }
 }
