@@ -1495,6 +1495,10 @@ fn dispatch(
             Ok(serde_json::json!({ "deleted": id }))
         }
 
+        // One change taken back out of a scenario, the rest of it and the baseline left as they
+        // were: see series_edit::remove_change.
+        "scenario.remove_change" => Ok(series_edit::remove_change(conn, &params)?),
+
         "scenario.list" => {
             let mut stmt = conn.prepare(
                 "SELECT s.id, s.name, s.note,

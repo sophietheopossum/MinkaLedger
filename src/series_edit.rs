@@ -24,7 +24,9 @@
 //!   after that date refuses it, with the earliest date that would work;
 //! - recorded payments keep their own postings, date and description whatever changes, the same
 //!   guarantee `series.rename` makes (a record of what happened is not rewritten by a plan);
-//! - nothing is deleted except by `undo_change`, and that only removes a part no payment points at.
+//! - nothing is deleted except by `undo_change`, and that only removes a part no payment points at,
+//!   and by `remove_change`, which takes one change back out of a what-if and never removes a row
+//!   of the book's own.
 //!
 //! Every write runs inside one transaction and can be DRY RUN: the writes happen, the result is
 //! computed from the database as it would be, and the transaction is rolled back. A dry run
@@ -2170,4 +2172,382 @@ pub(crate) fn review(conn: &mut Connection, params: &Value) -> Result<Value, Edi
             "in_minor": i64::try_from(*inn).unwrap_or(0),
         })).collect::<Vec<_>>(),
     }))
+}
+
+// ---------------------------------------------------------------------------------------------
+// scenario.remove_change
+// ---------------------------------------------------------------------------------------------
+
+/// Takes one change back out of a what-if: every row of the rule `series_id` belongs to, so for a
+/// chain every hop of it and for a rule changed from a date every part, with their postings and
+/// adjustments, which go with them (ON DELETE CASCADE). An added payment goes, and a cancel goes,
+/// after which the payment it cancelled counts again while the scenario is on. The scenario's
+/// other changes, every other scenario's and the book's own rows are left as they were.
+///
+/// Refused, each with its code and nothing written:
+/// - `not_found`: no recurring payment has that id;
+/// - `baseline`: it is the book's own (`scenario_id` null), which is ended or edited, not taken
+///   out;
+/// - `not_in_scenario`: `scenario_id` was given and the change is another scenario's, which an
+///   id taken from a list the book has changed under can be, ids being reused;
+/// - `change_has_payments`: a recorded payment claims one of its slots, which no what-if row
+///   should have (`entry::record_occurrence` refuses them);
+/// - `in_use`: another change names one of its rows as what it cancels.
+///
+/// Answers `{ "removed": [ids], "scenario_id": id }`.
+pub(crate) fn remove_change(conn: &mut Connection, params: &Value) -> Result<Value, EditError> {
+    let id = params
+        .get("series_id")
+        .and_then(Value::as_i64)
+        .ok_or_else(|| bad("series_id must be a whole number"))?;
+    let asked_in = match params.get("scenario_id") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(v.as_i64().ok_or_else(|| bad("scenario_id must be a whole number"))?),
+    };
+
+    let tx = conn.transaction()?;
+    let hops = load_hops(&tx)?;
+    let parts = parts_of(&hops);
+    let lineage = parts
+        .iter()
+        .find(|p| p.ids().contains(&id))
+        .map(Part::lineage)
+        .ok_or_else(|| fail("not_found", format!("no such recurring payment: {id}")))?;
+    let rule_parts = rules_of(parts).remove(&lineage).unwrap_or_default();
+    let newest = rule_parts.last().ok_or_else(|| fail("not_found", format!("no such recurring payment: {id}")))?;
+    let desc = newest.first().description.clone();
+    let ids: Vec<i64> = rule_parts.iter().flat_map(Part::ids).collect();
+
+    let scenario = match newest.first().scenario_id {
+        Some(s) if rule_parts.iter().flat_map(|p| &p.hops).all(|h| h.scenario_id == Some(s)) => s,
+        _ => {
+            return Err(fail(
+                "baseline",
+                format!("{desc} is a recurring payment of the book's own, not a change in a what-if: it is ended or edited, not taken out"),
+            ))
+        }
+    };
+    let scenarios = load_scenarios(&tx)?;
+    let name = |s: i64| scenarios.get(&s).cloned().unwrap_or_default();
+    if let Some(asked) = asked_in.filter(|asked| *asked != scenario) {
+        return Err(fail(
+            "not_in_scenario",
+            format!("{desc} is a change in “{}”, not in “{}”", name(scenario), name(asked)),
+        ));
+    }
+
+    let claims = claims_for(&tx, &ids)?;
+    if !claims.is_empty() {
+        let mut seen = BTreeSet::new();
+        let items: Vec<String> = claims
+            .iter()
+            .filter(|c| seen.insert(c.occurrence_on.clone()))
+            .map(|c| format!("{} (paid {})", dmy_iso(&c.occurrence_on), dmy_iso(&c.occurred_on)))
+            .collect();
+        let what = if items.len() == 1 { "a payment is" } else { "payments are" };
+        let pronoun = if items.len() == 1 { "it" } else { "them" };
+        return Err(fail(
+            "change_has_payments",
+            format!("{what} recorded against {desc}: {} — delete {pronoun} in Payments first", list_words(&items)),
+        ));
+    }
+
+    let mine: HashSet<i64> = ids.iter().copied().collect();
+    if let Some(other) = hops
+        .iter()
+        .find(|h| !mine.contains(&h.id) && h.supersedes_id.is_some_and(|t| mine.contains(&t)))
+    {
+        let in_what = other.scenario_id.map(|s| format!(" in “{}”", name(s))).unwrap_or_default();
+        return Err(fail(
+            "in_use",
+            format!("{desc} is what “{}”{in_what} cancels: take that out first", other.description),
+        ));
+    }
+
+    tx.execute(&format!("DELETE FROM series WHERE id IN ({})", id_list(&ids)), [])?;
+    tx.commit()?;
+    Ok(json!({ "removed": ids, "scenario_id": scenario }))
+}
+
+#[cfg(test)]
+mod tests {
+    //! `scenario.remove_change`, through the method as a caller asks it, over a book in memory.
+
+    use crate::{db, Book};
+    use rusqlite::Connection;
+    use serde_json::{json, Value};
+
+    fn book() -> Book {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+        db::migrate(&conn).unwrap();
+        Book { conn }
+    }
+
+    fn call(b: &mut Book, method: &str, params: Value) -> Value {
+        b.call(method, params).unwrap_or_else(|e| panic!("{method}: {e:?}"))
+    }
+
+    fn refused(b: &mut Book, params: Value) -> (&'static str, String) {
+        let e = b.call("scenario.remove_change", params).expect_err("refused");
+        (e.code, e.message)
+    }
+
+    fn id_of(v: &Value) -> i64 {
+        v["id"].as_i64().unwrap()
+    }
+
+    /// The accounts of a small book: Current and Savings, and Rent and Gym to pay.
+    struct Accounts {
+        current: i64,
+        savings: i64,
+        rent: i64,
+        gym: i64,
+    }
+
+    fn accounts(b: &mut Book) -> Accounts {
+        let mut account = |name: &str, kind: &str| {
+            id_of(&call(b, "account.create", json!({ "name": name, "kind": kind, "currency": "GBP" })))
+        };
+        Accounts {
+            current: account("Current", "asset"),
+            savings: account("Savings", "asset"),
+            rent: account("Rent", "expense"),
+            gym: account("Gym", "expense"),
+        }
+    }
+
+    fn monthly(description: &str, from: i64, to: i64, minor: i64, day: u32) -> Value {
+        json!({
+            "description": description, "rrule": format!("FREQ=MONTHLY;BYMONTHDAY={day}"),
+            "dtstart": "2027-01-01",
+            "postings": [
+                { "account_id": from, "amount_minor": -minor, "role": "primary" },
+                { "account_id": to, "amount_minor": minor, "role": "balancing" },
+            ],
+        })
+    }
+
+    fn in_scenario(mut series: Value, scenario: i64) -> Value {
+        series["scenario_id"] = json!(scenario);
+        series
+    }
+
+    fn cancel(target: i64, scenario: i64) -> Value {
+        json!({
+            "description": "cancelled", "rrule": "FREQ=MONTHLY;BYMONTHDAY=1", "dtstart": "2027-01-01",
+            "scenario_id": scenario, "supersedes_id": target, "postings": [],
+        })
+    }
+
+    /// Every series row's id, in order.
+    fn rows(b: &mut Book) -> Vec<i64> {
+        call(b, "series.list", json!({}))
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["id"].as_i64().unwrap())
+            .collect()
+    }
+
+    /// Each occurrence of the year's projection with the scenarios `on`, by its description, slot
+    /// and amount.
+    fn projected(b: &mut Book, on: &[i64]) -> Vec<(String, String, i64)> {
+        let answer = call(
+            b,
+            "forecast.project",
+            json!({ "as_of": "2026-12-05", "horizon": "2027-12-31", "scenarios": on }),
+        );
+        let mut out: Vec<(String, String, i64)> = answer["occurrences"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|o| {
+                (
+                    o["description"].as_str().unwrap().to_owned(),
+                    o["occurrence_on"].as_str().unwrap().to_owned(),
+                    o["amount_minor"].as_i64().unwrap(),
+                )
+            })
+            .collect();
+        out.sort();
+        out
+    }
+
+    fn count(b: &Book, sql: &str) -> i64 {
+        b.conn.query_row(sql, [], |r| r.get(0)).unwrap()
+    }
+
+    #[test]
+    fn a_change_taken_out_leaves_the_projection_as_if_it_had_never_been_made() {
+        let mut b = book();
+        let a = accounts(&mut b);
+        let rent = id_of(&call(&mut b, "series.create", monthly("Rent", a.current, a.rent, 90_000, 1)));
+        let flat = id_of(&call(&mut b, "scenario.create", json!({ "name": "A cheaper flat" })));
+        let baseline = projected(&mut b, &[]);
+        // Two changes: the rent cancelled, and a gym paid for.
+        let cancelled = id_of(&call(&mut b, "series.create", cancel(rent, flat)));
+        let gym = id_of(&call(&mut b, "series.create", in_scenario(monthly("Gym", a.current, a.gym, 3_000, 3), flat)));
+        let both = projected(&mut b, &[flat]);
+        assert!(!both.iter().any(|o| o.0 == "Rent"), "{both:?}");
+        assert!(both.iter().any(|o| o.0 == "Gym"), "{both:?}");
+
+        // The cancel taken out: the rent counts again while the scenario is on, and the gym is
+        // still there.
+        let out = call(&mut b, "scenario.remove_change", json!({ "series_id": cancelled, "scenario_id": flat }));
+        assert_eq!(out, json!({ "removed": [cancelled], "scenario_id": flat }));
+        let with_gym = projected(&mut b, &[flat]);
+        let rents: Vec<_> = with_gym.iter().filter(|o| o.0 == "Rent").cloned().collect();
+        assert_eq!(rents, baseline.iter().filter(|o| o.0 == "Rent").cloned().collect::<Vec<_>>());
+        assert!(with_gym.iter().any(|o| o.0 == "Gym"));
+        assert_eq!(rows(&mut b), [rent, gym]);
+        let listed = call(&mut b, "scenario.list", json!({}));
+        assert_eq!(listed[0]["series_count"], 1);
+        assert_eq!(listed[0]["supersedes_count"], 0);
+
+        // The gym taken out, by its id alone: with the scenario on, the projection is the
+        // baseline's, to the unit.
+        call(&mut b, "scenario.remove_change", json!({ "series_id": gym }));
+        assert_eq!(projected(&mut b, &[flat]), baseline);
+        assert_eq!(rows(&mut b), [rent]);
+        // Its postings went with it, and the scenario stays, empty.
+        assert_eq!(count(&b, "SELECT COUNT(*) FROM series_posting"), 2);
+        assert_eq!(call(&mut b, "scenario.list", json!({}))[0]["series_count"], 0);
+        assert_eq!(call(&mut b, "db.check", json!({}))["ok"], true);
+    }
+
+    #[test]
+    fn a_chain_is_taken_out_whole_by_any_of_its_legs_with_its_adjustments() {
+        let mut b = book();
+        let a = accounts(&mut b);
+        let flat = id_of(&call(&mut b, "scenario.create", json!({ "name": "A cheaper flat" })));
+        let made = call(
+            &mut b,
+            "series.create_chain",
+            json!({
+                "description": "Rent through savings", "rrule": "FREQ=MONTHLY;BYMONTHDAY=1",
+                "dtstart": "2027-01-01", "scenario_id": flat, "from_account": a.current,
+                "hops": [
+                    { "to_account": a.savings, "amount_minor": 70_000 },
+                    { "to_account": a.rent, "amount_minor": 70_000 },
+                ],
+            }),
+        );
+        let legs: Vec<i64> = made["ids"].as_array().unwrap().iter().map(|v| v.as_i64().unwrap()).collect();
+        call(&mut b, "series.override", json!({ "series_id": legs[0], "occurrence_on": "2027-02-01", "action": "skip" }));
+        assert_eq!(count(&b, "SELECT COUNT(*) FROM series_override"), 2);
+        // By its second leg: both go, with their postings and the skip.
+        let out = call(&mut b, "scenario.remove_change", json!({ "series_id": legs[1], "scenario_id": flat }));
+        assert_eq!(out["removed"], json!(legs));
+        assert!(rows(&mut b).is_empty());
+        assert_eq!(count(&b, "SELECT COUNT(*) FROM series_posting"), 0);
+        assert_eq!(count(&b, "SELECT COUNT(*) FROM series_override"), 0);
+        assert!(projected(&mut b, &[flat]).is_empty());
+    }
+
+    #[test]
+    fn every_part_of_a_change_that_was_split_from_a_date_is_taken_out() {
+        let mut b = book();
+        let a = accounts(&mut b);
+        let flat = id_of(&call(&mut b, "scenario.create", json!({ "name": "A cheaper flat" })));
+        let first = id_of(&call(&mut b, "series.create", in_scenario(monthly("Gym", a.current, a.gym, 3_000, 3), flat)));
+        // No method splits a what-if row (a what-if is changed as a whole), so the second part
+        // is written as a split writes one: the first ended, the second pointing back at it.
+        b.conn
+            .execute("UPDATE series SET until_on = '2027-05-31' WHERE id = ?1", [first])
+            .unwrap();
+        b.conn
+            .execute(
+                "INSERT INTO series(head_id, description, rrule, dtstart, scenario_id)
+                 VALUES(?1, 'Gym', 'FREQ=MONTHLY;BYMONTHDAY=3', '2027-06-01', ?2)",
+                [first, flat],
+            )
+            .unwrap();
+        let second = b.conn.last_insert_rowid();
+        // By the newest part, and by the oldest.
+        let out = call(&mut b, "scenario.remove_change", json!({ "series_id": second }));
+        assert_eq!(out["removed"], json!([first, second]));
+        assert!(rows(&mut b).is_empty());
+    }
+
+    #[test]
+    fn the_books_own_rows_and_another_scenarios_are_refused_and_left_as_they_were() {
+        let mut b = book();
+        let a = accounts(&mut b);
+        let rent = id_of(&call(&mut b, "series.create", monthly("Rent", a.current, a.rent, 90_000, 1)));
+        let chain = call(
+            &mut b,
+            "series.create_chain",
+            json!({
+                "description": "Saving up", "rrule": "FREQ=MONTHLY;BYMONTHDAY=2",
+                "dtstart": "2027-01-01", "from_account": a.current,
+                "hops": [
+                    { "to_account": a.savings, "amount_minor": 1_000 },
+                    { "to_account": a.gym, "amount_minor": 1_000 },
+                ],
+            }),
+        );
+        let leg = chain["ids"][1].as_i64().unwrap();
+        let flat = id_of(&call(&mut b, "scenario.create", json!({ "name": "A cheaper flat" })));
+        let gym = id_of(&call(&mut b, "scenario.create", json!({ "name": "Join a gym" })));
+        let joined = id_of(&call(&mut b, "series.create", in_scenario(monthly("Gym", a.current, a.gym, 3_000, 3), gym)));
+        let cancelled = id_of(&call(&mut b, "series.create", cancel(rent, flat)));
+        let before = rows(&mut b);
+        let baseline = projected(&mut b, &[]);
+
+        // The book's own: a plain one, and a chain by its second leg.
+        let (code, message) = refused(&mut b, json!({ "series_id": rent }));
+        assert_eq!(code, "baseline");
+        assert_eq!(
+            message,
+            "Rent is a recurring payment of the book's own, not a change in a what-if: it is ended or edited, not taken out"
+        );
+        assert_eq!(refused(&mut b, json!({ "series_id": leg })).0, "baseline");
+        // The same, asked for as a change in a scenario, as the window asks.
+        assert_eq!(refused(&mut b, json!({ "series_id": rent, "scenario_id": flat })).0, "baseline");
+        assert_eq!(refused(&mut b, json!({ "series_id": leg, "scenario_id": flat })).0, "baseline");
+        // Another scenario's change, asked for as this one's.
+        let (code, message) = refused(&mut b, json!({ "series_id": joined, "scenario_id": flat }));
+        assert_eq!(code, "not_in_scenario");
+        assert_eq!(message, "Gym is a change in “Join a gym”, not in “A cheaper flat”");
+        // No such row, and no id.
+        assert_eq!(refused(&mut b, json!({ "series_id": 404 })).0, "not_found");
+        assert_eq!(refused(&mut b, json!({})).0, "bad_params");
+        assert_eq!(refused(&mut b, json!({ "series_id": joined, "scenario_id": "flat" })).0, "bad_params");
+        assert_eq!(rows(&mut b), before);
+        assert_eq!(projected(&mut b, &[]), baseline);
+
+        // One change of a scenario taken out leaves the other scenario's as it was.
+        call(&mut b, "scenario.remove_change", json!({ "series_id": cancelled, "scenario_id": flat }));
+        assert_eq!(rows(&mut b), before.iter().copied().filter(|id| *id != cancelled).collect::<Vec<_>>());
+        assert!(projected(&mut b, &[gym]).iter().any(|o| o.0 == "Gym"));
+    }
+
+    #[test]
+    fn a_change_a_payment_claims_or_another_change_cancels_is_refused() {
+        let mut b = book();
+        let a = accounts(&mut b);
+        let flat = id_of(&call(&mut b, "scenario.create", json!({ "name": "A cheaper flat" })));
+        let other = id_of(&call(&mut b, "scenario.create", json!({ "name": "Move abroad" })));
+        let gym = id_of(&call(&mut b, "series.create", in_scenario(monthly("Gym", a.current, a.gym, 3_000, 3), flat)));
+        // Cancelled by a change in another scenario, which series.create lets be made.
+        let cancelling = id_of(&call(&mut b, "series.create", cancel(gym, other)));
+        let (code, message) = refused(&mut b, json!({ "series_id": gym }));
+        assert_eq!(code, "in_use");
+        assert_eq!(message, "Gym is what “cancelled” in “Move abroad” cancels: take that out first");
+        call(&mut b, "scenario.remove_change", json!({ "series_id": cancelling }));
+        // A payment recorded against it, which the core does not let be recorded, written as a
+        // recorded payment is.
+        b.conn
+            .execute(
+                "INSERT INTO txn(occurred_on, description, source, series_id, occurrence_on)
+                 VALUES('2027-01-04', 'Gym', 'manual', ?1, '2027-01-03')",
+                [gym],
+            )
+            .unwrap();
+        let (code, message) = refused(&mut b, json!({ "series_id": gym }));
+        assert_eq!(code, "change_has_payments");
+        assert_eq!(message, "a payment is recorded against Gym: 3/1/2027 (paid 4/1/2027) — delete it in Payments first");
+        assert_eq!(rows(&mut b), [gym]);
+    }
 }
