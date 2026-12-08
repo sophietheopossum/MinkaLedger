@@ -319,10 +319,7 @@ pub(crate) mod tests {
         let answering = book.clone();
         let state = AppState::new(Some(named_book()), window.today);
         state.attach(Core::local(state.core, move |method, params| {
-            answering
-                .borrow_mut()
-                .call(method, params)
-                .map_err(|e| json!({ "code": e.code, "message": e.message }))
+            crate::core::answered_by(&mut answering.borrow_mut(), method, params)
         }));
         state.refresh();
         state.attach(Core::none(state.core));

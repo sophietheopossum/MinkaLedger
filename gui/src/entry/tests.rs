@@ -7,8 +7,8 @@ use super::model::*;
 use super::*;
 use crate::core::Core;
 use crate::core::tests::{Scratch, book as named_book, fake_program, holding};
-use crate::frame::tests::Open;
-use crate::frame::{HEIGHT, WIDTH, root};
+use crate::frame::tests::{CTRL, NONE, Open, Throwaway};
+use crate::frame::HEIGHT;
 use crate::kit::date::NOT_A_DATE;
 use crate::kit::money::{COMMA, POSITIVE, SWAP};
 use crate::kit::pickers::PAUSE;
@@ -16,7 +16,6 @@ use crate::kit::route::{DIFFER, TWICE};
 use crate::model::Scales;
 use crate::model::reply;
 use crate::model::tests::scales as scales_of;
-use crate::shot::seed;
 use crate::state::tests::{Asked, heard_all, nothing_coming};
 use crate::state::{AppState, Destination, Panel};
 use crate::today::tests::day;
@@ -24,9 +23,8 @@ use anti_webui::core::channel::pump;
 use anti_webui::core::event::Modifiers;
 use anti_webui::core::tree::{NodeKind, with_doc};
 use minka_ipc::fake::until;
-use minka_ledger::Book;
 use serde_json::{Value, json};
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::time::{Duration, Instant};
 
 /// The stand-in's open accounts: an id, a name, a kind and a currency.
@@ -594,13 +592,6 @@ fn stand_in(refusing: Rc<Cell<bool>>) -> (AppState, Asked) {
     (state, asked)
 }
 
-const NONE: Modifiers = Modifiers {
-    shift: false,
-    ctrl: false,
-    alt: false,
-    logo: false,
-};
-const CTRL: Modifiers = Modifiers { ctrl: true, ..NONE };
 const SHIFT: Modifiers = Modifiers {
     shift: true,
     ..NONE
@@ -1476,41 +1467,18 @@ fn a_click_on_record_leaves_the_keys_with_the_window() {
 /// payment form, as of 5/12/2026.
 struct Booked {
     o: Open,
-    book: Rc<RefCell<Book>>,
-    _scratch: Scratch,
+    t: Throwaway,
 }
 
 impl Booked {
     fn new(name: &str) -> Booked {
-        let scratch = Scratch::new(name);
-        let file = scratch.0.join("book.db");
-        let mut book = Book::open(file.to_str().unwrap()).unwrap();
-        seed(&mut book).unwrap();
-        let book = Rc::new(RefCell::new(book));
-        let answering = book.clone();
-        let mut o = Open::built(1.0, WIDTH, HEIGHT, move || {
-            install();
-            let state = AppState::new(Some(named_book()), day(2026, 12, 5));
-            state.attach(Core::local(state.core, move |method, params| {
-                answering
-                    .borrow_mut()
-                    .call(method, params)
-                    .map_err(|e| json!({ "code": e.code, "message": e.message }))
-            }));
-            state.follow_book();
-            state.open(Panel::Entry);
-            (state, root(state))
-        });
-        o.ui.update();
-        Booked {
-            o,
-            book,
-            _scratch: scratch,
-        }
+        let t = Throwaway::seeded(name);
+        let o = Open::over_a_book(&t, HEIGHT, Panel::Entry);
+        Booked { o, t }
     }
 
     fn call(&self, method: &str, params: Value) -> Value {
-        self.book.borrow_mut().call(method, params).unwrap()
+        self.t.call(method, params)
     }
 
     /// An account of the seeded book, by its name.

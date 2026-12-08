@@ -79,7 +79,7 @@ mod model;
 #[cfg(test)]
 mod tests;
 
-use crate::frame::panel_box_headed;
+use crate::frame::{panel_box_headed, panel_head};
 use crate::kit::buttons;
 use crate::kit::chips::{chip_row, choice};
 use crate::kit::date::{Following, date_field};
@@ -352,22 +352,10 @@ fn scenario_name(state: AppState) -> Option<String> {
 /// is not here yet. The QML's "+ new" was its primary button while the book
 /// had no rule (:405), which needs the list; here it is outlined.
 pub fn recurring(state: AppState) -> Div {
-    panel_box_headed(
-        div()
-            .flex_none()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(FIELD_GAP)
-            .child(section_label(Panel::Rules.title()).flex_none())
-            .child(div().flex_1())
-            .child(
-                div().flex_none().child(
-                    buttons::outlined(state.keys, "+ new", || false)
-                        .on_click(move |_| state.new_recurring()),
-                ),
-            ),
-    )
+    panel_box_headed(panel_head(
+        Panel::Rules.title(),
+        buttons::outlined(state.keys, "+ new", || false).on_click(move |_| state.new_recurring()),
+    ))
     .flex_1()
     .min_h(0.0_f32)
 }

@@ -23,6 +23,7 @@ use crate::rail::BookPath;
 use crate::scenarios::WhatIf;
 use crate::series::Series;
 use crate::today::{AsOf, iso};
+use anti_webui::core::reactive::effect_with;
 use anti_webui::prelude::*;
 use anti_webui_md3e::components::{Snackbar, Snackbars, snackbars};
 use chrono::NaiveDate;
@@ -651,6 +652,28 @@ impl AppState {
         );
     }
 
+    /// While `panel` shows, `ask` asks the book for what it shows there: as
+    /// it shows, and again whenever the book is written to while it does.
+    /// Each time it shows from another panel, `opened` is done first. Call
+    /// it once, as the panel is built.
+    pub fn ask_while_shown(
+        self,
+        panel: Panel,
+        opened: impl Fn() + 'static,
+        ask: impl Fn() + 'static,
+    ) {
+        effect_with(move |before: Option<(bool, u64)>| {
+            let now = (self.panel.get() == panel, self.core.revision.get());
+            if now.0 && before.is_none_or(|(shown, _)| !shown) {
+                untrack(&opened);
+            }
+            if now.0 && before != Some(now) {
+                untrack(&ask);
+            }
+            now
+        });
+    }
+
     /// Asks the book now, and again whenever it was written to or the date
     /// has turned: when the QML asks (shell.qml:175-178, :197-202). Call
     /// it in the window's root, once the core is attached.
@@ -674,6 +697,16 @@ pub(crate) mod tests {
 
     /// Every call a stand-in core was asked, with its parameters.
     pub(crate) type Asked = Rc<RefCell<Vec<(String, Value)>>>;
+
+    /// What a stand-in was asked `method` with, each time, in order.
+    pub(crate) fn asked_for(asked: &Asked, method: &str) -> Vec<Value> {
+        asked
+            .borrow()
+            .iter()
+            .filter(|(asked, _)| asked == method)
+            .map(|(_, params)| params.clone())
+            .collect()
+    }
 
     /// What the core answers to `forecast.project` for a book with nothing
     /// coming, asked with `params`.

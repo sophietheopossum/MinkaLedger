@@ -7,18 +7,17 @@ use super::model::*;
 use super::*;
 use crate::core::tests::{Scratch, book as named_book, fake_program, holding, scratch};
 use crate::core::{Core, Failed};
-use crate::frame::tests::{Open, quads, runs, token};
+use crate::core::answered_by;
+use crate::frame::tests::{CTRL, NONE, Open, Throwaway, quads, runs, token};
 use crate::frame::{HEIGHT, WIDTH, root};
 use crate::kit::focus::has_the_keys;
 use crate::model::Scales;
 use crate::model::reply::{Scenario, SeriesRow};
 use crate::model::tests::scales as scales_of;
-use crate::shot::seed;
 use crate::state::tests::{Asked, heard_all, nothing_coming};
 use crate::state::{Destination, SeriesFrom};
 use crate::today::tests::day;
 use anti_webui::core::channel::pump;
-use anti_webui::core::event::Modifiers;
 use anti_webui::core::geometry::RectI;
 use anti_webui::core::tree::{NodeKind, with_doc};
 use minka_ipc::fake::until;
@@ -26,7 +25,6 @@ use minka_ledger::Book;
 use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
 
 fn scales() -> Scales {
     scales_of(&[("GBP", 2), ("JPY", 0)])
@@ -339,9 +337,7 @@ fn stand_in(lists: Lists, scratch: &Scratch) -> (AppState, Asked) {
             "forecast.project" => Ok(nothing_coming(&params)),
             "scenario.list" => Ok(lists.scenarios.borrow().clone()),
             "series.list" => Ok(lists.series.borrow().clone()),
-            "series.preview" => book
-                .call(method, params)
-                .map_err(|e| json!({ "code": e.code, "message": e.message })),
+            "series.preview" => answered_by(&mut book, method, params),
             "scenario.create" if params["name"] == "A cheaper flat" => Err(json!({
                 "code": "sql", "message": "UNIQUE constraint failed: scenario.name",
             })),
@@ -357,14 +353,6 @@ fn stand_in(lists: Lists, scratch: &Scratch) -> (AppState, Asked) {
     state.follow_book();
     (state, asked)
 }
-
-const NONE: Modifiers = Modifiers {
-    shift: false,
-    ctrl: false,
-    alt: false,
-    logo: false,
-};
-const CTRL: Modifiers = Modifiers { ctrl: true, ..NONE };
 
 /// The writes the panel and the form make.
 const WRITES: [&str; 5] = [
@@ -437,31 +425,8 @@ impl Shown {
 
     /// The "×" on the line of `anchor`, the one text that says that.
     fn x_of(&mut self, anchor: &str) -> RectI {
-        on_the_line_of(&mut self.o, anchor, "×")
+        self.o.on_the_line_of(anchor, "×")
     }
-
-    /// Lets the snackbars shown and waiting go, each after its time.
-    fn snackbars_go(&mut self) {
-        for _ in 0..6 {
-            self.o.ui.tick(Instant::now() + Duration::from_secs(5));
-            self.o.settled();
-        }
-    }
-}
-
-/// Where the text `text` is that is on the line of the one text `anchor`:
-/// their middles at one height, give or take a pixel or two.
-fn on_the_line_of(o: &mut Open, anchor: &str, text: &str) -> RectI {
-    let at = o.text(anchor);
-    let middle = |r: &RectI| r.y + r.height / 2;
-    let found: Vec<RectI> = o
-        .texts()
-        .into_iter()
-        .filter(|(said, r)| said == text && (middle(r) - middle(&at)).abs() <= 3)
-        .map(|(_, r)| r)
-        .collect();
-    assert_eq!(found.len(), 1, "{text:?} beside {anchor:?}: {found:?}");
-    found[0]
 }
 
 /// The track of the switch on the line of `anchor`: md3e's compact one,
@@ -513,9 +478,9 @@ fn the_panel_lists_each_scenario_with_its_changes_and_asks_for_the_series_as_it_
     let three = p.o.text("3 changes");
     assert_eq!(p.o.drawn_in(three), token(TEXT_FAINT));
     // "−" in red for a cancel, "+" in green for a payment added (:251-257).
-    let minus = on_the_line_of(&mut p.o, "Cheaper rent, in place of Rent", CANCELS);
+    let minus = p.o.on_the_line_of("Cheaper rent, in place of Rent", CANCELS);
     assert_eq!(p.o.drawn_in(minus), token(RED));
-    let plus = on_the_line_of(&mut p.o, "Gym", ADDS);
+    let plus = p.o.on_the_line_of("Gym", ADDS);
     assert_eq!(p.o.drawn_in(plus), token(OK_GREEN));
     // A × to each scenario and each change: two scenarios, three changes.
     assert_eq!(p.o.texts().iter().filter(|(t, _)| t == "×").count(), 5);
@@ -664,7 +629,7 @@ fn each_x_arms_first_one_at_a_time_and_a_click_elsewhere_disarms_it() {
     // scenario, and a snackbar says so.
     let x = p.x_of("Bike via savings");
     p.o.click(x);
-    let armed = on_the_line_of(&mut p.o, "Bike via savings", "take out?");
+    let armed = p.o.on_the_line_of("Bike via savings", "take out?");
     p.o.click(armed);
     assert_eq!(
         p.writes(),
@@ -675,7 +640,7 @@ fn each_x_arms_first_one_at_a_time_and_a_click_elsewhere_disarms_it() {
     );
     assert!(p.o.says("Bike via savings: taken out of “A cheaper flat”"));
     assert!(has_the_keys(state.keys), "the keys are the window's");
-    p.snackbars_go();
+    p.o.snackbars_go();
     // A scenario pressed twice: deleted, switched off and unchosen
     // (:101-113).
     assert_eq!(state.scenarios_on.get_untracked(), [2]);
@@ -683,7 +648,7 @@ fn each_x_arms_first_one_at_a_time_and_a_click_elsewhere_disarms_it() {
     assert_eq!(w.chosen.get_untracked(), Some(2));
     let x = p.x_of("Join a gym");
     p.o.click(x);
-    let armed = on_the_line_of(&mut p.o, "Join a gym", "delete?");
+    let armed = p.o.on_the_line_of("Join a gym", "delete?");
     p.o.click(armed);
     assert_eq!(
         p.writes()[1],
@@ -761,7 +726,7 @@ fn a_changes_x_shows_under_the_pointer_with_the_keys_or_armed_and_otherwise_hide
     assert_eq!(w.armed.get_untracked(), Some(Armed::Change(11)));
     state.keys.focus();
     p.o.point_away();
-    let armed = on_the_line_of(&mut p.o, "Gym", "take out?");
+    let armed = p.o.on_the_line_of("Gym", "take out?");
     assert!(drawn(&mut p.o, armed));
     p.click("Join a gym");
     assert_eq!(w.armed.get_untracked(), None);
@@ -799,12 +764,12 @@ fn each_change_line_is_as_high_as_its_text_and_its_x_takes_no_room() {
     // Two lines of one kind, one under the other: as far apart as the
     // tallest text in a line and the gap between lines (:217).
     let line_h = ["+", "Gym", "-30.00"]
-        .map(|text| on_the_line_of(&mut p.o, "Gym", text).height)
+        .map(|text| p.o.on_the_line_of("Gym", text).height)
         .into_iter()
         .max()
         .unwrap();
-    let gym = on_the_line_of(&mut p.o, "Gym", ADDS);
-    let bike = on_the_line_of(&mut p.o, "Bike via savings", ADDS);
+    let gym = p.o.on_the_line_of("Gym", ADDS);
+    let bike = p.o.on_the_line_of("Bike via savings", ADDS);
     assert_eq!(bike.y - gym.y, line_h + ROW_LINES_GAP as i32);
     // md3e's compact button, 28 high (anti-webui-md3e's
     // components/button.rs), is higher than the line: it is over it.
@@ -868,9 +833,9 @@ fn a_replacement_is_named_by_its_own_description_and_a_cancel_by_what_it_cancels
     // "−" in red, its own description, the payment it replaces and its own
     // amount.
     let replacing = "Cheaper rent, in place of Rent";
-    let minus = on_the_line_of(&mut p.o, replacing, CANCELS);
+    let minus = p.o.on_the_line_of(replacing, CANCELS);
     assert_eq!(p.o.drawn_in(minus), token(RED));
-    on_the_line_of(&mut p.o, replacing, "-700.00");
+    p.o.on_the_line_of(replacing, "-700.00");
     // A cancel says what it cancels, with no amount; a payment added, its
     // description.
     let cancel = p.o.text("cancels Yen savings");
@@ -883,12 +848,12 @@ fn a_replacement_is_named_by_its_own_description_and_a_cancel_by_what_it_cancels
             .collect();
     on_its_line.sort();
     assert_eq!(on_its_line, ["cancels Yen savings", CANCELS]);
-    on_the_line_of(&mut p.o, "Gym", ADDS);
+    p.o.on_the_line_of("Gym", ADDS);
     // Taken out: the replacement by its description, the cancel by what
     // its line says.
     let x = p.x_of(replacing);
     p.o.click(x);
-    let armed = on_the_line_of(&mut p.o, replacing, "take out?");
+    let armed = p.o.on_the_line_of(replacing, "take out?");
     p.o.click(armed);
     assert_eq!(
         p.writes()[0],
@@ -898,10 +863,10 @@ fn a_replacement_is_named_by_its_own_description_and_a_cancel_by_what_it_cancels
         )
     );
     assert!(p.o.says("Cheaper rent: taken out of “A cheaper flat”"));
-    p.snackbars_go();
+    p.o.snackbars_go();
     let x = p.x_of("cancels Yen savings");
     p.o.click(x);
-    let armed = on_the_line_of(&mut p.o, "cancels Yen savings", "take out?");
+    let armed = p.o.on_the_line_of("cancels Yen savings", "take out?");
     p.o.click(armed);
     assert_eq!(
         p.writes()[1],
@@ -1183,9 +1148,9 @@ fn two_quick_presses_make_one_write() {
     assert_eq!(made(&scratch, "series.create"), 1);
     // A × pressed twice, then twice again.
     given_by_hand(&mut o);
-    let x = on_the_line_of(&mut o, "Gym", "×");
+    let x = o.on_the_line_of("Gym", "×");
     o.click(x);
-    let armed = on_the_line_of(&mut o, "Gym", "take out?");
+    let armed = o.on_the_line_of("Gym", "take out?");
     o.click(armed);
     o.click(armed);
     o.click(armed);
@@ -1200,9 +1165,9 @@ fn when_the_core_stops_mid_write_the_note_says_to_check() {
     let scratch = scratch("scenarios-stopped");
     let mut o = over_the_fake(holding(&scratch, "scenario.delete"));
     let (state, w) = (o.state, o.state.what_if);
-    let x = on_the_line_of(&mut o, "Join a gym", "×");
+    let x = o.on_the_line_of("Join a gym", "×");
     o.click(x);
-    let armed = on_the_line_of(&mut o, "Join a gym", "delete?");
+    let armed = o.on_the_line_of("Join a gym", "delete?");
     o.click(armed);
     assert!(w.saving.get_untracked());
     state.request("die", json!({}), |_| {});
@@ -1227,41 +1192,18 @@ fn when_the_core_stops_mid_write_the_note_says_to_check() {
 /// scenarios, as of 5/12/2026.
 struct Booked {
     o: Open,
-    book: Rc<RefCell<Book>>,
-    _scratch: Scratch,
+    t: Throwaway,
 }
 
 impl Booked {
     fn new(name: &str) -> Booked {
-        let scratch = scratch(name);
-        let file = scratch.0.join("book.db");
-        let mut book = Book::open(file.to_str().unwrap()).unwrap();
-        seed(&mut book).unwrap();
-        let book = Rc::new(RefCell::new(book));
-        let answering = book.clone();
-        let mut o = Open::built(1.0, WIDTH, HEIGHT, move || {
-            install();
-            let state = AppState::new(Some(named_book()), day(2026, 12, 5));
-            state.attach(Core::local(state.core, move |method, params| {
-                answering
-                    .borrow_mut()
-                    .call(method, params)
-                    .map_err(|e| json!({ "code": e.code, "message": e.message }))
-            }));
-            state.follow_book();
-            state.open(Panel::Scenarios);
-            (state, root(state))
-        });
-        o.sync();
-        Booked {
-            o,
-            book,
-            _scratch: scratch,
-        }
+        let t = Throwaway::seeded(name);
+        let o = Open::over_a_book(&t, HEIGHT, Panel::Scenarios);
+        Booked { o, t }
     }
 
     fn call(&self, method: &str, params: Value) -> Value {
-        self.book.borrow_mut().call(method, params).unwrap()
+        self.t.call(method, params)
     }
 
     fn id(&self, name: &str) -> i64 {
@@ -1310,9 +1252,9 @@ impl Booked {
 
     /// Arms the × on the line of `anchor` and presses it again.
     fn twice(&mut self, anchor: &str, armed: &str) {
-        let x = on_the_line_of(&mut self.o, anchor, "×");
+        let x = self.o.on_the_line_of(anchor, "×");
         self.o.click(x);
-        let armed = on_the_line_of(&mut self.o, anchor, armed);
+        let armed = self.o.on_the_line_of(anchor, armed);
         self.o.click(armed);
     }
 }

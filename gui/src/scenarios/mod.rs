@@ -86,7 +86,6 @@ use crate::kit::messages::{
 use crate::model::reply;
 use crate::state::{AppState, Hypothetical, Panel};
 use crate::theme::*;
-use anti_webui::core::reactive::effect_with;
 use anti_webui::prelude::*;
 use anti_webui_md3e::components::{
     SwitchStyle, TextFieldStyle, outlined_text_field, styled_switch,
@@ -255,22 +254,17 @@ pub fn panel(state: AppState) -> Div {
 /// is written to while it shows (`reload`, :44-52).
 fn reload(state: AppState) {
     let w = state.what_if;
-    effect_with(move |before: Option<(bool, u64)>| {
-        let now = (
-            state.panel.get() == Panel::Scenarios,
-            state.core.revision.get(),
-        );
-        if now.0 && before != Some(now) {
-            untrack(|| {
-                state.request(reply::SERIES, json!({}), move |answer| {
-                    if let Ok(answer) = answer {
-                        w.series.set(Some(answer));
-                    }
-                });
+    state.ask_while_shown(
+        Panel::Scenarios,
+        || {},
+        move || {
+            state.request(reply::SERIES, json!({}), move |answer| {
+                if let Ok(answer) = answer {
+                    w.series.set(Some(answer));
+                }
             });
-        }
-        now
-    });
+        },
+    );
 }
 
 /// The head (:141-164): SCENARIOS, what a scenario does, and "+ scenario",

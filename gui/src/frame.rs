@@ -426,6 +426,20 @@ pub(crate) fn panel_box_headed(head: impl IntoView) -> Div {
         .child(head)
 }
 
+/// A panel's head as most are: its title, and at its far end `button`, the
+/// one that leaves the panel or adds to it.
+pub(crate) fn panel_head(title: impl IntoTextSource, button: Div) -> Div {
+    div()
+        .flex_none()
+        .flex()
+        .flex_row()
+        .items_center()
+        .whitespace_nowrap()
+        .child(section_label(title).flex_none())
+        .child(div().flex_1())
+        .child(div().flex_none().child(button))
+}
+
 /// The same, as high as the room under the header.
 fn boxed(title: &'static str) -> Div {
     panel_box(title).flex_1().min_h(0.0_f32)
@@ -523,7 +537,9 @@ fn refusal() -> Div {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::core::tests::{CANNOT_OPEN, STARTED, Scratch, book, fake_program};
+    use crate::core::answered_by;
+    use crate::core::tests::{CANNOT_OPEN, STARTED, Scratch, book, fake_program, scratch};
+    use crate::shot::seed;
     use crate::state::tests::{FIRST, answered, over_a_stand_in};
     use crate::today::tests::{Hand, day};
     use anti_webui::app::headless::{filled, first_frame, spread};
@@ -537,6 +553,7 @@ pub(crate) mod tests {
     use anti_webui::core::tree::{NodeKind, with_doc};
     use minka_ipc::child::News;
     use minka_ipc::fake::until;
+    use minka_ledger::Book;
     use std::cell::{Cell, RefCell};
     use std::path::Path;
     use std::time::{Duration, Instant};
@@ -803,6 +820,78 @@ pub(crate) mod tests {
             inside[0]
         }
 
+        /// The size, in physical pixels, the text at `rect` is drawn at, in
+        /// a settled frame.
+        pub(crate) fn sized(&mut self, rect: RectI) -> f32 {
+            let scene = self.settled();
+            let sizes: Vec<f32> = runs_in(&scene, rect).into_iter().map(|run| run.size).collect();
+            assert!(!sizes.is_empty(), "nothing is drawn in {rect:?}");
+            assert!(sizes.iter().all(|size| *size == sizes[0]), "{sizes:?}");
+            sizes[0]
+        }
+
+        /// Where the text that says `line` is in a panel, under the header,
+        /// whose error line may say it too: the lowest that says it.
+        pub(crate) fn in_the_panel(&mut self, line: &str) -> RectI {
+            self.texts()
+                .into_iter()
+                .filter(|(text, _)| text == line)
+                .map(|(_, rect)| rect)
+                .max_by_key(|rect| rect.y)
+                .unwrap_or_else(|| panic!("{line:?} does not show"))
+        }
+
+        /// Where the one text `text` is that is on the line of the one text
+        /// `anchor`: their middles at one height, give or take a few pixels.
+        pub(crate) fn on_the_line_of(&mut self, anchor: &str, text: &str) -> RectI {
+            let at = self.text(anchor);
+            let middle = |r: &RectI| r.y + r.height / 2;
+            let found: Vec<RectI> = self
+                .texts()
+                .into_iter()
+                .filter(|(said, r)| said == text && (middle(r) - middle(&at)).abs() <= 4)
+                .map(|(_, r)| r)
+                .collect();
+            assert_eq!(found.len(), 1, "{text:?} beside {anchor:?}: {found:?}");
+            found[0]
+        }
+
+        /// Clicks the text `text` on the line of the text `anchor`, as a
+        /// row's own button is clicked.
+        pub(crate) fn click_beside(&mut self, anchor: &str, text: &str) {
+            let at = self.on_the_line_of(anchor, text);
+            self.click(at);
+            self.sync();
+        }
+
+        /// Lets the snackbars shown and waiting go, each after its time:
+        /// they show one at a time.
+        pub(crate) fn snackbars_go(&mut self) {
+            for _ in 0..8 {
+                self.ui.tick(Instant::now() + Duration::from_secs(5));
+                self.settled();
+            }
+        }
+
+        /// The window at scale 1, `height` high, over the throwaway book
+        /// `t`, read in this process (`core::answered_by`), as of
+        /// 5/12/2026, showing `panel`.
+        pub(crate) fn over_a_book(t: &Throwaway, height: i32, panel: Panel) -> Open {
+            let answering = t.book.clone();
+            let mut o = Open::built(1.0, WIDTH, height, move || {
+                install();
+                let state = AppState::new(Some(book()), day(2026, 12, 5));
+                state.attach(Core::local(state.core, move |method, params| {
+                    answered_by(&mut answering.borrow_mut(), method, params)
+                }));
+                state.follow_book();
+                state.open(panel);
+                (state, root(state))
+            });
+            o.sync();
+            o
+        }
+
         fn logical(&self, physical: i32) -> f64 {
             physical as f64 / self.scale
         }
@@ -850,6 +939,42 @@ pub(crate) mod tests {
     /// A token's colour as a frame draws it.
     pub(crate) fn token(hex: u32) -> Color {
         color(hex).snapped()
+    }
+
+    /// A key pressed alone, and with Ctrl held.
+    pub(crate) const NONE: Modifiers = Modifiers {
+        shift: false,
+        ctrl: false,
+        alt: false,
+        logo: false,
+    };
+    pub(crate) const CTRL: Modifiers = Modifiers { ctrl: true, ..NONE };
+
+    /// A throwaway book, seeded as the pictures' is (`shot::seed`), in a
+    /// directory of its own, which goes with it: the one kind of book a
+    /// test writes to.
+    pub(crate) struct Throwaway {
+        pub(crate) book: Rc<RefCell<Book>>,
+        pub(crate) dir: Scratch,
+    }
+
+    impl Throwaway {
+        /// The book, in a directory named after `name`.
+        pub(crate) fn seeded(name: &str) -> Throwaway {
+            let dir = scratch(name);
+            let mut book = Book::open(dir.0.join("book.db").to_str().unwrap()).unwrap();
+            seed(&mut book).unwrap();
+            Throwaway {
+                book: Rc::new(RefCell::new(book)),
+                dir,
+            }
+        }
+
+        /// What the book answers to `method`, asked behind the window's
+        /// back.
+        pub(crate) fn call(&self, method: &str, params: serde_json::Value) -> serde_json::Value {
+            self.book.borrow_mut().call(method, params).unwrap()
+        }
     }
 
     #[test]

@@ -355,7 +355,8 @@ impl Core {
 
     /// A core that is `answers`, in this process: each call is answered
     /// before it returns. For a picture, which draws once and so fetches
-    /// what it shows first, and for a test.
+    /// what it shows first, and for a test. A book read here answers
+    /// through [`answered_by`].
     pub fn local(
         status: Status,
         answers: impl FnMut(&str, Value) -> Result<Value, Value> + 'static,
@@ -437,6 +438,19 @@ impl Core {
             Backend::Nothing => settle(Answer::NotSent),
         }
     }
+}
+
+/// What `book` answers to `method`, read in this process, as a core that is
+/// local hands it on ([`Core::local`]): its result, or its refusal as the
+/// core's stdio writes one, its code and its message. A picture's book is
+/// its core so (`shot`), and a test's throwaway book.
+pub fn answered_by(
+    book: &mut minka_ledger::Book,
+    method: &str,
+    params: Value,
+) -> Result<Value, Value> {
+    book.call(method, params)
+        .map_err(|e| serde_json::json!({ "code": e.code, "message": e.message }))
 }
 
 #[cfg(test)]

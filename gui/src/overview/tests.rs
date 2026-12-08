@@ -6,7 +6,7 @@
 //! has not come or does not read.
 
 use super::*;
-use crate::core::Core;
+use crate::core::{Core, answered_by};
 use crate::core::tests::{Scratch, book as named_book};
 use crate::frame::tests::{Open, quads, runs};
 use crate::frame::{self, HEIGHT, WIDTH};
@@ -49,12 +49,8 @@ pub(crate) fn seeded(name: &str, scale: f64) -> Seeded {
         install();
         let state = AppState::new(Some(named_book()), day(2026, 12, 5));
         state.attach(Core::local(state.core, move |method, params| {
-            answering
-                .borrow_mut()
-                .as_mut()
-                .expect("the book")
-                .call(method, params)
-                .map_err(|e| json!({ "code": e.code, "message": e.message }))
+            let mut book = answering.borrow_mut();
+            answered_by(book.as_mut().expect("the book"), method, params)
         }));
         state.follow_book();
         (state, frame::root(state))
@@ -440,12 +436,8 @@ fn escape_chooses_none_unless_a_shown_field_is_typed_in_or_another_panel_shows()
         install();
         let state = AppState::new(Some(named_book()), day(2026, 12, 5));
         state.attach(Core::local(state.core, move |method, params| {
-            answering
-                .borrow_mut()
-                .as_mut()
-                .expect("the book")
-                .call(method, params)
-                .map_err(|e| json!({ "code": e.code, "message": e.message }))
+            let mut book = answering.borrow_mut();
+            answered_by(book.as_mut().expect("the book"), method, params)
         }));
         state.follow_book();
         let shows = signal(true);

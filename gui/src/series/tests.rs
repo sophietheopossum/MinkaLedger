@@ -6,9 +6,9 @@
 
 use super::model::*;
 use super::*;
-use crate::core::Core;
 use crate::core::tests::{Scratch, book as named_book, holding, scratch};
-use crate::frame::tests::{Open, token};
+use crate::core::{Core, answered_by};
+use crate::frame::tests::{CTRL, NONE, Open, Throwaway, token};
 use crate::frame::{HEIGHT, WIDTH, root};
 use crate::kit::focus::{give_the_keys, has_the_keys};
 use crate::kit::money::COMMA;
@@ -17,17 +17,14 @@ use crate::model::Scales;
 use crate::model::reply;
 use crate::model::rule::{YEARLY_LEAP_DAY, monthly_on};
 use crate::model::tests::scales as scales_of;
-use crate::shot::seed;
 use crate::state::tests::{Asked, heard_all, nothing_coming};
 use crate::state::{Destination, Hypothetical};
 use crate::today::tests::day;
 use anti_webui::core::channel::pump;
-use anti_webui::core::event::Modifiers;
 use anti_webui::core::geometry::RectI;
 use minka_ipc::fake::until;
 use minka_ledger::Book;
 use serde_json::{Value, json};
-use std::cell::RefCell;
 use std::time::{Duration, Instant};
 
 /// The stand-in's open accounts: an id, a name, a kind and a currency.
@@ -881,9 +878,7 @@ fn stand_in(refusing: Rc<Cell<bool>>, scratch: &Scratch) -> (AppState, Asked) {
             "txn.descriptions" => Ok(json!([
                 { "description": "Rent", "count": 3, "last_on": "2026-12-01" },
             ])),
-            "series.preview" => book
-                .call(method, params)
-                .map_err(|e| json!({ "code": e.code, "message": e.message })),
+            "series.preview" => answered_by(&mut book, method, params),
             "series.create" | "series.create_chain" if refusing.get() => Err(json!({
                 "code": "no_such_account",
                 "message": "no such account: 3",
@@ -896,14 +891,6 @@ fn stand_in(refusing: Rc<Cell<bool>>, scratch: &Scratch) -> (AppState, Asked) {
     state.follow_book();
     (state, asked)
 }
-
-const NONE: Modifiers = Modifiers {
-    shift: false,
-    ctrl: false,
-    alt: false,
-    logo: false,
-};
-const CTRL: Modifiers = Modifiers { ctrl: true, ..NONE };
 
 /// The window over the stand-in, showing `panel`.
 struct Form {
@@ -1010,15 +997,6 @@ impl Form {
 
     fn click(&mut self, label: &str) {
         self.o.click_on(label);
-    }
-
-    /// Lets the snackbars shown and waiting go, each after its time: they
-    /// show one at a time.
-    fn snackbars_go(&mut self) {
-        for _ in 0..4 {
-            self.o.ui.tick(Instant::now() + Duration::from_secs(5));
-            self.o.settled();
-        }
     }
 
     /// The form as it first opens as of `today`: nothing typed or chosen,
@@ -1229,7 +1207,7 @@ fn a_chain_an_end_and_a_hypothetical_payment_send_what_the_qml_sent() {
 
     // A hypothetical payment, from a scenario: headed so, in purple, and
     // made in that scenario.
-    f.snackbars_go();
+    f.o.snackbars_go();
     f.o.state.new_hypothetical(Hypothetical {
         scenario_id: 9,
         name: "Cheaper flat".into(),
@@ -1718,41 +1696,18 @@ fn when_the_core_stops_mid_write_the_series_stays_and_the_form_says_to_check() {
 /// recurring tab, as of 5/12/2026.
 struct Booked {
     o: Open,
-    book: Rc<RefCell<Book>>,
-    _scratch: Scratch,
+    t: Throwaway,
 }
 
 impl Booked {
     fn new(name: &str) -> Booked {
-        let scratch = scratch(name);
-        let file = scratch.0.join("book.db");
-        let mut book = Book::open(file.to_str().unwrap()).unwrap();
-        seed(&mut book).unwrap();
-        let book = Rc::new(RefCell::new(book));
-        let answering = book.clone();
-        let mut o = Open::built(1.0, WIDTH, HEIGHT, move || {
-            install();
-            let state = AppState::new(Some(named_book()), today());
-            state.attach(Core::local(state.core, move |method, params| {
-                answering
-                    .borrow_mut()
-                    .call(method, params)
-                    .map_err(|e| json!({ "code": e.code, "message": e.message }))
-            }));
-            state.follow_book();
-            state.open(Panel::Rules);
-            (state, root(state))
-        });
-        o.ui.update();
-        Booked {
-            o,
-            book,
-            _scratch: scratch,
-        }
+        let t = Throwaway::seeded(name);
+        let o = Open::over_a_book(&t, HEIGHT, Panel::Rules);
+        Booked { o, t }
     }
 
     fn call(&self, method: &str, params: Value) -> Value {
-        self.book.borrow_mut().call(method, params).unwrap()
+        self.t.call(method, params)
     }
 
     fn id(&self, name: &str) -> i64 {

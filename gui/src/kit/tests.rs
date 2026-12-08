@@ -26,7 +26,6 @@ use anti_webui::prelude::*;
 use anti_webui_md3e::components::{ButtonStyle, TextFieldStyle, styled_button};
 use chrono::NaiveDate;
 use minka_ledger::Book;
-use serde_json::json;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -1557,12 +1556,8 @@ fn the_kits_page_shows_each_input_in_its_states() {
         install();
         let state = AppState::new(Some(named_book()), day(2026, 12, 5));
         state.attach(Core::local(state.core, move |method, params| {
-            answering
-                .borrow_mut()
-                .as_mut()
-                .expect("the book")
-                .call(method, params)
-                .map_err(|e| json!({ "code": e.code, "message": e.message }))
+            let mut book = answering.borrow_mut();
+            crate::core::answered_by(book.as_mut().expect("the book"), method, params)
         }));
         state.follow_book();
         let made = Refs::new();
