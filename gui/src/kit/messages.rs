@@ -46,6 +46,9 @@ pub enum Tone {
     /// What is missing before a form can go ahead: `warnAmber`
     /// (EntryForm.qml:556-589).
     Hint,
+    /// What is under way, such as [`READING`]: `text`
+    /// (modules/AnalysisPanel.qml:345-351).
+    Plain,
 }
 
 impl Tone {
@@ -54,6 +57,7 @@ impl Tone {
             Tone::Error => WARN_AMBER,
             Tone::Done => OK_GREEN,
             Tone::Hint => WARN_AMBER,
+            Tone::Plain => TEXT,
         }
     }
 }
@@ -86,6 +90,25 @@ impl Said {
             tone: Tone::Hint,
         }
     }
+
+    pub fn plain(text: impl Into<String>) -> Said {
+        Said {
+            text: text.into(),
+            tone: Tone::Plain,
+        }
+    }
+}
+
+/// What a panel says while the book is asked what it shows
+/// (modules/AnalysisPanel.qml:51, modules/DangerZone.qml:122).
+pub const READING: &str = "reading the book…";
+
+/// `count` of a thing, in its one form or its many: "1 transactions" on a
+/// screen whose only job is to be read carefully is the kind of sloppiness
+/// that makes a reader stop trusting the rest of it
+/// (modules/DangerZone.qml:62-66).
+pub fn n(count: i64, one: &str, many: &str) -> String {
+    format!("{count} {}", if count == 1 { one } else { many })
 }
 
 /// Why a reply did not read, if it did not: not come yet, or read, is

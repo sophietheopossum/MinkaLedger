@@ -5,12 +5,21 @@
 //! (PushButton.qml:19-23); the rest are md3e's outlined button, and not its
 //! text button, whose label is `red`, which marks what is chosen.
 //!
+//! A button for what cannot be taken back, emptying the book, and the way
+//! to it, are md3e's filled and text buttons in the scheme's error colours,
+//! `warnAmber` (the fork's `ButtonStyle::error`): a warning is amber in her
+//! scheme, and red marks what is chosen ([`warning`], [`warning_link`]). A
+//! row's own buttons, the account manager's, are md3e's tonal buttons, and
+//! one that opens something under its row is a tonal toggle, `red` with
+//! `ground` on it while what it opens is open ([`tonal`], [`toggle`]), as
+//! the kit's button pressed twice is (`arm`).
+//!
 //! Each gives the keys back to the window when it is turned off while it
 //! has them ([`back_to_the_window`]).
 
 use super::focus::{back_to_the_window, within};
 use anti_webui::prelude::*;
-use anti_webui_md3e::components::{ButtonSize, ButtonStyle, styled_button};
+use anti_webui_md3e::components::{ButtonSize, ButtonStyle, styled_button, styled_toggle_button};
 
 /// The button a form is for, off while `off` says so. `keys` is the
 /// window's box (`AppState::keys`).
@@ -55,6 +64,17 @@ pub fn create_label(creating: bool) -> &'static str {
     if creating { "Creating…" } else { "Create" }
 }
 
+/// What a button that saves says while its write is in flight
+/// (modules/CurrencyPanel.qml:211).
+pub const SAVING: &str = "Saving…";
+
+/// What Save says, and while its write is in flight, where the QML's
+/// account editors said "save" and "…" (modules/AccountAdmin.qml:345,
+/// :390).
+pub fn save_label(saving: bool) -> &'static str {
+    if saving { SAVING } else { "Save" }
+}
+
 /// Any other button of a form, off while `off` says so.
 pub fn outlined(
     keys: NodeRef,
@@ -62,6 +82,43 @@ pub fn outlined(
     off: impl Fn() -> bool + 'static,
 ) -> Div {
     small(keys, label, ButtonStyle::outlined(), off)
+}
+
+/// The button for what cannot be taken back, filled `warnAmber` with
+/// `ground` on it, off while `off` says so: "Empty the book" (Sophie's pick,
+/// 8/12/2026).
+pub fn warning(keys: NodeRef, label: impl IntoTextSource, off: impl Fn() -> bool + 'static) -> Div {
+    small(keys, label, ButtonStyle::filled().error(), off)
+}
+
+/// The way to such a button, its label in `warnAmber` on nothing: "empty
+/// this book…", which only opens a panel.
+pub fn warning_link(keys: NodeRef, label: impl IntoTextSource) -> Div {
+    small(keys, label, ButtonStyle::text().error(), || false)
+}
+
+/// A row's own button, `line` with `text` on it, off while `off` says so.
+pub fn tonal(keys: NodeRef, label: impl IntoTextSource, off: impl Fn() -> bool + 'static) -> Div {
+    small(keys, label, ButtonStyle::tonal(), off)
+}
+
+/// A row's button that opens something under the row, and closes it again:
+/// md3e's tonal toggle, `red` with `ground` on it while `open` says it is
+/// open, as what is on is. A click flips `open`. Off while `off` says so.
+pub fn toggle(
+    keys: NodeRef,
+    label: impl IntoTextSource,
+    open: impl Into<Binding<bool>>,
+    off: impl Fn() -> bool + 'static,
+) -> Div {
+    styled_toggle_button(
+        label,
+        open,
+        ButtonStyle::tonal()
+            .size(ButtonSize::ExtraSmall)
+            .disabled_when(off),
+    )
+    .on_focus_change(back_to_the_window(keys))
 }
 
 fn small(
