@@ -13,7 +13,11 @@
 //!
 //! "+ account", at the right of ACCOUNTS' name, shows the new account form
 //! under it, or hides it (`new_account`, shell.qml:558-563, :572-705): the
-//! list of accounts is shorter while it shows.
+//! list of accounts is shorter while it shows. "edit", beside it, opens the
+//! account manager across the window and hides the form, keeping what is
+//! typed in it (`manager`, shell.qml:564-569). It is md3e's outlined
+//! button, as "+ account" is: the QML's was its primary button only while
+//! the accounts were edited (:566), and the manager has its own Done.
 //!
 //! A right-click on an account opens a menu at the pointer with its
 //! balance three ways, each the text it copies (`copyMenuForms`,
@@ -25,6 +29,8 @@
 //! through to the account under it (shell.qml:1133-1142).
 
 use super::{ACCOUNTS_W, Read, Shown, boxed, fault, faults, list, listed, new_account};
+use crate::kit::buttons;
+use crate::manager;
 use crate::model::lines::copy_forms;
 use crate::model::reply::Balance;
 use crate::state::AppState;
@@ -67,7 +73,13 @@ pub(super) fn accounts(state: AppState, read: Read, shown: Shown) -> Div {
                 .child(copy_menu(state, shown, copying, at))
                 // What takes the room between (shell.qml:557).
                 .child(div().flex_1())
-                .child(new_account::add_button(state)),
+                .child(new_account::add_button(state))
+                .child(
+                    div().flex_none().ml(ROW_SPACING).child(
+                        buttons::outlined(state.keys, "edit", || false)
+                            .on_click(move |_| manager::edit(state)),
+                    ),
+                ),
         )
         .child(new_account::form(state, read, shown))
         .child(faults(move || {

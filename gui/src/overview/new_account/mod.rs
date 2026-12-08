@@ -46,7 +46,7 @@
 //! Sizes are logical pixels, and one that is the QML's has its line in
 //! shell.qml.
 
-mod model;
+pub(crate) mod model;
 #[cfg(test)]
 mod tests;
 
@@ -160,9 +160,15 @@ fn show(state: AppState, on: bool) {
     }
 }
 
+/// Hides the form, keeping what is typed: "edit" in ACCOUNTS does, as it
+/// opens the account manager (shell.qml:567-568).
+pub fn hide(state: AppState) {
+    show(state, false);
+}
+
 /// "+ account", at the right of ACCOUNTS' name: shows the form, or hides it
 /// when it shows; off while an account is being made (shell.qml:558-563).
-/// The QML's "edit" beside it comes with the accounts' editor, after it.
+/// "edit" is beside it (`manager::edit`).
 pub fn add_button(state: AppState) -> Div {
     let a = state.account;
     div().flex_none().child(

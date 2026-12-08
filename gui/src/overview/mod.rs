@@ -17,8 +17,8 @@
 //! occurrence in its editor, a card between the chart and UPCOMING
 //! ([`occurrence`], shell.qml:1014-1021, :1068-1076), and while it is open
 //! the chart is never shorter than [`CHART_LEAST_H`]: UPCOMING gives way.
-//! The QML's "edit" in ACCOUNTS comes with the accounts' editor
-//! (shell.qml:564-569).
+//! "edit" in ACCOUNTS opens the account manager across the window
+//! (`manager`, shell.qml:564-569).
 //!
 //! Every figure, colour and order shown is the model's (`crate::model`),
 //! worked out from the core's replies, each read on its own ([`Read`]). A
@@ -83,8 +83,8 @@ pub const CHART_LEAST_H: f32 =
 pub type Answer<T> = Option<Result<T, Unreadable>>;
 
 /// The five replies the overview shows, each read from what the core
-/// answered on its own. The sixth, `account.list`, is the accounts'
-/// editor's (shell.qml:707-710).
+/// answered on its own. The sixth, `account.list`, is the account
+/// manager's (`manager`, shell.qml:707-710).
 #[derive(Clone, Copy)]
 pub struct Read {
     pub balances: Memo<Answer<Vec<Balance>>>,
