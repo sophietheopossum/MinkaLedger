@@ -174,7 +174,39 @@ that variable is unset), never from the book --db, MINKA_LEDGER_DB or
                     scenario-hypothetical: the window on the form for a
                     new recurring payment, opened for a scenario;
                     scenario-refused: the same as scenario-new with a
-                    name the ledger core refused
+                    name the ledger core refused;
+                    accounts: the window over the same book with two
+                    accounts more and one hidden, on the account manager;
+                    accounts-rename: the same with a new name the ledger
+                    core refused;
+                    accounts-owed: the same with the card's opening
+                    balance open;
+                    accounts-overdrawn: the same with the opening balance
+                    of an account opened overdrawn open;
+                    accounts-delete: the same with a delete armed;
+                    accounts-refused: the same with a delete the ledger
+                    core refused;
+                    emptying-typed: the window over the same book on
+                    emptying the book, DELETE typed;
+                    emptying-done: the same once the book is emptied, as
+                    that is set by hand. Emptying the book as it opens is
+                    seeded with --panel empty-book;
+                    currencies-known: the window over the same book on
+                    its currencies, a code the ISO table knows typed;
+                    currencies-unknown: the same with a code it does not
+                    know, named and given its decimal places;
+                    currencies-existing: the same with a code the book
+                    has;
+                    currencies-added: the same once a currency is added;
+                    currencies-refused: the same with a removal the
+                    ledger core refused. The currencies as they open are
+                    seeded with --panel currencies;
+                    brief-usual: the window over the same book with more
+                    months of payments, on the brief, two accounts moved
+                    against their usual month;
+                    brief-reading: the same book's brief while it is
+                    asked for, as that is set by hand. The brief of the
+                    same book is seeded with --panel brief
   <file.png>        where the picture goes. Its name has to end in .png. A
                     PNG file of that name is replaced; any other file of
                     that name is left as it is, and no picture is written
@@ -186,10 +218,14 @@ that variable is unset), never from the book --db, MINKA_LEDGER_DB or
                     the account and occurrence views, which show the
                     overview, nor the series views, which show the form
                     for a new recurring payment, nor the scenario views,
-                    which show the scenarios. The names:
+                    which show the scenarios, nor the accounts and
+                    emptying views, which show the account manager and
+                    emptying the book, nor the currencies and brief
+                    views, which show those. The names:
                     @PANELS@
   --book <file>     for empty, seeded, the kit's, the payment, the account,
-                    the occurrence, the series and the scenario views: make
+                    the occurrence, the series, the scenario, the accounts,
+                    the emptying, the currencies and the brief views: make
                     the picture's book here and keep it, to open the window
                     on afterwards with --db. The file has to be inside
                     $XDG_CACHE_HOME/minka-ledger, once the links in its
@@ -444,6 +480,14 @@ pub fn parse(args: &[OsString]) -> Result<Request, String> {
         ))
     } else if view.what_if().is_some() {
         Some(("the window as it opens", "the scenarios"))
+    } else if view.admin().is_some() {
+        Some(("the window as it opens", "the account manager"))
+    } else if view.wipe().is_some() {
+        Some(("the window as it opens", "emptying the book"))
+    } else if view.codes().is_some() {
+        Some(("the window as it opens", "the currencies"))
+    } else if view.briefed().is_some() {
+        Some(("the window as it opens", "the brief"))
     } else {
         None
     };
@@ -936,6 +980,20 @@ mod tests {
             let why = parsed(list).unwrap_err();
             assert!(why.ends_with("is of the scenarios"), "{list:?}: {why}");
         }
+        // The account manager's and emptying the book's, on those.
+        for (list, drawn) in [
+            (&["--shot", "accounts", "a.png", "--panel", "accounts"][..], "the account manager"),
+            (&["--shot", "accounts-owed", "a.png", "--select", "Current"][..], "the account manager"),
+            (&["--shot", "emptying-typed", "a.png", "--panel", "empty-book"][..], "emptying the book"),
+            (&["--shot", "emptying-done", "a.png", "--pointer", "1,1"][..], "emptying the book"),
+            (&["--shot", "currencies-known", "a.png", "--panel", "currencies"][..], "the currencies"),
+            (&["--shot", "currencies-refused", "a.png", "--copy", "Current"][..], "the currencies"),
+            (&["--shot", "brief-usual", "a.png", "--panel", "brief"][..], "the brief"),
+            (&["--shot", "brief-reading", "a.png", "--select", "Current"][..], "the brief"),
+        ] {
+            let why = parsed(list).unwrap_err();
+            assert!(why.ends_with(&format!("is of {drawn}")), "{list:?}: {why}");
+        }
         assert_eq!(
             parsed(&["--shot", "occurrence-what-if", "a.png", "--book", "o.db"]),
             Ok(Request::Shot(Shot {
@@ -1026,7 +1084,7 @@ mod tests {
             usage.contains(
                 "\n                    overview, payment, recurring, new-recurring,\
                  \n                    hypothetical, import, back-up, payments, graph, what-if,\
-                 \n                    brief, currencies, empty-book\n"
+                 \n                    brief, accounts, currencies, empty-book\n"
             ),
             "{usage}"
         );

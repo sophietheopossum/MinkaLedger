@@ -108,16 +108,57 @@
 //! scenario named as one the book has, which Create sent and the core
 //! refused.
 //!
+//! The `accounts` views are the window on the account manager, over the
+//! same small book with two accounts more, made as the window makes them,
+//! and one hidden ([`more_accounts`]): "Holiday fund", which nothing uses;
+//! "Joint account", overdrawn from its opening balance; and "Cafés abroad",
+//! hidden: `accounts` the manager as "edit" opens it; `accounts-rename`
+//! Current's name changed to Savings, which Save sent and the core refused;
+//! `accounts-owed` the card's opening balance open; `accounts-overdrawn` the
+//! joint account's; `accounts-delete` the holiday fund's delete armed;
+//! `accounts-refused` that delete pressed once a payment was recorded on the
+//! holiday fund behind the window's back, which the core then refuses.
+//!
+//! The `emptying` views are the window on emptying the book, over the same
+//! small book: `emptying-typed` with DELETE typed in its field, so "Empty
+//! the book" is on; `emptying-done` as it is once the book is emptied, set
+//! by hand, for a picture never empties its book: a book with nothing in
+//! it, how many tables were cleared ([`SEED_TABLES`]) and where the copy
+//! would be. The panel as it opens is `seeded --panel empty-book`, and over
+//! a book that is empty already `empty --panel empty-book`.
+//!
+//! The `currencies-` views are the window on the book's currencies, over
+//! the same small book, with what is done in it once it is laid out, as
+//! someone at it would ([`Codes`], [`currency_pixels`]):
+//! `currencies-known` with CHF typed, a code the ISO table knows;
+//! `currencies-unknown` with XAU typed, Gold named and 4 decimal places
+//! chosen; `currencies-existing` with eur typed, a code the book has;
+//! `currencies-added` once CHF is added; `currencies-refused` with the ×
+//! of US dollars pressed once a rate for them was stored behind the
+//! window's back, which the core then refuses. The panel as it opens is
+//! `seeded --panel currencies`.
+//!
+//! The `brief-` views are the window on the brief ([`Briefed`],
+//! [`brief_pixels`]): `brief-usual` over the same small book with six
+//! months of shopping, two of cafés, a monthly salary and no card payment
+//! to come ([`more_months`]), so that two accounts moved against their
+//! usual month and no balance goes below zero; `brief-reading` while the
+//! brief is asked for, set by hand, for a picture's book answers at once.
+//! The brief of the small book is `seeded --panel brief`, and of a new one
+//! `empty --panel brief`.
+//!
 //! `--select`, `--copy` and `--pointer` ([`Acts`]) do in the window what
 //! someone at it would before it is drawn, as the toolkit's own events:
 //! click accounts in ACCOUNTS, a shift-click after the first, open an
 //! account's copy menu, then put the pointer somewhere, over the chart for
 //! its crosshair and readout.
 
-use crate::core::{Core, Failed as CoreFailed};
+use crate::core::{Core, Failed as CoreFailed, answered_by};
+use crate::emptying::model::{Counts, Emptied, FIELD_LABEL};
 use crate::frame;
 use crate::kit::gallery::{Refs, gallery};
 use crate::kit::pickers::PAUSE;
+use crate::manager::{self, model::Editor};
 use crate::model::lines::chart_account_ids;
 use crate::model::reply;
 use crate::model::rule::{Preset, Weekday, Weekend};
@@ -186,6 +227,76 @@ pub enum View {
     /// The window over the book [`seed`] makes, with more scenarios, on
     /// the scenarios, as [`Scenarios`] says.
     WhatIf(Scenarios),
+    /// The window over the book [`seed`] makes, with more accounts, on the
+    /// account manager, as [`Admin`] says.
+    Admin(Admin),
+    /// The window over the book [`seed`] makes, on emptying the book, as
+    /// [`Wipe`] says.
+    Wipe(Wipe),
+    /// The window over the book [`seed`] makes, on the currencies, as
+    /// [`Codes`] says.
+    Codes(Codes),
+    /// The window over the book [`seed`] makes, on the brief, as
+    /// [`Briefed`] says.
+    Briefed(Briefed),
+}
+
+/// What the currencies panel shows in a picture of it
+/// ([`currency_pixels`]), over the seeded book.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Codes {
+    /// CHF typed: a code the ISO table knows, with its name and scale.
+    Known,
+    /// XAU typed, Gold named and 4 decimal places chosen: a code the table
+    /// does not know.
+    Unknown,
+    /// eur typed: a code the book has.
+    Existing,
+    /// CHF added: the snackbar that says so, and its chip with a ×.
+    Added,
+    /// The × of US dollars pressed once a rate for them was stored behind
+    /// the window's back: the core's refusal on the panel's line.
+    Refused,
+}
+
+/// What the brief shows in a picture of it ([`brief_pixels`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Briefed {
+    /// Over the seeded book with [`more_months`]: two accounts moved
+    /// against their usual month, and no balance goes below zero.
+    Usual,
+    /// Over the seeded book while the brief is asked for, set by hand.
+    Reading,
+}
+
+/// What the account manager shows in a picture of it ([`admin_pixels`]),
+/// over the seeded book with the accounts of [`more_accounts`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Admin {
+    /// The manager as "edit" opens it.
+    List,
+    /// Current's name changed to Savings, saved: the core's refusal under
+    /// the name.
+    Rename,
+    /// The card's opening balance open, what is owed on it.
+    Owed,
+    /// The joint account's opening balance open, below zero.
+    Overdrawn,
+    /// The holiday fund's delete armed.
+    Delete,
+    /// That delete pressed once a payment was recorded on the holiday fund
+    /// behind the window's back: the core's refusal on the status line.
+    Refused,
+}
+
+/// What emptying the book shows in a picture of it ([`wipe_pixels`]), over
+/// the seeded book.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wipe {
+    /// DELETE typed in the field.
+    Typed,
+    /// As it is once the book is emptied, set by hand.
+    Done,
 }
 
 /// What the scenarios panel shows in a picture of it ([`fill_scenarios`]),
@@ -314,7 +425,7 @@ pub enum Form {
 
 impl View {
     /// Every view, with the name `--shot` takes for it.
-    pub const ALL: [(&'static str, View); 50] = [
+    pub const ALL: [(&'static str, View); 65] = [
         ("refusal", View::Refusal),
         ("empty", View::Empty),
         ("seeded", View::Seeded),
@@ -377,6 +488,21 @@ impl View {
             View::WhatIf(Scenarios::Hypothetical),
         ),
         ("scenario-refused", View::WhatIf(Scenarios::Refused)),
+        ("accounts", View::Admin(Admin::List)),
+        ("accounts-rename", View::Admin(Admin::Rename)),
+        ("accounts-owed", View::Admin(Admin::Owed)),
+        ("accounts-overdrawn", View::Admin(Admin::Overdrawn)),
+        ("accounts-delete", View::Admin(Admin::Delete)),
+        ("accounts-refused", View::Admin(Admin::Refused)),
+        ("emptying-typed", View::Wipe(Wipe::Typed)),
+        ("emptying-done", View::Wipe(Wipe::Done)),
+        ("currencies-known", View::Codes(Codes::Known)),
+        ("currencies-unknown", View::Codes(Codes::Unknown)),
+        ("currencies-existing", View::Codes(Codes::Existing)),
+        ("currencies-added", View::Codes(Codes::Added)),
+        ("currencies-refused", View::Codes(Codes::Refused)),
+        ("brief-usual", View::Briefed(Briefed::Usual)),
+        ("brief-reading", View::Briefed(Briefed::Reading)),
     ];
 
     pub fn named(name: &str) -> Option<View> {
@@ -405,6 +531,42 @@ impl View {
             || self.opened().is_some()
             || self.recurring().is_some()
             || self.what_if().is_some()
+            || self.admin().is_some()
+            || self.wipe().is_some()
+            || self.codes().is_some()
+            || self.briefed().is_some()
+    }
+
+    /// What the currencies panel shows, for a picture of it.
+    pub fn codes(self) -> Option<Codes> {
+        match self {
+            View::Codes(shown) => Some(shown),
+            _ => None,
+        }
+    }
+
+    /// What the brief shows, for a picture of it.
+    pub fn briefed(self) -> Option<Briefed> {
+        match self {
+            View::Briefed(shown) => Some(shown),
+            _ => None,
+        }
+    }
+
+    /// What the account manager shows, for a picture of it.
+    pub fn admin(self) -> Option<Admin> {
+        match self {
+            View::Admin(shown) => Some(shown),
+            _ => None,
+        }
+    }
+
+    /// What emptying the book shows, for a picture of it.
+    pub fn wipe(self) -> Option<Wipe> {
+        match self {
+            View::Wipe(shown) => Some(shown),
+            _ => None,
+        }
     }
 
     /// What the payment form holds, for a picture of it.
@@ -460,6 +622,10 @@ impl View {
             || self.opened().is_some()
             || self.recurring().is_some()
             || self.what_if().is_some()
+            || self.admin().is_some()
+            || self.wipe().is_some()
+            || self.codes().is_some()
+            || self.briefed().is_some()
     }
 }
 
@@ -1141,23 +1307,49 @@ fn series_pixels(
     today: NaiveDate,
     scale: f64,
 ) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
-    let (width, height, scale) = size(scale);
-    let failed: Rc<RefCell<Option<String>>> = Rc::default();
-    let told = failed.clone();
-    let window = move || {
-        let state = state_for(drawn, Panel::Series(SeriesFrom::Rules), today);
-        if let Err(why) = fill_series(state, form) {
-            *told.borrow_mut() = Some(why);
-        }
-        frame::root(state)
-    };
-    let drive = move |ui: &mut Ui| {
+    let panel = Panel::Series(SeriesFrom::Rules);
+    let set_up = move |state| fill_series(state, form);
+    let drive = move |ui: &mut Ui, ()| {
         if form == Recurring::Refused {
             let ctrl = Modifiers {
                 ctrl: true,
                 ..Modifiers::default()
             };
             key(ui, NamedKey::Enter, ctrl);
+        }
+        Ok(())
+    };
+    settled_pixels((drawn, panel, today, scale), set_up, drive)
+}
+
+/// The pixels of a picture of `panel` at rest, as [`pixels`] draws the
+/// window's, over `drawn` as of `today` at `scale`: what `set_up` does to
+/// the window's state before the window is built, and what `drive` does,
+/// with what `set_up` gave, once it is laid out, as someone at it would.
+/// What either says went wrong fails the picture.
+fn settled_pixels<T: Copy + 'static>(
+    (drawn, panel, today, scale): (Drawn, Panel, NaiveDate, f64),
+    set_up: impl FnOnce(AppState) -> Result<T, String>,
+    drive: impl FnOnce(&mut Ui, T) -> Result<(), String>,
+) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let (width, height, scale) = size(scale);
+    let failed: Rc<RefCell<Option<String>>> = Rc::default();
+    let (told, acted) = (failed.clone(), failed.clone());
+    let made: Rc<Cell<Option<T>>> = Rc::default();
+    let out = made.clone();
+    let window = move || {
+        let state = state_for(drawn, panel, today);
+        match set_up(state) {
+            Ok(set) => out.set(Some(set)),
+            Err(why) => *told.borrow_mut() = Some(why),
+        }
+        frame::root(state)
+    };
+    let drive = move |ui: &mut Ui| {
+        if let Some(set) = made.get()
+            && let Err(why) = drive(ui, set)
+        {
+            *acted.borrow_mut() = Some(why);
         }
     };
     let rgba = headless::render_settled_rgba(width, height, scale, window, drive)?;
@@ -1241,44 +1433,328 @@ fn scenario_pixels(
     today: NaiveDate,
     scale: f64,
 ) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
-    let (width, height, scale) = size(scale);
-    let failed: Rc<RefCell<Option<String>>> = Rc::default();
-    let (told, clicked) = (failed.clone(), failed.clone());
-    let window = move || {
-        let state = state_for(drawn, Panel::Scenarios, today);
-        if let Err(why) = fill_scenarios(state, shown) {
-            *told.borrow_mut() = Some(why);
-        }
-        frame::root(state)
-    };
-    let drive = move |ui: &mut Ui| {
+    let set_up = move |state| fill_scenarios(state, shown);
+    let drive = move |ui: &mut Ui, ()| {
         let (text, pressed) = match shown {
             Scenarios::Naming => ("+ scenario", true),
             Scenarios::Hypothetical => ("Add a payment", true),
             Scenarios::Refused => ("Create", true),
             Scenarios::Hover => ("Bus pass", false),
-            _ => return,
+            _ => return Ok(()),
         };
-        match leftmost_text(text) {
-            Some(at) => {
-                let middle = PointF::new(
-                    at.x as f32 + at.width as f32 / 2.0,
-                    at.y as f32 + at.height as f32 / 2.0,
-                );
-                if pressed {
-                    press(ui, middle);
-                } else {
-                    point(ui, middle);
-                }
-            }
-            None => *clicked.borrow_mut() = Some(format!("{text} does not show")),
+        let at = leftmost_text(text).ok_or_else(|| format!("{text} does not show"))?;
+        if pressed {
+            press(ui, middle(at));
+        } else {
+            point(ui, middle(at));
         }
+        Ok(())
     };
-    let rgba = headless::render_settled_rgba(width, height, scale, window, drive)?;
-    match failed.borrow_mut().take() {
-        Some(why) => Err(why.into()),
-        None => Ok(rgba),
+    settled_pixels((drawn, Panel::Scenarios, today, scale), set_up, drive)
+}
+
+/// How many of the seeded book's tables have something in them, which
+/// emptying it would clear: what `emptying-done` says, as a test of
+/// `emptying` finds emptying a seeded book does.
+pub const SEED_TABLES: usize = 6;
+
+/// What [`more_accounts`] made, by id.
+struct MoreAccounts {
+    holiday: i64,
+    joint: i64,
+}
+
+/// Adds to the seeded book, through `state`'s core as the window writes:
+/// "Holiday fund", an asset nothing uses, and "Joint account", an asset
+/// that opened 45.00 overdrawn on 1/11/2026; and hides "Cafés abroad".
+fn more_accounts(state: AppState) -> Result<MoreAccounts, String> {
+    let made = |name: &str, kind: &str, opening: Option<(i64, &str)>| {
+        let mut params = json!({ "name": name, "kind": kind, "currency": "GBP" });
+        if let Some((minor, on)) = opening {
+            params["opening_minor"] = json!(minor);
+            params["opening_on"] = json!(on);
+        }
+        written(state, "account.create", params)?["id"]
+            .as_i64()
+            .ok_or_else(|| format!("{name} was made with no id"))
+    };
+    let holiday = made("Holiday fund", "asset", None)?;
+    let joint = made("Joint account", "asset", Some((-4_500, "2026-11-01")))?;
+    let cafes = account_named(state, "Cafés abroad")?;
+    written(state, "account.close", json!({ "id": cafes, "closed": true }))?;
+    Ok(MoreAccounts { holiday, joint })
+}
+
+/// The pixels of a picture of the account manager, at rest, as [`pixels`]
+/// draws the window's: over the seeded book with [`more_accounts`], and
+/// what is done once it is laid out, as someone at it would: for `Rename`,
+/// "rename" on Current, Savings typed and Save pressed; for `Owed` and
+/// `Overdrawn`, "opening" on the card or the joint account; for `Delete`,
+/// the holiday fund's delete pressed once; for `Refused`, a payment
+/// recorded on the holiday fund behind the window's back, as a quiet call,
+/// and then its delete pressed twice. The pointer is taken away after a
+/// press: the refusal's line in the header moves what is under it.
+fn admin_pixels(
+    drawn: Drawn,
+    shown: Admin,
+    today: NaiveDate,
+    scale: f64,
+) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let set_up = move |state| {
+        let more = more_accounts(state)?;
+        if shown == Admin::Refused {
+            let current = account_named(state, "Current")?;
+            asked(
+                state,
+                "txn.create",
+                json!({
+                    "occurred_on": "2026-12-02", "description": "Deposit",
+                    "postings": [
+                        { "account_id": current, "amount_minor": -10_000 },
+                        { "account_id": more.holiday, "amount_minor": 10_000 },
+                    ],
+                }),
+            )?;
+        }
+        Ok((state, more.holiday, more.joint))
+    };
+    let drive = move |ui: &mut Ui, (state, holiday, joint): (AppState, i64, i64)| {
+        match shown {
+            Admin::List => {}
+            Admin::Rename => {
+                let current = account_named(state, "Current")?;
+                manager::open_editor(state, current, Editor::Name);
+                ui.update();
+                type_in(ui, "Savings");
+                let save = leftmost_text("Save").ok_or("Save does not show")?;
+                press(ui, middle(save));
+                point(ui, PointF::new(1.0, 1.0));
+            }
+            Admin::Owed => {
+                let card = account_named(state, "Card")?;
+                manager::open_editor(state, card, Editor::Opening);
+            }
+            Admin::Overdrawn => manager::open_editor(state, joint, Editor::Opening),
+            Admin::Delete => state.manager.armed.set(Some(holiday)),
+            Admin::Refused => {
+                state.manager.armed.set(Some(holiday));
+                ui.update();
+                let sure = leftmost_text("sure?").ok_or("sure? does not show")?;
+                press(ui, middle(sure));
+                point(ui, PointF::new(1.0, 1.0));
+            }
+        }
+        ui.update();
+        Ok(())
+    };
+    settled_pixels((drawn, Panel::Accounts, today, scale), set_up, drive)
+}
+
+/// The middle of `rect`.
+fn middle(rect: RectI) -> PointF {
+    PointF::new(
+        rect.x as f32 + rect.width as f32 / 2.0,
+        rect.y as f32 + rect.height as f32 / 2.0,
+    )
+}
+
+/// The pixels of a picture of emptying the book, at rest, as [`pixels`]
+/// draws the window's, over the seeded book, once what `shown` says is
+/// done: for `Typed`, a click on the field and DELETE typed; for `Done`,
+/// what the panel holds once the book is emptied, set by hand: a book with
+/// nothing in it, the tables a seeded book's emptying clears, and a copy
+/// beside the picture's book, named as the core names one, as of noon on
+/// the picture's day.
+fn wipe_pixels(
+    drawn: Drawn,
+    shown: Wipe,
+    today: NaiveDate,
+    scale: f64,
+) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let drive = move |ui: &mut Ui, state: AppState| {
+        match shown {
+            Wipe::Typed => {
+                let field = leftmost_text(FIELD_LABEL)
+                    .ok_or_else(|| format!("{FIELD_LABEL} does not show"))?;
+                press(ui, middle(field));
+                type_in(ui, "DELETE");
+            }
+            Wipe::Done => {
+                let book = state.book().map(|book| book.as_str().to_owned()).unwrap_or_default();
+                let directory = Path::new(&book).parent().unwrap_or(Path::new("/"));
+                let backup = directory.join(format!(
+                    "book-before-reset-{}-120000.db",
+                    today.format("%Y%m%d")
+                ));
+                let e = state.emptying;
+                e.holds.set(Some(Ok(Counts::default())));
+                e.emptied.set(Some(Emptied {
+                    tables: SEED_TABLES,
+                    backup: backup.display().to_string(),
+                }));
+                ui.update();
+            }
+        }
+        Ok(())
+    };
+    settled_pixels((drawn, Panel::Danger, today, scale), Ok, drive)
+}
+
+/// The pixels of a picture of the currencies, at rest, as [`pixels`] draws
+/// the window's, over the seeded book, once what `shown` says is done, as
+/// someone at it would: the code given the keys and typed in, for
+/// `Unknown` with the name given them and typed in and the chip of 4
+/// decimal places pressed, for `Added` with "Add currency" pressed; for
+/// `Refused`, a rate between pounds and US dollars stored behind the
+/// window's back, as a quiet call, and then the × of US dollars pressed.
+/// The pointer is taken away after a press.
+fn currency_pixels(
+    drawn: Drawn,
+    shown: Codes,
+    today: NaiveDate,
+    scale: f64,
+) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let set_up = move |state| {
+        if shown == Codes::Refused {
+            let rate = json!({ "base": "GBP", "quote": "USD", "as_of": "2026-12-01",
+                               "rate": "1.27" });
+            asked(state, "fx.put_rate", rate)?;
+        }
+        Ok(state)
+    };
+    let drive = move |ui: &mut Ui, state: AppState| {
+        let c = state.currencies;
+        let typed = |ui: &mut Ui, input: NodeRef, text: &str| {
+            input.focus();
+            ui.update();
+            type_in(ui, text);
+        };
+        match shown {
+            Codes::Known => typed(ui, c.inputs.code, "CHF"),
+            Codes::Unknown => {
+                typed(ui, c.inputs.code, "XAU");
+                typed(ui, c.inputs.name, "Gold");
+                let four = leftmost_text("4").ok_or("the chip of 4 does not show")?;
+                press(ui, middle(four));
+                point(ui, PointF::new(1.0, 1.0));
+            }
+            Codes::Existing => typed(ui, c.inputs.code, "eur"),
+            Codes::Added => {
+                typed(ui, c.inputs.code, "CHF");
+                let add = leftmost_text("Add currency").ok_or("Add currency does not show")?;
+                press(ui, middle(add));
+                point(ui, PointF::new(1.0, 1.0));
+            }
+            Codes::Refused => {
+                let chip = leftmost_text("USD 2dp").ok_or("USD's chip does not show")?;
+                press(ui, trailing_icon(chip, scale));
+                point(ui, PointF::new(1.0, 1.0));
+            }
+        }
+        ui.update();
+        Ok(())
+    };
+    settled_pixels((drawn, Panel::Currencies, today, scale), set_up, drive)
+}
+
+/// The middle of an md3e input chip's trailing icon, its ×, in the
+/// window's physical pixels, for the chip whose label is at `label`: 4
+/// after the label and 18 wide (anti-webui-md3e's components/chip.rs).
+pub(crate) fn trailing_icon(label: RectI, scale: f64) -> PointF {
+    let after = ((4.0 + 18.0 / 2.0) * scale) as f32;
+    PointF::new(
+        (label.x + label.width) as f32 + after,
+        label.y as f32 + label.height as f32 / 2.0,
+    )
+}
+
+/// The pixels of a picture of the brief, at rest, as [`pixels`] draws the
+/// window's: for `Usual`, over the seeded book with [`more_months`]; for
+/// `Reading`, over the seeded book, with the brief it was given let go and
+/// "reading the book…" said, set by hand once it is laid out.
+fn brief_pixels(
+    drawn: Drawn,
+    shown: Briefed,
+    today: NaiveDate,
+    scale: f64,
+) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let set_up = move |state| {
+        if shown == Briefed::Usual {
+            more_months(state)?;
+        }
+        Ok(state)
+    };
+    let drive = move |ui: &mut Ui, state: AppState| {
+        if shown == Briefed::Reading {
+            let b = state.brief;
+            b.answer.set(None);
+            b.reading.set(true);
+            ui.update();
+        }
+        Ok(())
+    };
+    settled_pixels((drawn, Panel::Brief, today, scale), set_up, drive)
+}
+
+/// Adds to the seeded book, through `state`'s core as the window writes:
+/// the weekly shop on a day of each month from June to November 2026,
+/// more in November; coffee abroad in October and November, less in
+/// November; a salary of 2500.00 into Current on the 28th of each month
+/// from 28/12/2026; and it takes the card payment of 20/12/2026 out. So
+/// two accounts moved against their usual month, one on two months alone,
+/// and no account that moves before the horizon goes below zero.
+fn more_months(state: AppState) -> Result<(), String> {
+    let id = |name: &str| account_named(state, name);
+    let (current, groceries) = (id("Current")?, id("Groceries")?);
+    let (travel, cafes, salary) = (id("Travel card")?, id("Cafés abroad")?, id("Salary")?);
+    let paid = |on: &str, description: &str, from: i64, to: i64, minor: i64| {
+        written(
+            state,
+            "txn.create",
+            json!({
+                "occurred_on": on, "description": description,
+                "postings": [
+                    { "account_id": from, "amount_minor": -minor },
+                    { "account_id": to, "amount_minor": minor },
+                ],
+            }),
+        )
+        .map(drop)
+    };
+    for (on, minor) in [
+        ("2026-06-12", 4_000),
+        ("2026-07-10", 4_200),
+        ("2026-08-14", 3_800),
+        ("2026-09-11", 4_100),
+        ("2026-10-09", 3_950),
+        ("2026-11-13", 9_500),
+    ] {
+        paid(on, "Weekly shop", current, groceries, minor)?;
     }
+    paid("2026-10-03", "Coffee in Porto", travel, cafes, 3_000)?;
+    paid("2026-11-07", "Coffee in Lisbon", travel, cafes, 500)?;
+    written(
+        state,
+        "series.create",
+        json!({
+            "description": "Salary", "rrule": "FREQ=MONTHLY;BYMONTHDAY=28",
+            "dtstart": "2026-12-28",
+            "postings": [
+                { "account_id": current, "amount_minor": 250_000, "role": "primary" },
+                { "account_id": salary, "amount_minor": -250_000, "role": "balancing" },
+            ],
+        }),
+    )?;
+    let listed = asked(state, "txn.list", json!({ "from": "2026-12-20", "to": "2026-12-20" }))?;
+    let card_payment = listed
+        .as_array()
+        .and_then(|txns| {
+            txns.iter()
+                .find(|txn| txn["description"] == "Card payment")
+                .and_then(|txn| txn["id"].as_i64())
+        })
+        .ok_or("the sample book has no card payment on 20/12/2026")?;
+    written(state, "txn.delete", json!({ "id": card_payment })).map(drop)
 }
 
 /// What the picture's book answers to `method`, asked through `state`'s
@@ -1442,40 +1918,20 @@ fn opened_pixels(
     today: NaiveDate,
     scale: f64,
 ) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
-    let (width, height, scale) = size(scale);
-    let failed: Rc<RefCell<Option<String>>> = Rc::default();
-    let (told, clicked) = (failed.clone(), failed.clone());
-    let window = move || {
-        let state = state_for(drawn, Panel::Overview, today);
-        if let Err(why) = open_on_the_overview(state, opened) {
-            *told.borrow_mut() = Some(why);
-        }
-        frame::root(state)
-    };
-    let drive = move |ui: &mut Ui| {
+    let set_up = move |state| open_on_the_overview(state, opened);
+    let drive = move |ui: &mut Ui, ()| {
         let button = match opened {
             Opened::AccountForm => "+ account",
             Opened::AccountRefused => "Create",
             Opened::OccurrenceRefused => "Apply",
             Opened::OccurrencePlainRefused => "Record as paid",
-            _ => return,
+            _ => return Ok(()),
         };
-        match leftmost_text(button) {
-            Some(at) => press(
-                ui,
-                PointF::new(
-                    at.x as f32 + at.width as f32 / 2.0,
-                    at.y as f32 + at.height as f32 / 2.0,
-                ),
-            ),
-            None => *clicked.borrow_mut() = Some(format!("{button} does not show")),
-        }
+        let at = leftmost_text(button).ok_or_else(|| format!("{button} does not show"))?;
+        press(ui, middle(at));
+        Ok(())
     };
-    let rgba = headless::render_settled_rgba(width, height, scale, window, drive)?;
-    match failed.borrow_mut().take() {
-        Some(why) => Err(why.into()),
-        None => Ok(rgba),
-    }
+    settled_pixels((drawn, Panel::Overview, today, scale), set_up, drive)
 }
 
 /// Opens on the overview what `opened` says, over the seeded book.
@@ -1676,9 +2132,7 @@ fn state_for(drawn: Drawn, panel: Panel, today: NaiveDate) -> AppState {
             let state = AppState::new(Some(path), today);
             state.attach(Core::local(state.core, move |method, params| {
                 match book.borrow_mut().as_mut() {
-                    Some(book) => book
-                        .call(method, params)
-                        .map_err(|e| json!({ "code": e.code, "message": e.message })),
+                    Some(book) => answered_by(book, method, params),
                     None => Err(json!({
                         "code": "closed",
                         "message": CoreFailed::NotRunning.to_string(),
@@ -1780,6 +2234,14 @@ pub fn write(shot: &Shot, world: &World) -> Result<(), Failed> {
         series_pixels(drawn, form, today, shot.scale)
     } else if let Some(shown) = shot.view.what_if() {
         scenario_pixels(drawn, shown, today, shot.scale)
+    } else if let Some(shown) = shot.view.admin() {
+        admin_pixels(drawn, shown, today, shot.scale)
+    } else if let Some(shown) = shot.view.wipe() {
+        wipe_pixels(drawn, shown, today, shot.scale)
+    } else if let Some(shown) = shot.view.codes() {
+        currency_pixels(drawn, shown, today, shot.scale)
+    } else if let Some(shown) = shot.view.briefed() {
+        brief_pixels(drawn, shown, today, shot.scale)
     } else {
         pixels(drawn, shot.panel, today, shot.scale, shot.acts.clone())
     }
@@ -2548,6 +3010,40 @@ mod tests {
     }
 
     #[test]
+    fn the_account_manager_and_emptying_views_draw_and_leave_no_book_and_no_copy() {
+        let scratch = Scratch::new("shot-admin");
+        let (world, place) = (world_in(&scratch), scratch.0.join("cache/minka-ledger"));
+        for (name, view) in View::ALL {
+            if view.admin().is_none() && view.wipe().is_none() {
+                continue;
+            }
+            let png = scratch.0.join(format!("{name}.png"));
+            assert_eq!(write(&shot(view, png.clone()), &world), Ok(()), "{name}");
+            assert!(std::fs::read(&png).unwrap().starts_with(b"\x89PNG"));
+            // The book was the picture's, and went; no copy was made of it,
+            // for the picture of an emptied book is set by hand.
+            assert_eq!(names_in(&place), [""; 0], "{name}");
+        }
+        assert_eq!(STARTED.with(Cell::get), 0, "no core process");
+    }
+
+    #[test]
+    fn the_currencies_and_brief_views_draw_and_leave_no_book() {
+        let scratch = Scratch::new("shot-codes");
+        let (world, place) = (world_in(&scratch), scratch.0.join("cache/minka-ledger"));
+        for (name, view) in View::ALL {
+            if view.codes().is_none() && view.briefed().is_none() {
+                continue;
+            }
+            let png = scratch.0.join(format!("{name}.png"));
+            assert_eq!(write(&shot(view, png.clone()), &world), Ok(()), "{name}");
+            assert!(std::fs::read(&png).unwrap().starts_with(b"\x89PNG"));
+            assert_eq!(names_in(&place), [""; 0], "{name}");
+        }
+        assert_eq!(STARTED.with(Cell::get), 0, "no core process");
+    }
+
+    #[test]
     fn the_views_are_named_as_shot_takes_them() {
         for (name, view) in View::ALL {
             assert_eq!(View::named(name), Some(view));
@@ -2566,14 +3062,54 @@ mod tests {
              series-ends-after, series-weekend, series-hypothetical, series-refused, \
              series-creating, scenario-list, scenario-chosen, scenario-armed, \
              scenario-change-armed, scenario-hover, scenario-cancel, scenario-new, \
-             scenario-empty, scenario-hypothetical, scenario-refused"
+             scenario-empty, scenario-hypothetical, scenario-refused, accounts, \
+             accounts-rename, accounts-owed, accounts-overdrawn, accounts-delete, \
+             accounts-refused, emptying-typed, emptying-done, currencies-known, \
+             currencies-unknown, currencies-existing, currencies-added, currencies-refused, \
+             brief-usual, brief-reading"
         );
+        // The views of what `keep` keeps, in their order.
+        let views = |keep: fn(&View) -> bool| -> Vec<View> {
+            View::ALL
+                .map(|(_, view)| view)
+                .into_iter()
+                .filter(keep)
+                .collect()
+        };
+        // The currencies' and the brief's are of the seeded book, and of
+        // nothing else.
+        let codes = views(|view| view.codes().is_some());
+        let briefed = views(|view| view.briefed().is_some());
+        assert_eq!((codes.len(), briefed.len()), (5, 2));
+        assert!(codes.iter().chain(&briefed).all(|view| {
+            view.has_a_book()
+                && view.is_seeded()
+                && !view.is_kit()
+                && view.form().is_none()
+                && view.opened().is_none()
+                && view.recurring().is_none()
+                && view.what_if().is_none()
+                && view.admin().is_none()
+                && view.wipe().is_none()
+        }));
+        assert!(codes.iter().all(|view| view.briefed().is_none()));
+        // The account manager's and emptying the book's are of the seeded
+        // book, and of nothing else.
+        let admin = views(|view| view.admin().is_some());
+        let wipe = views(|view| view.wipe().is_some());
+        assert_eq!((admin.len(), wipe.len()), (6, 2));
+        assert!(admin.iter().chain(&wipe).all(|view| {
+            view.has_a_book()
+                && view.is_seeded()
+                && !view.is_kit()
+                && view.form().is_none()
+                && view.opened().is_none()
+                && view.recurring().is_none()
+                && view.what_if().is_none()
+        }));
+        assert!(admin.iter().all(|view| view.wipe().is_none()));
         // The scenarios' are of the seeded book, and of nothing else.
-        let what_if: Vec<View> = View::ALL
-            .map(|(_, view)| view)
-            .into_iter()
-            .filter(|view| view.what_if().is_some())
-            .collect();
+        let what_if = views(|view| view.what_if().is_some());
         assert_eq!(what_if.len(), 10);
         assert!(what_if.iter().all(|view| {
             view.has_a_book()
@@ -2585,11 +3121,7 @@ mod tests {
         }));
         // The form for a new recurring payment's are of the seeded book,
         // and of nothing else.
-        let recurring: Vec<View> = View::ALL
-            .map(|(_, view)| view)
-            .into_iter()
-            .filter(|view| view.recurring().is_some())
-            .collect();
+        let recurring = views(|view| view.recurring().is_some());
         assert_eq!(recurring.len(), 10);
         assert!(recurring.iter().all(|view| {
             view.has_a_book()
@@ -2601,33 +3133,21 @@ mod tests {
         // Those with a form or the occurrence editor open on the overview
         // are of the seeded book too, and are neither the kit's nor the
         // payment form's.
-        let opened: Vec<View> = View::ALL
-            .map(|(_, view)| view)
-            .into_iter()
-            .filter(|view| view.opened().is_some())
-            .collect();
+        let opened = views(|view| view.opened().is_some());
         assert_eq!(opened.len(), 10);
         assert!(opened.iter().all(|view| {
             view.has_a_book() && view.is_seeded() && !view.is_kit() && view.form().is_none()
         }));
         // The payment form's views are of the seeded book, and of nothing
         // else.
-        let forms: Vec<View> = View::ALL
-            .map(|(_, view)| view)
-            .into_iter()
-            .filter(|view| view.form().is_some())
-            .collect();
+        let forms = views(|view| view.form().is_some());
         assert_eq!(forms.len(), 11);
         assert!(
             forms
                 .iter()
                 .all(|view| view.has_a_book() && view.is_seeded() && !view.is_kit())
         );
-        let kits: Vec<View> = View::ALL
-            .map(|(_, view)| view)
-            .into_iter()
-            .filter(|view| view.is_kit())
-            .collect();
+        let kits = views(|view| view.is_kit());
         assert_eq!(kits.len(), 5);
         assert!(
             kits.iter()
