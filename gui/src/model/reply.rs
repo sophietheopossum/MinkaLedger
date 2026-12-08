@@ -1,6 +1,8 @@
 //! The core's answers to the window's six first requests
-//! (`AppState::refresh`, shell.qml:137-153), and to `series.list`, which the
-//! scenarios panel asks for itself (`scenarios`), as types.
+//! (`AppState::refresh`, shell.qml:137-153), to `series.list`, which the
+//! scenarios panel asks for itself (`scenarios`), to `account.opening`,
+//! which the account manager asks for a row (`manager`), and to
+//! `analysis.brief`, which the brief asks for (`brief`), as types.
 //!
 //! A reply is read strictly. A field the core always writes has to be
 //! there, with its type. A field the core writes as null may be null or
@@ -24,14 +26,18 @@ use std::fmt;
 pub const BALANCES: &str = "account.balances";
 pub const HISTORY: &str = "account.history";
 pub const SCENARIOS: &str = "scenario.list";
-// `account.list` is the accounts' editor's, which is still to come: only
-// the tests read it yet, here and in `Account` and `accounts`.
-#[cfg_attr(not(test), allow(dead_code))]
+/// What the account manager reads besides (`manager`): every account,
+/// which the window asks with the rest, and an account's opening balance,
+/// which the manager asks as a row's is opened
+/// (modules/AccountAdmin.qml:62-72).
 pub const ACCOUNTS: &str = "account.list";
+pub const OPENING: &str = "account.opening";
 pub const CURRENCIES: &str = "currency.list";
 pub const PROJECTION: &str = "forecast.project";
 /// What the scenarios panel asks for besides (modules/ScenarioPanel.qml:46).
 pub const SERIES: &str = "series.list";
+/// What the brief asks for (modules/AnalysisPanel.qml:52).
+pub const BRIEF: &str = "analysis.brief";
 
 /// A reply that could not be read: the method that was answered, and what
 /// in its answer is wrong, as a path into it (`occurrences[3].value_on`).
@@ -136,7 +142,6 @@ pub struct SeriesRow {
 /// Every account, the closed ones too, with what refers to it: a row of
 /// `account.list` (`allAccounts`, shell.qml:33).
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(not(test), allow(dead_code))]
 pub struct Account {
     pub id: i64,
     pub name: String,
@@ -150,6 +155,17 @@ pub struct Account {
     pub rules: i64,
     pub imports: i64,
     pub children: i64,
+}
+
+/// An account's opening balance: the payment that sets it, the first that
+/// is between it and an account of equity (the core's `account.opening`,
+/// src/lib.rs:765-785), its day and what it put on the account, signed as
+/// the book keeps it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Opening {
+    pub txn_id: i64,
+    pub occurred_on: NaiveDate,
+    pub amount_minor: Minor,
 }
 
 /// A currency of the book and its scale: a row of `currency.list`
@@ -215,6 +231,107 @@ pub struct Projection {
     pub balances: Vec<BalancePoint>,
     pub as_of: NaiveDate,
     pub horizon: NaiveDate,
+}
+
+/// What the brief shows of `analysis.brief` (the core's
+/// `analysis::brief`; modules/AnalysisPanel.qml): the months it looks back
+/// over, what recurs each month, how the latest month went against the
+/// usual one, how low each account's projected balance goes, and what the
+/// book cannot tell. The rest of the answer, the derivations, the months
+/// one by one, where the money is and the largest payments, is for the
+/// model it is copied for, which is given the answer as it came
+/// (`brief`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Brief {
+    /// The complete months looked back over (`history_window`).
+    pub window: HistoryWindow,
+    /// What recurs, as each currency's monthly equivalent
+    /// (`commitments.monthly_equivalent_by_currency`).
+    pub committed: Vec<Committed>,
+    /// How many recurring payments that is worked out from
+    /// (`commitments.series`).
+    pub series: usize,
+    /// Each income and expense account's usual month against its latest
+    /// (`typical.accounts`), in the core's order, the largest change first.
+    pub usual: Vec<Usual>,
+    pub outlook: Outlook,
+    /// What the book cannot tell (`limits`), in the core's order.
+    pub limits: Vec<Limit>,
+}
+
+/// The complete calendar months a brief looks back over, the month in
+/// progress left out, and how many of them have a payment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HistoryWindow {
+    pub from: NaiveDate,
+    pub to: NaiveDate,
+    pub complete_months_with_data: i64,
+}
+
+/// What recurs in one currency, as a month's worth: the recurring payments
+/// of the next twelve months, summed and divided by twelve, money that
+/// leaves below zero.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Committed {
+    pub currency: String,
+    pub amount_minor: Minor,
+    /// The amount as the core writes it, at the currency's scale.
+    pub amount_decimal: String,
+}
+
+/// An income or expense account's usual month, the median of the months
+/// looked back over, and its latest, with the ledger's signs: an expense
+/// above zero. Each amount with the core's writing of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Usual {
+    pub account: String,
+    pub kind: String,
+    pub currency: String,
+    /// How many of the months it has a payment in.
+    pub months_observed: i64,
+    pub median_monthly_minor: Minor,
+    pub median_monthly_decimal: String,
+    pub latest_month_minor: Minor,
+    pub latest_month_decimal: String,
+    /// The latest month less the usual one.
+    pub deviation_minor: Minor,
+    pub deviation_decimal: String,
+    /// That as a whole percentage of the usual month; none where the usual
+    /// month is nothing.
+    pub deviation_pct: Option<i64>,
+}
+
+/// The projected balances, to the horizon, of the book's own payments
+/// (`outlook`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Outlook {
+    pub horizon: NaiveDate,
+    /// Whether any account goes below zero on the way.
+    pub goes_negative: bool,
+    /// Each asset and liability account that moves on the way, by name.
+    pub accounts: Vec<Lowest>,
+}
+
+/// How low an account's projected balance goes, and when it first goes
+/// below zero, if it does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Lowest {
+    pub account: String,
+    pub currency: String,
+    pub lowest_minor: Minor,
+    pub lowest_decimal: String,
+    pub lowest_on: NaiveDate,
+    pub first_negative_on: Option<NaiveDate>,
+}
+
+/// Something the book cannot tell, as the wrong conclusion it prevents:
+/// how much it matters ("fatal", "high", "medium" or "always"), what it is
+/// and the whole of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Limit {
+    pub severity: String,
+    pub limit: String,
+    pub detail: String,
 }
 
 /// Reads `account.balances`.
@@ -285,7 +402,6 @@ pub fn series_list(reply: &Value) -> Result<Vec<SeriesRow>, Unreadable> {
 }
 
 /// Reads `account.list`.
-#[cfg_attr(not(test), allow(dead_code))]
 pub fn accounts(reply: &Value) -> Result<Vec<Account>, Unreadable> {
     each(ACCOUNTS, "", list(ACCOUNTS, reply)?, |row| {
         Ok(Account {
@@ -303,6 +419,20 @@ pub fn accounts(reply: &Value) -> Result<Vec<Account>, Unreadable> {
             children: row.int("children")?,
         })
     })
+}
+
+/// Reads `account.opening`: none for an account with no opening balance,
+/// which the core answers with null.
+pub fn opening(reply: &Value) -> Result<Option<Opening>, Unreadable> {
+    if reply.is_null() {
+        return Ok(None);
+    }
+    let answer = Fields::of(OPENING, String::new(), reply)?;
+    Ok(Some(Opening {
+        txn_id: answer.int("txn_id")?,
+        occurred_on: answer.date("occurred_on")?,
+        amount_minor: answer.int("amount_minor")?,
+    }))
 }
 
 /// Reads `currency.list`. A scale outside 0 to 8, which the book's schema
@@ -370,6 +500,82 @@ pub fn projection(reply: &Value) -> Result<Projection, Unreadable> {
         })?,
         as_of: answer.date("as_of")?,
         horizon: answer.date("horizon")?,
+    })
+}
+
+/// Reads `analysis.brief`, as far as [`Brief`] goes.
+pub fn brief(reply: &Value) -> Result<Brief, Unreadable> {
+    let answer = Fields::of(BRIEF, String::new(), reply)?;
+    let window = answer.object("history_window")?;
+    let commitments = answer.object("commitments")?;
+    let typical = answer.object("typical")?;
+    let outlook = answer.object("outlook")?;
+    let committed = "monthly_equivalent_by_currency";
+    Ok(Brief {
+        window: HistoryWindow {
+            from: window.date("from")?,
+            to: window.date("to")?,
+            complete_months_with_data: window.int("complete_months_with_data")?,
+        },
+        committed: each(
+            BRIEF,
+            &commitments.path(committed),
+            commitments.list(committed)?,
+            |row| {
+                Ok(Committed {
+                    currency: row.text("currency")?,
+                    amount_minor: row.int("amount_minor")?,
+                    amount_decimal: row.text("amount_decimal")?,
+                })
+            },
+        )?,
+        series: commitments.list("series")?.len(),
+        usual: each(
+            BRIEF,
+            &typical.path("accounts"),
+            typical.list("accounts")?,
+            |row| {
+                Ok(Usual {
+                    account: row.text("account")?,
+                    kind: row.text("kind")?,
+                    currency: row.text("currency")?,
+                    months_observed: row.int("months_observed")?,
+                    median_monthly_minor: row.int("median_monthly_minor")?,
+                    median_monthly_decimal: row.text("median_monthly_decimal")?,
+                    latest_month_minor: row.int("latest_month_minor")?,
+                    latest_month_decimal: row.text("latest_month_decimal")?,
+                    deviation_minor: row.int("deviation_minor")?,
+                    deviation_decimal: row.text("deviation_decimal")?,
+                    deviation_pct: row.opt_int("deviation_pct")?,
+                })
+            },
+        )?,
+        outlook: Outlook {
+            horizon: outlook.date("horizon")?,
+            goes_negative: outlook.flag("goes_negative")?,
+            accounts: each(
+                BRIEF,
+                &outlook.path("accounts"),
+                outlook.list("accounts")?,
+                |row| {
+                    Ok(Lowest {
+                        account: row.text("account")?,
+                        currency: row.text("currency")?,
+                        lowest_minor: row.int("lowest_minor")?,
+                        lowest_decimal: row.text("lowest_decimal")?,
+                        lowest_on: row.date("lowest_on")?,
+                        first_negative_on: row.opt_date("first_negative_on")?,
+                    })
+                },
+            )?,
+        },
+        limits: each(BRIEF, "limits", answer.list("limits")?, |row| {
+            Ok(Limit {
+                severity: row.text("severity")?,
+                limit: row.text("limit")?,
+                detail: row.text("detail")?,
+            })
+        })?,
     })
 }
 
@@ -498,6 +704,18 @@ impl<'a> Fields<'a> {
             .ok_or_else(|| self.wrong(name, "is not a date written YYYY-MM-DD"))
     }
 
+    fn opt_date(&self, name: &str) -> Result<Option<NaiveDate>, Unreadable> {
+        match self.fields.get(name) {
+            None | Some(Value::Null) => Ok(None),
+            Some(_) => self.date(name).map(Some),
+        }
+    }
+
+    /// The fields of an object in this one.
+    fn object(&self, name: &str) -> Result<Fields<'a>, Unreadable> {
+        Fields::of(self.method, self.path(name), self.given(name)?)
+    }
+
     fn list(&self, name: &str) -> Result<&'a [Value], Unreadable> {
         self.given(name)?
             .as_array()
@@ -603,6 +821,40 @@ pub(crate) mod tests {
             [None, None, Some("six months")]
         );
         assert_eq!((read[1].series_count, read[1].supersedes_count), (2, 1));
+    }
+
+    #[test]
+    fn an_opening_balance_is_read_and_none_is_null() {
+        // src/lib.rs:765-785.
+        assert_eq!(
+            opening(&json!({ "txn_id": 4, "occurred_on": "2026-11-01", "amount_minor": -4500 })),
+            Ok(Some(Opening {
+                txn_id: 4,
+                occurred_on: day(2026, 11, 1),
+                amount_minor: -4500,
+            }))
+        );
+        assert_eq!(opening(&json!(null)), Ok(None));
+        for (wrong, why) in [
+            (json!([]), "the answer is not an object"),
+            (
+                json!({ "txn_id": 4, "occurred_on": "1/11/2026", "amount_minor": 1 }),
+                "occurred_on is not a date written YYYY-MM-DD",
+            ),
+            (
+                json!({ "txn_id": 4, "occurred_on": "2026-11-01" }),
+                "amount_minor is missing",
+            ),
+        ] {
+            assert_eq!(
+                opening(&wrong),
+                Err(Unreadable {
+                    method: OPENING,
+                    why: why.to_owned()
+                }),
+                "{wrong}"
+            );
+        }
     }
 
     #[test]
