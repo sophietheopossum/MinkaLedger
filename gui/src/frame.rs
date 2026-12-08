@@ -21,7 +21,11 @@
 //! is coming. The payment form, on "+ payment", is `entry`'s. The
 //! recurring tab has "+ new", which opens the form for a new recurring
 //! payment, `series`'s. The scenarios, on "what if", are `scenarios`'s.
-//! Every other panel has nothing in it yet but its title.
+//! The account manager, which "edit" in ACCOUNTS opens, is `manager`'s, and
+//! emptying the book, which its foot opens, `emptying`'s. The currencies,
+//! which the new account form's "+ currency…" opens, are `currencies`'s,
+//! and the brief, on "brief", is `brief`'s. Every other panel has nothing
+//! in it yet but its title.
 //!
 //! Over everything, at the foot of the window, is where a short
 //! confirmation shows, md3e's snackbar (`AppState::confirm`).
@@ -36,8 +40,12 @@
 //! Sizes are logical pixels. One that is the QML's has its line in
 //! `shell.qml`.
 
+use crate::brief;
 use crate::core::{Core, State, Status};
+use crate::currencies;
+use crate::emptying;
 use crate::entry;
+use crate::manager;
 use crate::overview;
 use crate::rail::{BookPath, Rail};
 use crate::scenarios;
@@ -448,8 +456,10 @@ fn boxed(title: &'static str) -> Div {
 /// One page, hidden while another shows: the overview, which is three
 /// boxes of its own (`overview`), the payment form (`entry`), the recurring
 /// tab with its "+ new", the form for a new recurring payment (`series`),
-/// the scenarios (`scenarios`), or a box with the panel's title, which is
-/// all there is of it yet.
+/// the scenarios (`scenarios`), the account manager (`manager`), emptying
+/// the book (`emptying`), the currencies (`currencies`), the brief
+/// (`brief`), or a box with the panel's title, which is all there is of it
+/// yet.
 fn panel(state: AppState, panel: Panel) -> Div {
     let built = match panel {
         Panel::Overview => overview::overview(state),
@@ -457,6 +467,10 @@ fn panel(state: AppState, panel: Panel) -> Div {
         Panel::Rules => series::recurring(state),
         Panel::Series(_) => series::panel(state),
         Panel::Scenarios => scenarios::panel(state),
+        Panel::Accounts => manager::panel(state),
+        Panel::Danger => emptying::panel(state),
+        Panel::Currencies => currencies::panel(state),
+        Panel::Brief => brief::panel(state),
         _ => boxed(panel.title()),
     };
     built.dyn_style(move |s| {
@@ -1225,9 +1239,13 @@ pub(crate) mod tests {
             let title = o.text(heading);
             assert_eq!(title.x, (MARGIN + inset) as i32, "{panel:?}");
             // A hypothetical payment's form is headed in `purple`
-            // (modules/SeriesForm.qml:322).
-            let hypothetical = panel == Panel::Series(SeriesFrom::Scenario);
-            let colour = if hypothetical { PURPLE } else { TEXT_MUTED };
+            // (modules/SeriesForm.qml:322), and emptying the book in
+            // `warnAmber` (Sophie's pick, 8/12/2026).
+            let colour = match panel {
+                Panel::Series(SeriesFrom::Scenario) => PURPLE,
+                Panel::Danger => WARN_AMBER,
+                _ => TEXT_MUTED,
+            };
             assert_eq!(o.drawn_in(title), token(colour), "{panel:?}");
         }
         // The overview's title is no heading of it: the QML's overview has
@@ -1507,8 +1525,9 @@ pub(crate) mod tests {
 
     /// The panels that light a tab whose own panel they are not, each with
     /// the tab it lights and that tab's own panel.
-    const LIGHTING: [(Panel, Destination, Panel); 4] = [
+    const LIGHTING: [(Panel, Destination, Panel); 5] = [
         // Reached from the overview, and back to it (shell.qml:927, :935).
+        (Panel::Accounts, Destination::Overview, Panel::Overview),
         (Panel::Currencies, Destination::Overview, Panel::Overview),
         (Panel::Danger, Destination::Overview, Panel::Overview),
         // The form for a new recurring payment, opened from the rules

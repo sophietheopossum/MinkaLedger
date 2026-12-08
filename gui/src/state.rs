@@ -3,8 +3,9 @@
 //! requests it makes as it opens, which accounts are chosen and which
 //! scenarios are on, what is typed in the payment form, in the new account
 //! form and in the form for a new recurring payment, what the scenarios
-//! panel holds, the occurrence open in its editor, and the rule that editor
-//! asked the rules panel to open.
+//! panel, the account manager, the panel that empties the book, the
+//! currencies panel and the brief hold, the occurrence open in its editor,
+//! and the rule that editor asked the rules panel to open.
 //!
 //! The QML keeps which panel shows in eleven booleans (shell.qml:34-38,
 //! :98-108), switched on and off by hand in each button's handler
@@ -12,8 +13,12 @@
 //! at a time, and the rule for what a panel goes back to when it closes is
 //! written once ([`Panel::closes_to`]).
 
+use crate::brief::Briefing;
 use crate::core::{Core, Reply, Status};
+use crate::currencies::Currencies;
+use crate::emptying::Emptying;
 use crate::entry::Payment;
+use crate::manager::Manager;
 use crate::model::Scales;
 use crate::model::lines::{kept, picked, toggled};
 use crate::model::reply::{Balance, balances as read_balances, currencies as read_currencies};
@@ -84,17 +89,24 @@ pub enum Panel {
     Scenarios,
     /// The computed brief (`showBrief`, shell.qml:105).
     Brief,
+    /// The account manager: every account, the hidden ones too, to rename,
+    /// to give an opening balance, to hide or show again and to delete
+    /// (`editAccounts`, shell.qml:34, :707-720), opened by "edit" in
+    /// ACCOUNTS (shell.qml:564-569). The QML put it in ACCOUNTS' 260 wide
+    /// box in place of the list; here it is a panel of its own, across the
+    /// window (Sophie's pick, 8/12/2026).
+    Accounts,
     /// The book's currencies (`showCurrencies`, shell.qml:36), opened by
     /// the new account form's "+ currency…" (shell.qml:634-643).
     Currencies,
     /// Emptying the book (`showDanger`, shell.qml:35), opened by "empty
-    /// this book…" while the accounts are edited (shell.qml:714-719).
+    /// this book…" in the account manager (shell.qml:714-719).
     Danger,
 }
 
 impl Panel {
     /// Every panel, the overview first.
-    pub const ALL: [Panel; 13] = [
+    pub const ALL: [Panel; 14] = [
         Panel::Overview,
         Panel::Entry,
         Panel::Rules,
@@ -106,6 +118,7 @@ impl Panel {
         Panel::Graph,
         Panel::Scenarios,
         Panel::Brief,
+        Panel::Accounts,
         Panel::Currencies,
         Panel::Danger,
     ];
@@ -124,6 +137,7 @@ impl Panel {
             Panel::Graph => "graph",
             Panel::Scenarios => "what-if",
             Panel::Brief => "brief",
+            Panel::Accounts => "accounts",
             Panel::Currencies => "currencies",
             Panel::Danger => "empty-book",
         }
@@ -164,6 +178,10 @@ impl Panel {
             Panel::Scenarios => "SCENARIOS",
             // modules/AnalysisPanel.qml:112
             Panel::Brief => "BRIEF",
+            // The QML's had none: it was ACCOUNTS while the accounts were
+            // edited (`editAccounts`, shell.qml:34), and ACCOUNTS is the
+            // overview's.
+            Panel::Accounts => "EDIT ACCOUNTS",
             // modules/CurrencyPanel.qml:131
             Panel::Currencies => "CURRENCIES",
             // modules/DangerZone.qml:112
@@ -175,13 +193,16 @@ impl Panel {
     /// or by a cancel. The form for a new recurring payment goes back to
     /// where it was opened from: the rules (`backFromSeries`,
     /// shell.qml:167-173), or the scenarios, where the QML's went back to
-    /// the overview (Sophie's pick, 7/12/2026). Every other panel only
-    /// hides itself, which leaves the overview (shell.qml:899, :908, :920,
-    /// :927, :935, :974, :1011).
+    /// the overview (Sophie's pick, 7/12/2026). Emptying the book goes back
+    /// to the account manager it was opened from (Sophie's pick, 8/12/2026),
+    /// as the QML's did, whose accounts were still being edited under it
+    /// (shell.qml:935). Every other panel only hides itself, which leaves
+    /// the overview (shell.qml:899, :908, :920, :927, :974, :1011).
     pub fn closes_to(self) -> Panel {
         match self {
             Panel::Series(SeriesFrom::Rules) => Panel::Rules,
             Panel::Series(SeriesFrom::Scenario) => Panel::Scenarios,
+            Panel::Danger => Panel::Accounts,
             _ => Panel::Overview,
         }
     }
@@ -190,12 +211,14 @@ impl Panel {
     /// for a new recurring payment lights the tab it was opened from:
     /// "recurring" from the rules (shell.qml:448), "what if" from a
     /// scenario, where the QML lit "recurring" (Sophie's pick, 7/12/2026).
-    /// The currencies and emptying the book have no button in the QML, and
-    /// are reached from the overview and go back to it, so they light the
-    /// overview.
+    /// The account manager, the currencies and emptying the book have no
+    /// button in the QML, and are reached from the overview, so they light
+    /// the overview (Sophie's pick for the manager, 8/12/2026).
     pub fn destination(self) -> Destination {
         match self {
-            Panel::Overview | Panel::Currencies | Panel::Danger => Destination::Overview,
+            Panel::Overview | Panel::Accounts | Panel::Currencies | Panel::Danger => {
+                Destination::Overview
+            }
             Panel::Entry => Destination::Entry,
             Panel::Rules | Panel::Series(SeriesFrom::Rules) => Destination::Rules,
             Panel::Import => Destination::Import,
@@ -386,6 +409,20 @@ pub struct AppState {
     /// what it is asked and what it answered, which lasts while another
     /// panel shows, as the QML's panel's did while it was hidden.
     pub what_if: WhatIf,
+    /// What the account manager holds (`manager`): the row whose editor is
+    /// open and what is typed in it, the delete armed and what its status
+    /// line says, until the panel is left.
+    pub manager: Manager,
+    /// What the panel that empties the book holds (`emptying`): what the
+    /// book has, what is typed and what the emptying came to.
+    pub emptying: Emptying,
+    /// What the currencies panel holds (`currencies`): what is typed in
+    /// it and what its line says.
+    pub currencies: Currencies,
+    /// What the brief holds (`brief`): the core's answer and whether it is
+    /// being asked for, which lasts while another panel shows until the
+    /// book is written to.
+    pub brief: Briefing,
     /// The occurrence open in the overview's editor, if one is, and what
     /// is typed in it (`overview::occurrence`).
     pub editing: Editing,
@@ -419,6 +456,10 @@ impl AppState {
             account: NewAccount::new(),
             series: Series::new(today),
             what_if: WhatIf::new(),
+            manager: Manager::new(),
+            emptying: Emptying::new(),
+            currencies: Currencies::new(),
+            brief: Briefing::new(),
             editing: Editing::new(),
             asked_rule: signal(None),
             book: signal(book),
@@ -499,10 +540,11 @@ impl AppState {
 
     /// What a click on a destination's tab does: its own panel shows. A
     /// panel of another destination gives way to it, and so does a panel
-    /// that lights this tab without being its own: CURRENCIES and EMPTY
-    /// THIS BOOK lead back to the overview, and the form for a new
-    /// recurring payment to the rules or to the scenarios, whichever it was
-    /// opened from. On the tab's own panel nothing changes.
+    /// that lights this tab without being its own: EDIT ACCOUNTS,
+    /// CURRENCIES and EMPTY THIS BOOK lead back to the overview, and the
+    /// form for a new recurring payment to the rules or to the scenarios,
+    /// whichever it was opened from. On the tab's own panel nothing
+    /// changes.
     ///
     /// The QML's "recurring" button closed that form to the overview, as it
     /// closed the rules, and dropped the scenario the form was for
@@ -813,6 +855,7 @@ pub(crate) mod tests {
             (Panel::Graph),
             (Panel::Scenarios),
             (Panel::Brief),
+            (Panel::Accounts),
             (Panel::Currencies),
             (Panel::Danger),
         ];
@@ -829,11 +872,20 @@ pub(crate) mod tests {
             let back = match panel {
                 Panel::Series(SeriesFrom::Rules) => Panel::Rules,
                 Panel::Series(SeriesFrom::Scenario) => Panel::Scenarios,
+                Panel::Danger => Panel::Accounts,
                 _ => Panel::Overview,
             };
             assert_eq!(panel.closes_to(), back, "{panel:?}");
         }
         let (state, _) = over_a_stand_in();
+        // The manager, "empty this book…", Cancel: back at the manager,
+        // then Done, at the overview.
+        state.open(Panel::Accounts);
+        state.open(Panel::Danger);
+        state.close();
+        assert_eq!(state.panel.get_untracked(), Panel::Accounts);
+        state.close();
+        assert_eq!(state.panel.get_untracked(), Panel::Overview);
         // Rules, "+ new", cancel: back at the rules, then at the overview.
         state.open(Panel::Rules);
         state.open(Panel::Series(SeriesFrom::Rules));
@@ -876,6 +928,7 @@ pub(crate) mod tests {
             Panel::Series(SeriesFrom::Scenario).destination(),
             Destination::Scenarios
         );
+        assert_eq!(Panel::Accounts.destination(), Destination::Overview);
         assert_eq!(Panel::Currencies.destination(), Destination::Overview);
         assert_eq!(Panel::Danger.destination(), Destination::Overview);
     }
@@ -901,7 +954,7 @@ pub(crate) mod tests {
     #[test]
     fn the_lit_tab_leads_back_from_the_panels_that_light_it_and_on_its_own_does_nothing() {
         // The panels that light a tab whose own panel they are not: these
-        // four, and no other.
+        // five, and no other.
         let lighting: Vec<Panel> = Panel::ALL
             .into_iter()
             .filter(|panel| panel.destination().panel() != *panel)
@@ -911,6 +964,7 @@ pub(crate) mod tests {
             [
                 Panel::Series(SeriesFrom::Rules),
                 Panel::Series(SeriesFrom::Scenario),
+                Panel::Accounts,
                 Panel::Currencies,
                 Panel::Danger,
             ]
@@ -926,6 +980,7 @@ pub(crate) mod tests {
         });
         for (from, lit, back) in [
             // Reached from the overview, and back to it (shell.qml:927, :935).
+            (Panel::Accounts, Destination::Overview, Panel::Overview),
             (Panel::Currencies, Destination::Overview, Panel::Overview),
             (Panel::Danger, Destination::Overview, Panel::Overview),
             // The form for a new recurring payment lights the tab it was
@@ -947,9 +1002,15 @@ pub(crate) mod tests {
             assert_eq!(state.panel.get_untracked(), back, "{from:?}");
             assert_eq!(state.lit(), lit, "{from:?}: the same tab is chosen");
         }
-        // That is where each goes back to when it is done with.
+        // That is where each goes back to when it is done with, but
+        // emptying the book, which goes back to the manager it is reached
+        // from.
         for panel in lighting {
-            assert_eq!(panel.closes_to(), panel.destination().panel(), "{panel:?}");
+            let back = match panel {
+                Panel::Danger => Panel::Accounts,
+                _ => panel.destination().panel(),
+            };
+            assert_eq!(panel.closes_to(), back, "{panel:?}");
         }
         // On a destination's own panel its tab changes nothing: the panel
         // is not set again.
