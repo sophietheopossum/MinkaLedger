@@ -20,8 +20,8 @@
 //! The overview is `overview`'s: the accounts, the balance chart and what
 //! is coming. The payment form, on "+ payment", is `entry`'s. The
 //! recurring tab has "+ new", which opens the form for a new recurring
-//! payment, `series`'s. Every other panel has nothing in it yet but its
-//! title.
+//! payment, `series`'s. The scenarios, on "what if", are `scenarios`'s.
+//! Every other panel has nothing in it yet but its title.
 //!
 //! Over everything, at the foot of the window, is where a short
 //! confirmation shows, md3e's snackbar (`AppState::confirm`).
@@ -40,6 +40,7 @@ use crate::core::{Core, State, Status};
 use crate::entry;
 use crate::overview;
 use crate::rail::{BookPath, Rail};
+use crate::scenarios;
 use crate::series;
 use crate::state::{AppState, Destination, Panel, SeriesFrom};
 use crate::theme::*;
@@ -433,13 +434,15 @@ fn boxed(title: &'static str) -> Div {
 /// One page, hidden while another shows: the overview, which is three
 /// boxes of its own (`overview`), the payment form (`entry`), the recurring
 /// tab with its "+ new", the form for a new recurring payment (`series`),
-/// or a box with the panel's title, which is all there is of it yet.
+/// the scenarios (`scenarios`), or a box with the panel's title, which is
+/// all there is of it yet.
 fn panel(state: AppState, panel: Panel) -> Div {
     let built = match panel {
         Panel::Overview => overview::overview(state),
         Panel::Entry => entry::panel(state),
         Panel::Rules => series::recurring(state),
         Panel::Series(_) => series::panel(state),
+        Panel::Scenarios => scenarios::panel(state),
         _ => boxed(panel.title()),
     };
     built.dyn_style(move |s| {
@@ -690,6 +693,24 @@ pub(crate) mod tests {
                 modifiers: Modifiers::default(),
             });
             self.ui.update();
+        }
+
+        /// The pointer moved over the middle of `rect`, which is in
+        /// physical pixels, and left there.
+        pub(crate) fn point_at(&mut self, rect: RectI) {
+            self.ui.handle_event(WindowEvent::PointerMoved {
+                position: PointF::new(
+                    rect.x as f32 + rect.width as f32 / 2.0,
+                    rect.y as f32 + rect.height as f32 / 2.0,
+                ),
+                modifiers: Modifiers::default(),
+            });
+            self.ui.update();
+        }
+
+        /// The pointer moved away, where [`Open::click`] leaves it.
+        pub(crate) fn point_away(&mut self) {
+            self.point_at(RectI::new(0, 0, 2, 2));
         }
 
         /// The wheel turned `notches` notches over the middle of `rect`,
@@ -1365,8 +1386,8 @@ pub(crate) mod tests {
         // Reached from the overview, and back to it (shell.qml:927, :935).
         (Panel::Currencies, Destination::Overview, Panel::Overview),
         (Panel::Danger, Destination::Overview, Panel::Overview),
-        // The form for a new recurring payment, whichever way it was
-        // opened (shell.qml:448).
+        // The form for a new recurring payment, opened from the rules
+        // (shell.qml:448) or from a scenario.
         (
             Panel::Series(SeriesFrom::Rules),
             Destination::Rules,
@@ -1374,8 +1395,8 @@ pub(crate) mod tests {
         ),
         (
             Panel::Series(SeriesFrom::Scenario),
-            Destination::Rules,
-            Panel::Rules,
+            Destination::Scenarios,
+            Panel::Scenarios,
         ),
     ];
 

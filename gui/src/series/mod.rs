@@ -11,8 +11,9 @@
 //! `AppState::new_recurring`), and Create and Cancel go back there. A
 //! scenario's "Add a payment" opens it for a hypothetical payment, which
 //! counts only while that scenario is on (`AppState::new_hypothetical`):
-//! its header says so, in `purple`, and the payment is made in that
-//! scenario.
+//! its header says so, in `purple`, the payment is made in that scenario,
+//! "what if" is lit, and Create and Cancel go back to the scenarios with
+//! that scenario chosen (`scenarios`).
 //!
 //! What it holds is the window's ([`Series`], `AppState::series`), so a
 //! half-typed recurring payment is there again when the form is opened

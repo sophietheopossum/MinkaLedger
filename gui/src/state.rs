@@ -2,8 +2,9 @@
 //! is as of, what it shows of the core, what the core answered to the
 //! requests it makes as it opens, which accounts are chosen and which
 //! scenarios are on, what is typed in the payment form, in the new account
-//! form and in the form for a new recurring payment, the occurrence open in
-//! its editor, and the rule that editor asked the rules panel to open.
+//! form and in the form for a new recurring payment, what the scenarios
+//! panel holds, the occurrence open in its editor, and the rule that editor
+//! asked the rules panel to open.
 //!
 //! The QML keeps which panel shows in eleven booleans (shell.qml:34-38,
 //! :98-108), switched on and off by hand in each button's handler
@@ -19,6 +20,7 @@ use crate::model::reply::{Balance, balances as read_balances, currencies as read
 use crate::overview::new_account::NewAccount;
 use crate::overview::occurrence::Editing;
 use crate::rail::BookPath;
+use crate::scenarios::WhatIf;
 use crate::series::Series;
 use crate::today::{AsOf, iso};
 use anti_webui::prelude::*;
@@ -170,32 +172,36 @@ impl Panel {
 
     /// What shows once the panel is done with, by saving, by its own Done
     /// or by a cancel. The form for a new recurring payment goes back to
-    /// the rules when it was opened from them (`backFromSeries`,
-    /// shell.qml:167-173). Every other panel only hides itself, which
-    /// leaves the overview (shell.qml:899, :908, :920, :927, :935, :974,
-    /// :1011), and so does that form when a scenario opened it.
+    /// where it was opened from: the rules (`backFromSeries`,
+    /// shell.qml:167-173), or the scenarios, where the QML's went back to
+    /// the overview (Sophie's pick, 7/12/2026). Every other panel only
+    /// hides itself, which leaves the overview (shell.qml:899, :908, :920,
+    /// :927, :935, :974, :1011).
     pub fn closes_to(self) -> Panel {
         match self {
             Panel::Series(SeriesFrom::Rules) => Panel::Rules,
+            Panel::Series(SeriesFrom::Scenario) => Panel::Scenarios,
             _ => Panel::Overview,
         }
     }
 
     /// Which destination's tab is chosen while the panel shows. The form
-    /// for a new recurring payment lights "recurring", whichever
-    /// way it was opened (shell.qml:448). The currencies and emptying the
-    /// book have no button in the QML, and are reached from the overview
-    /// and go back to it, so they light the overview.
+    /// for a new recurring payment lights the tab it was opened from:
+    /// "recurring" from the rules (shell.qml:448), "what if" from a
+    /// scenario, where the QML lit "recurring" (Sophie's pick, 7/12/2026).
+    /// The currencies and emptying the book have no button in the QML, and
+    /// are reached from the overview and go back to it, so they light the
+    /// overview.
     pub fn destination(self) -> Destination {
         match self {
             Panel::Overview | Panel::Currencies | Panel::Danger => Destination::Overview,
             Panel::Entry => Destination::Entry,
-            Panel::Rules | Panel::Series(_) => Destination::Rules,
+            Panel::Rules | Panel::Series(SeriesFrom::Rules) => Destination::Rules,
             Panel::Import => Destination::Import,
             Panel::Export => Destination::Export,
             Panel::Payments => Destination::Payments,
             Panel::Graph => Destination::Graph,
-            Panel::Scenarios => Destination::Scenarios,
+            Panel::Scenarios | Panel::Series(SeriesFrom::Scenario) => Destination::Scenarios,
             Panel::Brief => Destination::Brief,
         }
     }
@@ -375,6 +381,10 @@ pub struct AppState {
     /// lasts while another panel shows, as the QML's form did while it was
     /// hidden, and the scenario it was opened for.
     pub series: Series,
+    /// What the scenarios panel holds (`scenarios`): the scenario chosen,
+    /// what it is asked and what it answered, which lasts while another
+    /// panel shows, as the QML's panel's did while it was hidden.
+    pub what_if: WhatIf,
     /// The occurrence open in the overview's editor, if one is, and what
     /// is typed in it (`overview::occurrence`).
     pub editing: Editing,
@@ -407,6 +417,7 @@ impl AppState {
             payment: Payment::new(today),
             account: NewAccount::new(),
             series: Series::new(today),
+            what_if: WhatIf::new(),
             editing: Editing::new(),
             asked_rule: signal(None),
             book: signal(book),
@@ -489,25 +500,32 @@ impl AppState {
     /// panel of another destination gives way to it, and so does a panel
     /// that lights this tab without being its own: CURRENCIES and EMPTY
     /// THIS BOOK lead back to the overview, and the form for a new
-    /// recurring payment to the rules. On the tab's own panel nothing
-    /// changes.
+    /// recurring payment to the rules or to the scenarios, whichever it was
+    /// opened from. On the tab's own panel nothing changes.
     ///
     /// The QML's "recurring" button closed that form to the overview, as it
     /// closed the rules, and dropped the scenario the form was for
     /// (shell.qml:448-455). Here a click on the lit tab opens that tab's own
-    /// panel, as tabs do, so "recurring" on the form opened from a scenario
-    /// opens RECURRING PAYMENTS, not the overview. For the form opened from
-    /// the rules that is also where it goes back to when it is done with
-    /// ([`Panel::closes_to`]); the one opened from a scenario goes back to
-    /// the overview.
+    /// panel, as tabs do, which is also where the form goes back to when it
+    /// is done with ([`Panel::closes_to`]).
     pub fn show(self, to: Destination) {
         self.open(to.panel());
     }
 
     /// The panel that shows is done with: what it goes back to shows
-    /// ([`Panel::closes_to`]).
+    /// ([`Panel::closes_to`]). The form for a hypothetical payment goes
+    /// back to the scenarios with its scenario chosen, so that what was
+    /// made shows under it (Sophie's pick, 7/12/2026).
     pub fn close(self) {
-        self.open(self.panel.get_untracked().closes_to());
+        let from = self.panel.get_untracked();
+        batch(|| {
+            if from == Panel::Series(SeriesFrom::Scenario)
+                && let Some(scenario) = self.series.scenario.get_untracked()
+            {
+                self.what_if.chosen.set(Some(scenario.scenario_id));
+            }
+            self.open(from.closes_to());
+        });
     }
 
     /// "+ new" on the recurring tab: the form for a new recurring payment
@@ -524,7 +542,8 @@ impl AppState {
 
     /// A scenario's "Add a payment": the same form, for a payment that
     /// counts only while `scenario` is on (`addPaymentRequested`,
-    /// shell.qml:948-955). What is typed in the form stays, as in the QML.
+    /// shell.qml:948-955), with "what if" lit. What is typed in the form
+    /// stays, as in the QML.
     pub fn new_hypothetical(self, scenario: Hypothetical) {
         batch(|| {
             self.series.scenario.set(Some(scenario));
@@ -772,10 +791,11 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_panel_closes_to_the_overview_but_the_new_rule_form_opened_from_the_rules() {
+    fn a_panel_closes_to_the_overview_but_the_new_rule_form_to_where_it_was_opened_from() {
         for panel in Panel::ALL {
             let back = match panel {
                 Panel::Series(SeriesFrom::Rules) => Panel::Rules,
+                Panel::Series(SeriesFrom::Scenario) => Panel::Scenarios,
                 _ => Panel::Overview,
             };
             assert_eq!(panel.closes_to(), back, "{panel:?}");
@@ -788,18 +808,41 @@ pub(crate) mod tests {
         assert_eq!(state.panel.get_untracked(), Panel::Rules);
         state.close();
         assert_eq!(state.panel.get_untracked(), Panel::Overview);
-        // What if, "Add a payment", saved: the overview.
+        // What if, "Add a payment" for the second scenario, saved: back at
+        // the scenarios, the second chosen, whatever was chosen meanwhile.
         state.open(Panel::Scenarios);
+        state.what_if.chosen.set(Some(2));
+        state.new_hypothetical(Hypothetical {
+            scenario_id: 2,
+            name: "A cheaper flat".into(),
+        });
+        state.what_if.chosen.set(None);
+        state.close();
+        assert_eq!(state.panel.get_untracked(), Panel::Scenarios);
+        assert_eq!(state.what_if.chosen.get_untracked(), Some(2));
+        // Opened with no scenario named, it chooses none.
+        state.what_if.chosen.set(Some(5));
+        state.new_recurring();
         state.open(Panel::Series(SeriesFrom::Scenario));
         state.close();
-        assert_eq!(state.panel.get_untracked(), Panel::Overview);
+        assert_eq!(state.panel.get_untracked(), Panel::Scenarios);
+        assert_eq!(state.what_if.chosen.get_untracked(), Some(5));
+        // From the rules' form, the scenario is not touched.
+        state.new_recurring();
+        state.close();
+        assert_eq!(state.what_if.chosen.get_untracked(), Some(5));
     }
 
     #[test]
-    fn the_form_for_a_new_rule_lights_recurring_and_the_overviews_own_panels_the_overview() {
-        for from in [SeriesFrom::Rules, SeriesFrom::Scenario] {
-            assert_eq!(Panel::Series(from).destination(), Destination::Rules);
-        }
+    fn the_form_for_a_new_rule_lights_the_tab_it_was_opened_from() {
+        assert_eq!(
+            Panel::Series(SeriesFrom::Rules).destination(),
+            Destination::Rules
+        );
+        assert_eq!(
+            Panel::Series(SeriesFrom::Scenario).destination(),
+            Destination::Scenarios
+        );
         assert_eq!(Panel::Currencies.destination(), Destination::Overview);
         assert_eq!(Panel::Danger.destination(), Destination::Overview);
     }
@@ -852,8 +895,8 @@ pub(crate) mod tests {
             // Reached from the overview, and back to it (shell.qml:927, :935).
             (Panel::Currencies, Destination::Overview, Panel::Overview),
             (Panel::Danger, Destination::Overview, Panel::Overview),
-            // The form for a new recurring payment lights "recurring",
-            // which leads to the rules, whichever way it was opened.
+            // The form for a new recurring payment lights the tab it was
+            // opened from, which leads to the rules or to the scenarios.
             (
                 Panel::Series(SeriesFrom::Rules),
                 Destination::Rules,
@@ -861,8 +904,8 @@ pub(crate) mod tests {
             ),
             (
                 Panel::Series(SeriesFrom::Scenario),
-                Destination::Rules,
-                Panel::Rules,
+                Destination::Scenarios,
+                Panel::Scenarios,
             ),
         ] {
             state.open(from);
@@ -871,16 +914,9 @@ pub(crate) mod tests {
             assert_eq!(state.panel.get_untracked(), back, "{from:?}");
             assert_eq!(state.lit(), lit, "{from:?}: the same tab is chosen");
         }
-        // That is where each goes back to when it is done with, but the
-        // form opened from a scenario, which goes back to the overview: its
-        // tab is "recurring", and a tab leads to its own panel.
+        // That is where each goes back to when it is done with.
         for panel in lighting {
-            let same = panel.closes_to() == panel.destination().panel();
-            assert_eq!(
-                same,
-                panel != Panel::Series(SeriesFrom::Scenario),
-                "{panel:?}"
-            );
+            assert_eq!(panel.closes_to(), panel.destination().panel(), "{panel:?}");
         }
         // On a destination's own panel its tab changes nothing: the panel
         // is not set again.

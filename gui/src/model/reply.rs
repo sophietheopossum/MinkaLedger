@@ -1,5 +1,6 @@
 //! The core's answers to the window's six first requests
-//! (`AppState::refresh`, shell.qml:137-153), as types.
+//! (`AppState::refresh`, shell.qml:137-153), and to `series.list`, which the
+//! scenarios panel asks for itself (`scenarios`), as types.
 //!
 //! A reply is read strictly. A field the core always writes has to be
 //! there, with its type. A field the core writes as null may be null or
@@ -29,6 +30,8 @@ pub const SCENARIOS: &str = "scenario.list";
 pub const ACCOUNTS: &str = "account.list";
 pub const CURRENCIES: &str = "currency.list";
 pub const PROJECTION: &str = "forecast.project";
+/// What the scenarios panel asks for besides (modules/ScenarioPanel.qml:46).
+pub const SERIES: &str = "series.list";
 
 /// A reply that could not be read: the method that was answered, and what
 /// in its answer is wrong, as a path into it (`occurrences[3].value_on`).
@@ -91,6 +94,43 @@ pub struct Scenario {
     pub series_count: i64,
     /// How many of them cancel a payment of the book's own.
     pub supersedes_count: i64,
+}
+
+/// A row of `series.list` (the core's `series.list`, the QML's `series`,
+/// modules/ScenarioPanel.qml:21), as far as the scenarios panel reads it: a
+/// recurring payment, a leg of a chain, or a part of a rule changed from a
+/// date, of the book's own or of a scenario.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SeriesRow {
+    pub id: i64,
+    pub description: String,
+    pub rrule: String,
+    pub dtstart: NaiveDate,
+    /// The scenario it is a change in; none for the book's own.
+    pub scenario_id: Option<i64>,
+    /// The recurring payment it cancels, when it is a scenario's cancel,
+    /// and that payment's description.
+    pub supersedes_id: Option<i64>,
+    pub supersedes: Option<String>,
+    /// How many postings it has: none for a cancel, which moves no money.
+    /// None where the core did not say.
+    pub postings: Option<i64>,
+    /// Its primary leg's amount and currency; none for a cancel, which
+    /// moves no money.
+    pub amount_minor: Option<Minor>,
+    pub currency: Option<String>,
+    /// The chain it is a leg of, and where in it, 0 for the first.
+    pub chain_id: Option<i64>,
+    pub chain_seq: Option<i64>,
+    /// The rule it is part of: one number for every leg of a chain and
+    /// every part of a rule changed from a date, which is what a cancel
+    /// cancels (`lineage_id`; the core's `forecast::lineage_map`). None
+    /// where the core did not say it.
+    pub lineage_id: Option<i64>,
+    /// Whether it is in its rule's newest part. The core says so of every
+    /// row; one it did not say it of is taken as the newest, as the QML
+    /// took it (`s.latest !== false`, ScenarioPanel.qml:75).
+    pub latest: Option<bool>,
 }
 
 /// Every account, the closed ones too, with what refers to it: a row of
@@ -218,6 +258,28 @@ pub fn scenarios(reply: &Value) -> Result<Vec<Scenario>, Unreadable> {
             note: row.opt_text("note")?,
             series_count: row.int("series_count")?,
             supersedes_count: row.int("supersedes_count")?,
+        })
+    })
+}
+
+/// Reads `series.list`.
+pub fn series_list(reply: &Value) -> Result<Vec<SeriesRow>, Unreadable> {
+    each(SERIES, "", list(SERIES, reply)?, |row| {
+        Ok(SeriesRow {
+            id: row.int("id")?,
+            description: row.text("description")?,
+            rrule: row.text("rrule")?,
+            dtstart: row.date("dtstart")?,
+            scenario_id: row.opt_int("scenario_id")?,
+            supersedes_id: row.opt_int("supersedes_id")?,
+            supersedes: row.opt_text("supersedes")?,
+            postings: row.opt_int("postings")?,
+            amount_minor: row.opt_int("amount_minor")?,
+            currency: row.opt_text("currency")?,
+            chain_id: row.opt_int("chain_id")?,
+            chain_seq: row.opt_int("chain_seq")?,
+            lineage_id: row.opt_int("lineage_id")?,
+            latest: row.opt_flag("latest")?,
         })
     })
 }
@@ -417,6 +479,16 @@ impl<'a> Fields<'a> {
         self.given(name)?
             .as_bool()
             .ok_or_else(|| self.wrong(name, "is not true or false"))
+    }
+
+    fn opt_flag(&self, name: &str) -> Result<Option<bool>, Unreadable> {
+        match self.fields.get(name) {
+            None | Some(Value::Null) => Ok(None),
+            Some(value) => value
+                .as_bool()
+                .map(Some)
+                .ok_or_else(|| self.wrong(name, "is not true or false")),
+        }
     }
 
     fn date(&self, name: &str) -> Result<NaiveDate, Unreadable> {
@@ -799,9 +871,68 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_series_row_is_read_as_the_core_writes_it_a_cancels_amount_none() {
+        let read = series_list(&json!([
+            { "id": 1, "description": "Rent", "rrule": "FREQ=MONTHLY;BYMONTHDAY=1",
+              "dtstart": "2027-01-01", "until_on": null, "weekend_rule": "none",
+              "scenario_id": null, "postings": 2, "supersedes_id": null, "supersedes": null,
+              "amount_minor": -90_000, "currency": "GBP", "chain_id": null, "chain_seq": null,
+              "chain_len": null, "from_account": "Current", "to_account": "Rent",
+              "head_id": null, "from_account_id": 1, "to_account_id": 4, "lineage_id": 1,
+              "latest": true },
+            { "id": 2, "description": "cancelled: Rent", "rrule": "FREQ=MONTHLY;BYMONTHDAY=1",
+              "dtstart": "2027-01-01", "scenario_id": 3, "supersedes_id": 1,
+              "supersedes": "Rent", "amount_minor": null, "currency": null },
+        ]))
+        .unwrap();
+        assert_eq!(
+            read[0],
+            SeriesRow {
+                id: 1,
+                description: "Rent".into(),
+                rrule: "FREQ=MONTHLY;BYMONTHDAY=1".into(),
+                dtstart: day(2027, 1, 1),
+                scenario_id: None,
+                supersedes_id: None,
+                supersedes: None,
+                postings: Some(2),
+                amount_minor: Some(-90_000),
+                currency: Some("GBP".into()),
+                chain_id: None,
+                chain_seq: None,
+                lineage_id: Some(1),
+                latest: Some(true),
+            }
+        );
+        assert_eq!(read[1].scenario_id, Some(3));
+        assert_eq!(read[1].supersedes.as_deref(), Some("Rent"));
+        assert_eq!((read[1].amount_minor, read[1].latest), (None, None));
+        assert_eq!(read[1].postings, None);
+        assert_eq!(read[1].lineage_id, None);
+        let refused = series_list(&json!([
+            { "id": 1, "description": "Rent", "rrule": "FREQ=DAILY", "dtstart": "1/1/2027" },
+        ]))
+        .unwrap_err();
+        assert_eq!(
+            refused.to_string(),
+            "series.list: [0].dtstart is not a date written YYYY-MM-DD"
+        );
+        let refused = series_list(&json!([
+            { "id": 1, "description": "Rent", "rrule": "FREQ=DAILY", "dtstart": "2027-01-01",
+              "latest": "yes" },
+        ]))
+        .unwrap_err();
+        assert_eq!(
+            refused.to_string(),
+            "series.list: [0].latest is not true or false"
+        );
+    }
+
+    #[test]
     fn an_answer_of_the_wrong_shape_is_refused() {
         for (read, method) in [
             (balances(&json!({})).map(drop), BALANCES),
+            (series_list(&json!({})).map(drop), SERIES),
             (history(&json!(null)).map(drop), HISTORY),
             (scenarios(&json!("none")).map(drop), SCENARIOS),
             (accounts(&json!(3)).map(drop), ACCOUNTS),
