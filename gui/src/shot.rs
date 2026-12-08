@@ -75,6 +75,39 @@
 //! drawn, without the window hearing of it, and which "Record as paid" then
 //! sends and the core refuses.
 //!
+//! The `series-` views are the window on the form for a new recurring
+//! payment, over the same small book, filled in before the window is built
+//! ([`Recurring`], [`fill_series`]), the dates of its rule asked of the book
+//! as the form opens: `series-new` the form as "+ new" opens it;
+//! `series-31st` monthly on the 31st, with its next five dates;
+//! `series-weekly` weekly, on a Friday; `series-chain` a chain of two stops,
+//! with its route; `series-ends-on` ending on a date; `series-ends-after`
+//! ending after 24 payments, with the date of the last; `series-weekend`
+//! monthly on the 5th, moved later off a weekend; `series-hypothetical` a
+//! payment only in the scenario of the cheaper flat; `series-refused` a
+//! custom rule that counts its payments, which the book would refuse and
+//! the form does not send: its hint says why, and Ctrl+Enter makes
+//! nothing; `series-creating` a payment whose write is in
+//! flight, so set by hand. The recurring tab, with its "+ new", is
+//! `seeded --panel recurring`.
+//!
+//! The `scenario-` views are the window on the scenarios, over the same
+//! small book with the chain of [`card_top_up`] and two scenarios more,
+//! "Live with family", which cancels the rent, and "Holiday", which changes
+//! nothing, and with a bus pass added to "A cheaper flat", which is
+//! switched on ([`Scenarios`], [`fill_scenarios`]): `scenario-list` the
+//! scenarios as the panel opens; `scenario-chosen` with "A cheaper flat"
+//! chosen and its two changes; `scenario-armed` with its × armed;
+//! `scenario-change-armed` with the bus pass's × armed; `scenario-hover`
+//! with the pointer over the bus pass's line, which shows its ×;
+//! `scenario-cancel`
+//! with the payments it can cancel listed; `scenario-new` once "+ scenario"
+//! is pressed; `scenario-empty` with "Holiday" chosen; `scenario-hypothetical`
+//! once "Add a payment" is pressed for "A cheaper flat", which opens the form
+//! for a new recurring payment for it; `scenario-refused` with a new
+//! scenario named as one the book has, which Create sent and the core
+//! refused.
+//!
 //! `--select`, `--copy` and `--pointer` ([`Acts`]) do in the window what
 //! someone at it would before it is drawn, as the toolkit's own events:
 //! click accounts in ACCOUNTS, a shift-click after the first, open an
@@ -87,11 +120,14 @@ use crate::kit::gallery::{Refs, gallery};
 use crate::kit::pickers::PAUSE;
 use crate::model::lines::chart_account_ids;
 use crate::model::reply;
+use crate::model::rule::{Preset, Weekday, Weekend};
 use crate::model::upcoming::group_upcoming;
 use crate::overview::new_account::Kind;
 use crate::overview::occurrence;
 use crate::rail::{BookPath, World};
-use crate::state::{AppState, Panel};
+use crate::scenarios::Armed;
+use crate::series::Ends;
+use crate::state::{AppState, Hypothetical, Panel, SeriesFrom};
 use crate::theme;
 use crate::today;
 use anti_webui::app::headless;
@@ -144,6 +180,73 @@ pub enum View {
     /// The window over the book [`seed`] makes, on the overview, with what
     /// [`Opened`] says open in it.
     Opened(Opened),
+    /// The window over the book [`seed`] makes, on the form for a new
+    /// recurring payment, filled in as [`Recurring`] says.
+    Series(Recurring),
+    /// The window over the book [`seed`] makes, with more scenarios, on
+    /// the scenarios, as [`Scenarios`] says.
+    WhatIf(Scenarios),
+}
+
+/// What the scenarios panel shows in a picture of it ([`fill_scenarios`]),
+/// over the seeded book with a chain and two scenarios more, as of the day
+/// the picture is: "A cheaper flat", switched on, with the cheaper rent in
+/// the rent's place and a bus pass; "Live with family", which cancels the
+/// rent; and "Holiday", which changes nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scenarios {
+    /// The scenarios, none chosen.
+    List,
+    /// "A cheaper flat" chosen, with its changes.
+    Chosen,
+    /// The same with its × armed.
+    Armed,
+    /// The same with the bus pass's × armed.
+    ChangeArmed,
+    /// The same with the pointer over the bus pass's line: its × shows.
+    Hover,
+    /// The same with the payments it can cancel listed.
+    Cancel,
+    /// "+ scenario" pressed: a new scenario's name asked for, with the keys
+    /// in it.
+    Naming,
+    /// "Holiday" chosen.
+    Empty,
+    /// "Add a payment" pressed for "A cheaper flat": the form for a new
+    /// recurring payment, for one only in it.
+    Hypothetical,
+    /// A new scenario named "A cheaper flat", created: the core's refusal
+    /// on the note line.
+    Refused,
+}
+
+/// What the form for a new recurring payment holds in a picture of it
+/// ([`fill_series`]). Each is over the seeded book, as of the day the
+/// picture is, which is the form's start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Recurring {
+    /// Nothing typed, as "+ new" opens it.
+    New,
+    /// The rent from Current, monthly on the 31st.
+    Day31,
+    /// The weekly shop, every Friday.
+    Weekly,
+    /// A chain from Current through Savings and the card to Groceries, on
+    /// the 15th, the leg from the card less.
+    Chain,
+    /// The card paid from Current on the 20th, until 20/6/2027.
+    EndsOn,
+    /// Savings paid into on the 28th, 24 times.
+    EndsAfter,
+    /// The rent on the 5th, moved later when that is a weekend.
+    Weekend,
+    /// A smaller flat's rent, only in the scenario "A cheaper flat".
+    Hypothetical,
+    /// A custom rule that counts its payments, which the book would refuse:
+    /// the form does not send it when Ctrl+Enter is pressed, and says why.
+    Refused,
+    /// The rent of `Day31` while its write is in flight.
+    Creating,
 }
 
 /// What is open in a picture of the overview ([`open_on_the_overview`]),
@@ -211,7 +314,7 @@ pub enum Form {
 
 impl View {
     /// Every view, with the name `--shot` takes for it.
-    pub const ALL: [(&'static str, View); 30] = [
+    pub const ALL: [(&'static str, View); 50] = [
         ("refusal", View::Refusal),
         ("empty", View::Empty),
         ("seeded", View::Seeded),
@@ -248,6 +351,32 @@ impl View {
             "occurrence-plain-refused",
             View::Opened(Opened::OccurrencePlainRefused),
         ),
+        ("series-new", View::Series(Recurring::New)),
+        ("series-31st", View::Series(Recurring::Day31)),
+        ("series-weekly", View::Series(Recurring::Weekly)),
+        ("series-chain", View::Series(Recurring::Chain)),
+        ("series-ends-on", View::Series(Recurring::EndsOn)),
+        ("series-ends-after", View::Series(Recurring::EndsAfter)),
+        ("series-weekend", View::Series(Recurring::Weekend)),
+        ("series-hypothetical", View::Series(Recurring::Hypothetical)),
+        ("series-refused", View::Series(Recurring::Refused)),
+        ("series-creating", View::Series(Recurring::Creating)),
+        ("scenario-list", View::WhatIf(Scenarios::List)),
+        ("scenario-chosen", View::WhatIf(Scenarios::Chosen)),
+        ("scenario-armed", View::WhatIf(Scenarios::Armed)),
+        (
+            "scenario-change-armed",
+            View::WhatIf(Scenarios::ChangeArmed),
+        ),
+        ("scenario-hover", View::WhatIf(Scenarios::Hover)),
+        ("scenario-cancel", View::WhatIf(Scenarios::Cancel)),
+        ("scenario-new", View::WhatIf(Scenarios::Naming)),
+        ("scenario-empty", View::WhatIf(Scenarios::Empty)),
+        (
+            "scenario-hypothetical",
+            View::WhatIf(Scenarios::Hypothetical),
+        ),
+        ("scenario-refused", View::WhatIf(Scenarios::Refused)),
     ];
 
     pub fn named(name: &str) -> Option<View> {
@@ -274,6 +403,8 @@ impl View {
             || self.is_kit()
             || self.form().is_some()
             || self.opened().is_some()
+            || self.recurring().is_some()
+            || self.what_if().is_some()
     }
 
     /// What the payment form holds, for a picture of it.
@@ -292,6 +423,23 @@ impl View {
         }
     }
 
+    /// What the form for a new recurring payment holds, for a picture of
+    /// it.
+    pub fn recurring(self) -> Option<Recurring> {
+        match self {
+            View::Series(recurring) => Some(recurring),
+            _ => None,
+        }
+    }
+
+    /// What the scenarios panel shows, for a picture of it.
+    pub fn what_if(self) -> Option<Scenarios> {
+        match self {
+            View::WhatIf(shown) => Some(shown),
+            _ => None,
+        }
+    }
+
     /// Whether the picture is of the kit's page, not of the window.
     pub fn is_kit(self) -> bool {
         matches!(
@@ -306,7 +454,12 @@ impl View {
 
     /// Whether its book is the one [`seed`] makes.
     fn is_seeded(self) -> bool {
-        self == View::Seeded || self.is_kit() || self.form().is_some() || self.opened().is_some()
+        self == View::Seeded
+            || self.is_kit()
+            || self.form().is_some()
+            || self.opened().is_some()
+            || self.recurring().is_some()
+            || self.what_if().is_some()
     }
 }
 
@@ -868,14 +1021,20 @@ fn open_on_the_kit(ui: &mut Ui, view: View, refs: Refs, scale: f64) -> Result<()
 /// picker, the page's first input, which comes after the page's box.
 const TABS_AT_MOST: usize = 4;
 
-/// A click at `at`, in the window's physical pixels, with the pointer
-/// moved there first.
-fn press(ui: &mut Ui, at: PointF) {
+/// The pointer moved to `at`, in the window's physical pixels, and left
+/// there.
+fn point(ui: &mut Ui, at: PointF) {
     ui.handle_event(WindowEvent::PointerMoved {
         position: at,
         modifiers: Modifiers::default(),
     });
     ui.update();
+}
+
+/// A click at `at`, in the window's physical pixels, with the pointer
+/// moved there first.
+fn press(ui: &mut Ui, at: PointF) {
+    point(ui, at);
     for pressed in [true, false] {
         ui.handle_event(WindowEvent::PointerButton {
             position: at,
@@ -971,6 +1130,305 @@ fn payment_pixels(
     }
 }
 
+/// The pixels of a picture of the form for a new recurring payment, at
+/// rest, as [`pixels`] draws the window's: filled in as `form` says before
+/// the window is built ([`fill_series`]), the rule's dates asked of the
+/// book as the form opens, and for `Refused`, Ctrl+Enter, from the
+/// description, which has the keys as the form opens.
+fn series_pixels(
+    drawn: Drawn,
+    form: Recurring,
+    today: NaiveDate,
+    scale: f64,
+) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let (width, height, scale) = size(scale);
+    let failed: Rc<RefCell<Option<String>>> = Rc::default();
+    let told = failed.clone();
+    let window = move || {
+        let state = state_for(drawn, Panel::Series(SeriesFrom::Rules), today);
+        if let Err(why) = fill_series(state, form) {
+            *told.borrow_mut() = Some(why);
+        }
+        frame::root(state)
+    };
+    let drive = move |ui: &mut Ui| {
+        if form == Recurring::Refused {
+            let ctrl = Modifiers {
+                ctrl: true,
+                ..Modifiers::default()
+            };
+            key(ui, NamedKey::Enter, ctrl);
+        }
+    };
+    let rgba = headless::render_settled_rgba(width, height, scale, window, drive)?;
+    match failed.borrow_mut().take() {
+        Some(why) => Err(why.into()),
+        None => Ok(rgba),
+    }
+}
+
+/// Fills the form for a new recurring payment in as `form` says, over the
+/// seeded book, on the form opened from the rules, or for `Hypothetical`
+/// from the scenario "A cheaper flat".
+fn fill_series(state: AppState, form: Recurring) -> Result<(), String> {
+    let account = |name: &str| account_named(state, name);
+    let s = state.series;
+    let (current, rent) = (account("Current")?, account("Rent")?);
+    let payment = |amount: &str, description: &str, from: i64, to: i64| {
+        s.amount.set(amount.to_owned());
+        s.description.set(description.to_owned());
+        s.from.set(Some(from));
+        s.to.set(Some(to));
+    };
+    match form {
+        Recurring::New => {}
+        Recurring::Day31 | Recurring::Creating => {
+            payment("900", "Rent", current, rent);
+            s.day.set("31".to_owned());
+            s.saving.set(form == Recurring::Creating);
+        }
+        Recurring::Weekly => {
+            payment("42.50", "Weekly shop", current, account("Groceries")?);
+            s.preset.set(Preset::Weekly);
+            s.weekday.set(Weekday::Fri);
+        }
+        Recurring::Chain => {
+            payment("100", "Card top-up", current, account("Groceries")?);
+            s.day.set("15".to_owned());
+            s.add_stop(Some(account("Savings")?), "");
+            s.add_stop(Some(account("Card")?), "99.50");
+        }
+        Recurring::EndsOn => {
+            payment("150", "Card repayment", current, account("Card")?);
+            s.day.set("20".to_owned());
+            s.ends.set(Ends::OnDate);
+            s.end_on.set("20/6/2027".to_owned());
+        }
+        Recurring::EndsAfter => {
+            payment("100", "Savings plan", current, account("Savings")?);
+            s.day.set("28".to_owned());
+            s.ends.set(Ends::After);
+            s.count.set("24".to_owned());
+        }
+        Recurring::Weekend => {
+            payment("900", "Rent", current, rent);
+            s.day.set("5".to_owned());
+            s.weekend.set(Weekend::Later);
+        }
+        Recurring::Hypothetical => {
+            let (scenario_id, name) = scenario_named(state, "A cheaper flat")?;
+            state.new_hypothetical(Hypothetical { scenario_id, name });
+            payment("700", "Smaller flat", current, rent);
+        }
+        Recurring::Refused => {
+            payment("12", "Magazine", current, account("Groceries")?);
+            s.preset.set(Preset::Custom);
+            s.custom.set("FREQ=MONTHLY;BYMONTHDAY=1;COUNT=3".to_owned());
+        }
+    }
+    Ok(())
+}
+
+/// The pixels of a picture of the scenarios, at rest, as [`pixels`] draws
+/// the window's: what `shown` says made and chosen before the window is
+/// built ([`fill_scenarios`]), and what is done once it is laid out, as
+/// someone at it would: a click on "+ scenario" for `Naming`, on "Add a
+/// payment" for `Hypothetical` and on Create for `Refused`, and for `Hover`
+/// the pointer put over the bus pass.
+fn scenario_pixels(
+    drawn: Drawn,
+    shown: Scenarios,
+    today: NaiveDate,
+    scale: f64,
+) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let (width, height, scale) = size(scale);
+    let failed: Rc<RefCell<Option<String>>> = Rc::default();
+    let (told, clicked) = (failed.clone(), failed.clone());
+    let window = move || {
+        let state = state_for(drawn, Panel::Scenarios, today);
+        if let Err(why) = fill_scenarios(state, shown) {
+            *told.borrow_mut() = Some(why);
+        }
+        frame::root(state)
+    };
+    let drive = move |ui: &mut Ui| {
+        let (text, pressed) = match shown {
+            Scenarios::Naming => ("+ scenario", true),
+            Scenarios::Hypothetical => ("Add a payment", true),
+            Scenarios::Refused => ("Create", true),
+            Scenarios::Hover => ("Bus pass", false),
+            _ => return,
+        };
+        match leftmost_text(text) {
+            Some(at) => {
+                let middle = PointF::new(
+                    at.x as f32 + at.width as f32 / 2.0,
+                    at.y as f32 + at.height as f32 / 2.0,
+                );
+                if pressed {
+                    press(ui, middle);
+                } else {
+                    point(ui, middle);
+                }
+            }
+            None => *clicked.borrow_mut() = Some(format!("{text} does not show")),
+        }
+    };
+    let rgba = headless::render_settled_rgba(width, height, scale, window, drive)?;
+    match failed.borrow_mut().take() {
+        Some(why) => Err(why.into()),
+        None => Ok(rgba),
+    }
+}
+
+/// What the picture's book answers to `method`, asked through `state`'s
+/// core as the window asks: as a write, which the window hears of, or as a
+/// quiet read. The book answers before the call returns.
+fn answered(state: AppState, method: &str, params: Value, write: bool) -> Result<Value, String> {
+    let got: Rc<RefCell<Option<Result<Value, String>>>> = Rc::default();
+    let kept = got.clone();
+    let named = method.to_owned();
+    let hear = move |reply: crate::core::Reply| {
+        *kept.borrow_mut() = Some(reply.map_err(|failed| format!("{named}: {failed}")));
+    };
+    if write {
+        state.write(method, params, hear);
+    } else {
+        state.quiet(method, params, hear);
+    }
+    let answer = got.borrow_mut().take();
+    answer.unwrap_or_else(|| Err(format!("{method} was not answered")))
+}
+
+fn written(state: AppState, method: &str, params: Value) -> Result<Value, String> {
+    answered(state, method, params, true)
+}
+
+fn asked(state: AppState, method: &str, params: Value) -> Result<Value, String> {
+    answered(state, method, params, false)
+}
+
+/// What [`more_scenarios`] made, by id.
+struct MoreScenarios {
+    flat: i64,
+    bus_pass: i64,
+    holiday: i64,
+}
+
+/// Adds to the seeded book, through `state`'s core as the window writes:
+/// the chain of [`card_top_up`]; a bus pass, 45.00 from Current to Groceries
+/// on the 3rd of each month from 1/1/2027, in "A cheaper flat"; a scenario
+/// "Live with family" that cancels the rent; and a scenario "Holiday" with
+/// no change. "A cheaper flat" is switched on.
+fn more_scenarios(state: AppState) -> Result<MoreScenarios, String> {
+    card_top_up(state)?;
+    let (current, groceries) = (
+        account_named(state, "Current")?,
+        account_named(state, "Groceries")?,
+    );
+    let (flat, _) = scenario_named(state, "A cheaper flat")?;
+    let rent = asked(state, "series.list", json!({}))?
+        .as_array()
+        .and_then(|rows| {
+            rows.iter()
+                .find(|row| row["description"] == "Rent" && row["scenario_id"].is_null())
+                .and_then(|row| row["id"].as_i64())
+        })
+        .ok_or("the sample book has no rent")?;
+    let id = |made: Value, what: &str| {
+        made["id"]
+            .as_i64()
+            .ok_or_else(|| format!("{what} has no id"))
+    };
+    let bus_pass = id(
+        written(
+            state,
+            "series.create",
+            json!({
+                "description": "Bus pass", "rrule": "FREQ=MONTHLY;BYMONTHDAY=3",
+                "dtstart": "2027-01-01", "scenario_id": flat,
+                "postings": [
+                    { "account_id": current, "amount_minor": -4_500, "role": "primary" },
+                    { "account_id": groceries, "amount_minor": 4_500, "role": "balancing" },
+                ],
+            }),
+        )?,
+        "the bus pass",
+    )?;
+    let family = id(
+        written(
+            state,
+            "scenario.create",
+            json!({ "name": "Live with family" }),
+        )?,
+        "Live with family",
+    )?;
+    written(
+        state,
+        "series.create",
+        json!({
+            "description": "cancelled: Rent", "rrule": "FREQ=MONTHLY;BYMONTHDAY=1",
+            "dtstart": "2027-01-01", "scenario_id": family, "supersedes_id": rent,
+            "postings": [],
+        }),
+    )?;
+    let holiday = id(
+        written(state, "scenario.create", json!({ "name": "Holiday" }))?,
+        "Holiday",
+    )?;
+    state.toggle_scenario(flat);
+    Ok(MoreScenarios {
+        flat,
+        bus_pass,
+        holiday,
+    })
+}
+
+/// Makes the scenarios [`more_scenarios`] makes, over the seeded book, and
+/// chooses, arms or opens in the panel what `shown` says.
+fn fill_scenarios(state: AppState, shown: Scenarios) -> Result<(), String> {
+    let more = more_scenarios(state)?;
+    let w = state.what_if;
+    match shown {
+        Scenarios::List | Scenarios::Naming => {}
+        Scenarios::Chosen | Scenarios::Hypothetical | Scenarios::Hover => {
+            w.chosen.set(Some(more.flat))
+        }
+        Scenarios::Armed => {
+            w.chosen.set(Some(more.flat));
+            w.armed.set(Some(Armed::Scenario(more.flat)));
+        }
+        Scenarios::ChangeArmed => {
+            w.chosen.set(Some(more.flat));
+            w.armed.set(Some(Armed::Change(more.bus_pass)));
+        }
+        Scenarios::Cancel => {
+            w.chosen.set(Some(more.flat));
+            w.cancelling.set(true);
+        }
+        Scenarios::Empty => w.chosen.set(Some(more.holiday)),
+        Scenarios::Refused => {
+            w.naming.set(true);
+            w.name.set("A cheaper flat".to_owned());
+        }
+    }
+    Ok(())
+}
+
+/// The id and the name of the scenario named `name` in the sample book.
+fn scenario_named(state: AppState, name: &str) -> Result<(i64, String), String> {
+    state
+        .loaded
+        .with_untracked(|loaded| {
+            reply::scenarios(loaded.scenarios.as_ref()?)
+                .ok()?
+                .into_iter()
+                .find(|scenario| scenario.name == name)
+                .map(|scenario| (scenario.id, scenario.name))
+        })
+        .ok_or_else(|| format!("the sample book has no scenario named {name:?}"))
+}
+
 /// The pixels of a picture of the overview with what `opened` says open in
 /// it, at rest, as [`pixels`] draws the window's: the form filled in, or
 /// the occurrence opened, before the window is built
@@ -1051,16 +1509,7 @@ fn open_on_the_overview(state: AppState, opened: Opened) -> Result<(), String> {
             }
         }
         Opened::OccurrenceWhatIf => {
-            let what_if = state
-                .loaded
-                .with_untracked(|loaded| {
-                    reply::scenarios(loaded.scenarios.as_ref()?)
-                        .ok()?
-                        .into_iter()
-                        .find(|scenario| scenario.name == "A cheaper flat")
-                        .map(|scenario| scenario.id)
-                })
-                .ok_or("the sample book has no scenario named \"A cheaper flat\"")?;
+            let (what_if, _) = scenario_named(state, "A cheaper flat")?;
             state.toggle_scenario(what_if);
             open_row(state, "Cheaper rent")?;
         }
@@ -1327,6 +1776,10 @@ pub fn write(shot: &Shot, world: &World) -> Result<(), Failed> {
         payment_pixels(drawn, form, today, shot.scale)
     } else if let Some(opened) = shot.view.opened() {
         opened_pixels(drawn, opened, today, shot.scale)
+    } else if let Some(form) = shot.view.recurring() {
+        series_pixels(drawn, form, today, shot.scale)
+    } else if let Some(shown) = shot.view.what_if() {
+        scenario_pixels(drawn, shown, today, shot.scale)
     } else {
         pixels(drawn, shot.panel, today, shot.scale, shot.acts.clone())
     }
@@ -1986,6 +2439,75 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_scenario_views_make_and_choose_what_they_say() {
+        let scratch = Scratch::new("shown-scenarios");
+        let place = place(&scratch);
+        for (i, shown) in [
+            Scenarios::List,
+            Scenarios::Chosen,
+            Scenarios::Armed,
+            Scenarios::ChangeArmed,
+            Scenarios::Hover,
+            Scenarios::Cancel,
+            Scenarios::Empty,
+            Scenarios::Refused,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let file = place.join(format!("scenarios-{i}.db"));
+            let path = BookPath::of(&file, || unreachable!()).unwrap();
+            let mut book = Book::open(path.as_str()).unwrap();
+            seed(&mut book).unwrap();
+            let book = Rc::new(RefCell::new(Some(book)));
+            let mut o = Open::built(1.0, frame::WIDTH, frame::HEIGHT, move || {
+                let state = state_for(Drawn::Book(path, book), Panel::Scenarios, day(2026, 12, 5));
+                fill_scenarios(state, shown).unwrap();
+                (state, frame::root(state))
+            });
+            let w = o.state.what_if;
+            // The four scenarios, the cheaper flat on, with its two changes,
+            // the cheaper rent by its own description, and the rent that
+            // "Live with family" cancels.
+            for line in [
+                "A cheaper flat",
+                "2 changes",
+                "Cheaper rent, in place of Rent",
+                "-700.00",
+                "cancels Rent",
+                "Bus pass",
+                "-45.00",
+                "Live with family",
+                "1 change",
+                "Holiday",
+                "no changes yet — it will do nothing",
+            ] {
+                assert!(o.says(line), "{shown:?}: {line}");
+            }
+            assert_eq!(o.state.scenarios_on.get_untracked().len(), 1, "{shown:?}");
+            let flat = w.chosen.get_untracked();
+            match shown {
+                Scenarios::List | Scenarios::Refused => assert_eq!(flat, None),
+                _ => assert!(o.says("Add a payment"), "{shown:?}"),
+            }
+            match shown {
+                Scenarios::Armed => assert!(o.says("delete?")),
+                Scenarios::ChangeArmed => assert!(o.says("take out?")),
+                // The chain by its first leg, and not the rent, which the
+                // cheaper flat replaces already.
+                Scenarios::Cancel => {
+                    for line in ["which recurring payment goes away entirely?", "Card top-up"] {
+                        assert!(o.says(line), "{line}");
+                    }
+                    assert!(!o.says("Rent"));
+                }
+                Scenarios::Refused => assert!(o.says("Create")),
+                _ => {}
+            }
+        }
+    }
+
     /// Whether the window says of a reply that it did not read.
     fn said_unread(o: &mut Open) -> bool {
         o.texts()
@@ -2039,8 +2561,43 @@ mod tests {
              payment-twice, payment-currency, payment-stop-date, payment-negative, \
              payment-recording, payment-refused, payment-picker, account-form, account-asset, \
              account-liability, account-refused, account-creating, occurrence-plain, \
-             occurrence-chain, occurrence-what-if, occurrence-refused, occurrence-plain-refused"
+             occurrence-chain, occurrence-what-if, occurrence-refused, occurrence-plain-refused, \
+             series-new, series-31st, series-weekly, series-chain, series-ends-on, \
+             series-ends-after, series-weekend, series-hypothetical, series-refused, \
+             series-creating, scenario-list, scenario-chosen, scenario-armed, \
+             scenario-change-armed, scenario-hover, scenario-cancel, scenario-new, \
+             scenario-empty, scenario-hypothetical, scenario-refused"
         );
+        // The scenarios' are of the seeded book, and of nothing else.
+        let what_if: Vec<View> = View::ALL
+            .map(|(_, view)| view)
+            .into_iter()
+            .filter(|view| view.what_if().is_some())
+            .collect();
+        assert_eq!(what_if.len(), 10);
+        assert!(what_if.iter().all(|view| {
+            view.has_a_book()
+                && view.is_seeded()
+                && !view.is_kit()
+                && view.form().is_none()
+                && view.opened().is_none()
+                && view.recurring().is_none()
+        }));
+        // The form for a new recurring payment's are of the seeded book,
+        // and of nothing else.
+        let recurring: Vec<View> = View::ALL
+            .map(|(_, view)| view)
+            .into_iter()
+            .filter(|view| view.recurring().is_some())
+            .collect();
+        assert_eq!(recurring.len(), 10);
+        assert!(recurring.iter().all(|view| {
+            view.has_a_book()
+                && view.is_seeded()
+                && !view.is_kit()
+                && view.form().is_none()
+                && view.opened().is_none()
+        }));
         // Those with a form or the occurrence editor open on the overview
         // are of the seeded book too, and are neither the kit's nor the
         // payment form's.

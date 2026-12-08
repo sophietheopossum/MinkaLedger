@@ -139,7 +139,42 @@ that variable is unset), never from the book --db, MINKA_LEDGER_DB or
                     change to it the ledger core refused;
                     occurrence-plain-refused: the same with the rent's,
                     recorded as paid where the ledger core had recorded it
-                    already
+                    already;
+                    series-new: the window over the same book on the form
+                    for a new recurring payment, as + new opens it;
+                    series-31st: the same with the rent, monthly on the
+                    31st, and its next five dates;
+                    series-weekly: the same with a payment every Friday;
+                    series-chain: the same with a chain of two stops;
+                    series-ends-on: the same ending on a date;
+                    series-ends-after: the same ending after 24 payments;
+                    series-weekend: the same with a date moved off a
+                    weekend;
+                    series-hypothetical: the same with a payment only in a
+                    scenario;
+                    series-refused: the same with a rule that says COUNT,
+                    which the form does not send;
+                    series-creating: the same while it is created. The
+                    recurring tab is seeded with --panel recurring;
+                    scenario-list: the window over the same book with
+                    more scenarios, on the scenarios, one of them on;
+                    scenario-chosen: the same with one chosen and its
+                    changes;
+                    scenario-armed: the same with its delete armed;
+                    scenario-change-armed: the same with a change's
+                    taking out armed;
+                    scenario-hover: the same with the pointer over a
+                    change, whose × shows;
+                    scenario-cancel: the same with the payments it can
+                    cancel listed;
+                    scenario-new: the same with a new scenario's name
+                    asked for;
+                    scenario-empty: the same with one that changes
+                    nothing chosen;
+                    scenario-hypothetical: the window on the form for a
+                    new recurring payment, opened for a scenario;
+                    scenario-refused: the same as scenario-new with a
+                    name the ledger core refused
   <file.png>        where the picture goes. Its name has to end in .png. A
                     PNG file of that name is replaced; any other file of
                     that name is left as it is, and no picture is written
@@ -149,12 +184,14 @@ that variable is unset), never from the book --db, MINKA_LEDGER_DB or
                     refusal or the kit's views, which have no panels, nor
                     the payment views, which show the payment form, nor
                     the account and occurrence views, which show the
-                    overview. The names:
+                    overview, nor the series views, which show the form
+                    for a new recurring payment, nor the scenario views,
+                    which show the scenarios. The names:
                     @PANELS@
-  --book <file>     for empty, seeded, the kit's, the payment, the account
-                    and the occurrence views: make the picture's book here
-                    and keep it, to open the window on afterwards with
-                    --db. The file has to be inside
+  --book <file>     for empty, seeded, the kit's, the payment, the account,
+                    the occurrence, the series and the scenario views: make
+                    the picture's book here and keep it, to open the window
+                    on afterwards with --db. The file has to be inside
                     $XDG_CACHE_HOME/minka-ledger, once the links in its
                     directory are followed, and must not be there yet: a
                     picture never opens a book that exists. When it is left
@@ -400,6 +437,13 @@ pub fn parse(args: &[OsString]) -> Result<Request, String> {
         Some(("the window as it opens", "the payment form filled in"))
     } else if view.opened().is_some() {
         Some(("the window as it opens", "the overview with a form open"))
+    } else if view.recurring().is_some() {
+        Some((
+            "the window as it opens",
+            "the form for a new recurring payment filled in",
+        ))
+    } else if view.what_if().is_some() {
+        Some(("the window as it opens", "the scenarios"))
     } else {
         None
     };
@@ -882,6 +926,15 @@ mod tests {
                 why.ends_with("is of the overview with a form open"),
                 "{list:?}: {why}"
             );
+        }
+        // The scenarios', on the scenarios.
+        for list in [
+            &["--shot", "scenario-list", "a.png", "--panel", "what-if"][..],
+            &["--shot", "scenario-chosen", "a.png", "--select", "Current"][..],
+            &["--shot", "scenario-new", "a.png", "--pointer", "1,1"][..],
+        ] {
+            let why = parsed(list).unwrap_err();
+            assert!(why.ends_with("is of the scenarios"), "{list:?}: {why}");
         }
         assert_eq!(
             parsed(&["--shot", "occurrence-what-if", "a.png", "--book", "o.db"]),
