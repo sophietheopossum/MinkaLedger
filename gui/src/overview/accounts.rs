@@ -46,7 +46,7 @@ const ROW_SIDE: f32 = 6.0;
 const ROW_SPACING: f32 = super::ROW_SPACING;
 /// A chosen row's `red` edge, all round, taken from its padding so that
 /// what is in it stays where it was.
-const EDGE: f32 = 1.0;
+const EDGE: f32 = CHOSEN_EDGE;
 
 /// ACCOUNTS' box.
 pub(super) fn accounts(state: AppState, read: Read, shown: Shown) -> Div {
@@ -107,10 +107,7 @@ fn row(
         .whitespace_nowrap()
         .dyn_style(move |s| {
             if chosen() {
-                s.bg(color(SURFACE_RAISED))
-                    .border(EDGE)
-                    .border_color(color(RED))
-                    .px(ROW_SIDE - EDGE)
+                chosen_row(s).px(ROW_SIDE - EDGE)
             } else {
                 s
             }

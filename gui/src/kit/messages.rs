@@ -19,8 +19,12 @@
 //! When the core stops with a write in flight, whether the write was done
 //! is not known, and each QML panel said so in its own words ([`Write`]).
 //! A form sends its writes through [`write_once`], one at a time.
+//!
+//! A reply a panel needs that does not read is said in the panel, in
+//! `warnAmber` monospace ([`faults`]).
 
 use crate::core::Failed;
+use crate::model::reply::Unreadable;
 use crate::state::AppState;
 use crate::theme::*;
 use anti_webui::prelude::*;
@@ -82,6 +86,42 @@ impl Said {
             tone: Tone::Hint,
         }
     }
+}
+
+/// Why a reply did not read, if it did not: not come yet, or read, is
+/// none.
+pub fn fault<T>(answer: &Option<Result<T, Unreadable>>) -> Option<Unreadable> {
+    match answer {
+        Some(Err(why)) => Some(why.clone()),
+        _ => None,
+    }
+}
+
+/// What a box says of the replies it needs that did not read: a line each,
+/// in `warnAmber` monospace as the header's error line is, and nothing,
+/// taking no room, while every one reads.
+pub fn faults(of: impl Fn() -> Vec<Option<Unreadable>> + 'static) -> Div {
+    let said = memo(move || {
+        of().into_iter()
+            .flatten()
+            .map(|why| format!("could not read {why}"))
+            .collect::<Vec<String>>()
+    });
+    div()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .dyn_style(move |s| {
+            if said.with(Vec::is_empty) {
+                s.hidden()
+            } else {
+                s
+            }
+        })
+        .child(dyn_view(move || {
+            let lines = said.get();
+            untrack(|| fragment(lines.into_iter().map(|line| small_mono(line, WARN_AMBER))))
+        }))
 }
 
 /// A panel's status line: what `said` says, in Roboto Flex, `fontSize - 2`

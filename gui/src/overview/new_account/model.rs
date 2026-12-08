@@ -121,10 +121,9 @@ pub fn check(typed: &Typed, scales: &Scales, today: NaiveDate) -> Checked {
     }
 }
 
-/// What Create says (shell.qml:663).
-pub fn create_label(creating: bool) -> &'static str {
-    if creating { "Creating…" } else { "Create" }
-}
+/// What Create says (shell.qml:663): the kit's, as every form that creates
+/// says it.
+pub use crate::kit::buttons::create_label;
 
 /// What the snackbar says once the account `name` is made: the QML said
 /// nothing, and only hid the form.

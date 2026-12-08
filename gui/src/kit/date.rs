@@ -13,7 +13,7 @@
 //! window shows one then, and a picked day is written the same way. What a
 //! form hands the core is the ISO date ([`for_core`]).
 
-use crate::model::dates::{date_of, typed};
+use crate::model::dates::{date_of, dmy, typed};
 use crate::theme::{FIELD_W, MONO_FAMILY};
 use crate::today::iso;
 use anti_webui::prelude::*;
@@ -83,6 +83,79 @@ pub fn date_field_hinting(
             .w_full()
         })
     }))
+}
+
+/// A form's date that is today's and moves with it, until a date is typed
+/// or picked in its field: the payment's date, and a recurring payment's
+/// start. The QML's were bound to today until the form's first save or
+/// clear, and stopped following then (modules/EntryForm.qml:172 against
+/// :351, modules/SeriesForm.qml:164 against :423); this follows again
+/// after each ([`Following::restart`]).
+#[derive(Clone, Copy)]
+pub struct Following {
+    /// The field's text.
+    text: Signal<String>,
+    /// Whether the date is the form's own, today's, and so moves with it.
+    on: Signal<bool>,
+    /// The date written while it followed today.
+    written: Signal<String>,
+}
+
+impl Following {
+    /// `text`, which holds `today` as the window shows a date, following
+    /// today.
+    pub fn new(text: Signal<String>, today: NaiveDate) -> Following {
+        Following {
+            text,
+            on: signal(true),
+            written: signal(dmy(today)),
+        }
+    }
+
+    /// Whether the date is today's and moves with it.
+    #[cfg(test)]
+    pub fn follows(self) -> bool {
+        self.on.get_untracked()
+    }
+
+    /// Something was typed in the field: the date follows today no more.
+    pub fn stop(self) {
+        self.on.set(false);
+    }
+
+    /// The date is `today`'s again, and follows today: the form was
+    /// emptied.
+    pub fn restart(self, today: NaiveDate) {
+        self.on.set(true);
+        self.follow(today);
+    }
+
+    /// The date is `today`'s, while it follows today.
+    fn follow(self, today: NaiveDate) {
+        if self.on.get_untracked() {
+            let date = dmy(today);
+            self.written.set(date.clone());
+            self.text.set_if_changed(date);
+        }
+    }
+
+    /// Keeps it so, as `today` moves: the date moves with it while it
+    /// follows, and a date typed or picked, any that is not the one written
+    /// here, ends that until it [`restart`](Following::restart)s.
+    pub fn watch(self, today: Signal<NaiveDate>) {
+        effect(move || {
+            let today = today.get();
+            untrack(|| self.follow(today));
+        });
+        effect(move || {
+            let date = self.text.get();
+            untrack(|| {
+                if self.on.get() && self.written.with(|written| *written != date) {
+                    self.on.set(false);
+                }
+            });
+        });
+    }
 }
 
 #[cfg(test)]

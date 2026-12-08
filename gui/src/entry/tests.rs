@@ -12,6 +12,8 @@ use crate::frame::{HEIGHT, WIDTH, root};
 use crate::kit::date::NOT_A_DATE;
 use crate::kit::money::{COMMA, POSITIVE, SWAP};
 use crate::kit::pickers::PAUSE;
+use crate::kit::route::{DIFFER, TWICE};
+use crate::model::Scales;
 use crate::model::reply;
 use crate::model::tests::scales as scales_of;
 use crate::shot::seed;
@@ -1359,6 +1361,25 @@ fn the_buttons_stops_and_amounts_say_what_the_qml_said() {
     assert!(p.stops.get_untracked().is_empty());
     assert!(f.o.says("RECORD A PAYMENT"));
     assert!(!f.o.says(STOP_DATE));
+}
+
+#[test]
+fn while_a_payment_is_recorded_plus_stop_and_a_stops_remove_do_nothing() {
+    let mut f = Form::new(Panel::Entry);
+    let p = f.p();
+    f.click("+ stop");
+    assert_eq!(p.stops.get_untracked().len(), 1);
+    p.saving.set(true);
+    f.sync();
+    f.click("remove");
+    assert_eq!(p.stops.get_untracked().len(), 1);
+    f.click("+ stop");
+    assert_eq!(p.stops.get_untracked().len(), 1);
+    // Once it is answered, it does again.
+    p.saving.set(false);
+    f.sync();
+    f.click("remove");
+    assert!(p.stops.get_untracked().is_empty());
 }
 
 #[test]

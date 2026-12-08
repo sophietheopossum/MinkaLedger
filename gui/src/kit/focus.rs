@@ -4,8 +4,14 @@
 //! loses them to nothing. The payment form, the new account form and the
 //! occurrence editor each give the keys back to the window's box
 //! (`AppState::keys`) when they close with the keys inside them, so that
-//! what is typed next never goes to a field that is hidden.
+//! what is typed next never goes to a field that is hidden. And what the
+//! forms that are panels of their own, the payment form and the form for
+//! a new recurring payment, do alike with the keys: where they are when
+//! the form opens ([`focus_on_opening`]), Ctrl+Enter ([`ctrl_enter`]), and
+//! where they go when it is done with ([`done_with`]).
 
+use crate::state::{AppState, Panel};
+use anti_webui::core::reactive::effect_with;
 use anti_webui::core::tree::with_doc;
 use anti_webui::prelude::*;
 
@@ -35,9 +41,67 @@ pub fn within(form: NodeRef) -> bool {
 /// the button's `on_focus_change`.
 pub fn back_to_the_window(keys: NodeRef) -> impl Fn(bool) + 'static {
     move |on| {
-        if !on && with_doc(|d| d.state.focused.is_none()) {
-            keys.focus();
+        if !on {
+            to_the_window_if_lost(keys);
         }
+    }
+}
+
+/// The keys go to the window's box, `keys`, if nothing has them: what had
+/// them was turned off, or has gone.
+pub fn to_the_window_if_lost(keys: NodeRef) {
+    if with_doc(|d| d.state.focused.is_none()) {
+        keys.focus();
+    }
+}
+
+/// When a form shows, from another panel, `input` has the keys, with what
+/// it holds, `text`, chosen, unless a field of the form, inside `form`,
+/// has them already (Sophie's pick, 7/12/2026). `shows` says which panels
+/// are the form.
+pub fn focus_on_opening(
+    state: AppState,
+    shows: impl Fn(Panel) -> bool + 'static,
+    form: NodeRef,
+    input: NodeRef,
+    text: Signal<String>,
+) {
+    effect_with(move |was: Option<bool>| {
+        let now = shows(state.panel.get());
+        if now && was != Some(true) {
+            untrack(|| {
+                if !within(form) {
+                    give_the_keys(input, text);
+                }
+            });
+        }
+        now
+    });
+}
+
+/// Whether `key` is Ctrl+Enter, which a form keeps for the button it is
+/// for: it is then the form's alone, so the field it is pressed in does
+/// nothing with it, and a one-row field enters nothing.
+pub fn ctrl_enter(key: &KeyboardEvent) -> bool {
+    let m = key.modifiers;
+    let pressed = key.key == Key::Named(NamedKey::Enter) && m.primary() && !m.alt;
+    if pressed {
+        key.prevent_default();
+        key.stop_propagation();
+    }
+    pressed
+}
+
+/// A form that is a panel of its own is done with, by what it is for or by
+/// Cancel: if it still shows (`shows`), the keys go back to the window's
+/// box, if they were inside it, `form`, and what it goes back to shows
+/// (`Panel::closes_to`).
+pub fn done_with(state: AppState, form: NodeRef, shows: impl Fn(Panel) -> bool) {
+    if shows(state.panel.get_untracked()) {
+        if within(form) {
+            state.keys.focus();
+        }
+        state.close();
     }
 }
 

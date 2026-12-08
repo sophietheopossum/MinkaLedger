@@ -430,6 +430,18 @@ impl AppState {
         self.calls().write(method, params, on_reply);
     }
 
+    /// The open accounts, as the forms offer them
+    /// (`Loaded::open_accounts`), for a form to read.
+    pub fn open_accounts(self) -> Memo<Vec<Balance>> {
+        memo(move || self.loaded.with(Loaded::open_accounts))
+    }
+
+    /// Each currency's scale (`Loaded::scales`), for a form or a panel to
+    /// read.
+    pub fn scales(self) -> Memo<Scales> {
+        memo(move || self.loaded.with(Loaded::scales))
+    }
+
     /// Says that something was done, in a few words, at the foot of the
     /// window for md3e's short time, 4 seconds: "saved", say. Sophie's pick
     /// for short confirmations (7/12/2026); an error or a long note stays

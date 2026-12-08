@@ -7,6 +7,11 @@
 //! - [`date`]: a date, shown and typed as 7/12/2026, taken as 2026-12-07
 //!   too, with a calendar;
 //! - [`pickers`]: the account picker and the description picker;
+//! - [`stops`]: a chain's stops, for the payment form and for a recurring
+//!   payment's;
+//! - [`route`]: what both forms check of the accounts a payment visits;
+//! - [`chips`]: a choice of one of a few values;
+//! - [`rows`]: fields side by side;
 //! - [`arm`]: the button pressed twice, which arms and then acts;
 //! - [`buttons`]: the forms' small buttons;
 //! - [`messages`]: a form's writes, one at a time, a panel's status line,
@@ -18,7 +23,7 @@
 //! form's write as the form made it. The kit's own call to the core is the
 //! description picker's question, `txn.descriptions`, which only reads.
 //!
-//! [`gallery`] lays them all out on one page, for `--shot kit` and the
+//! [`gallery`] lays the inputs out on one page, for `--shot kit` and the
 //! tests: the window itself does not show it.
 
 // Parts of these are for forms not built yet, a payment's editor's amount
@@ -27,6 +32,7 @@
 #[allow(dead_code)]
 pub mod arm;
 pub mod buttons;
+pub mod chips;
 pub mod date;
 pub mod focus;
 pub mod gallery;
@@ -35,5 +41,8 @@ pub mod messages;
 #[allow(dead_code)]
 pub mod money;
 pub mod pickers;
+pub mod route;
+pub mod rows;
+pub mod stops;
 #[cfg(test)]
 mod tests;

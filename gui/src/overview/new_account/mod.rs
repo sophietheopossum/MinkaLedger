@@ -52,7 +52,8 @@ mod tests;
 
 use super::{Read, Shown, listed};
 use crate::kit::buttons;
-use crate::kit::focus::{back_to_the_window, within};
+use crate::kit::chips::{self, chip_row};
+use crate::kit::focus::within;
 use crate::kit::messages::{Said, status_line, write_once_or};
 use crate::kit::money::labelled_money_field;
 pub use crate::model::Kind;
@@ -60,9 +61,7 @@ use crate::state::{AppState, Panel};
 use crate::theme::*;
 use anti_webui::core::reactive::effect_with;
 use anti_webui::prelude::*;
-use anti_webui_md3e::components::{
-    ChipStyle, TextFieldStyle, outlined_text_field, styled_filter_chip,
-};
+use anti_webui_md3e::components::{TextFieldStyle, outlined_text_field};
 use model::{
     Checked, FIRST_CURRENCY, FIRST_KIND, NAME_HINT, Refusal, Typed, check, create_label, created,
     refusal,
@@ -77,9 +76,6 @@ use model::{
 /// is still a little taller than ACCOUNTS has room for, and scrolls.
 const INSIDE: f32 = 6.0;
 const SPACING: f32 = 4.0;
-/// Between two chips side by side, as between MinkaConf's
-/// (MinkaConf/src/kit.rs:82) and the QML's buttons (shell.qml:605).
-const CHIP_GAP: f32 = 6.0;
 
 /// The inputs of the form, to give the keys to.
 #[derive(Clone, Copy)]
@@ -244,30 +240,14 @@ pub fn form(state: AppState, read: Read, shown: Shown) -> Div {
         )
 }
 
-/// A row of chips that wraps, [`CHIP_GAP`] apart across and `SPACING` down:
-/// four kinds are wider than the column (shell.qml:600-602). Their middles
-/// in line, as "+ currency…", a button, is lower than a chip.
+/// A row of chips that wraps, `SPACING` down: four kinds are wider than
+/// the column (shell.qml:600-602) (`kit::chips::chip_row`).
 fn wrapping() -> Div {
-    div()
-        .flex_none()
-        .flex()
-        .flex_row()
-        .flex_wrap()
-        .items_center()
-        .column_gap(CHIP_GAP)
-        .row_gap(SPACING)
+    chip_row(SPACING)
 }
 
-/// One of a few values: md3e's filter chip, as MinkaConf's rows that pick
-/// one of a few values are (her pick, 28/11/2026; MinkaConf/src/kit.rs,
-/// `choice_row`), 32 high, md3e having no smaller chip. The one chosen is
-/// filled `red` with `ground` on it, md3e's `selected_container`, and has
-/// md3e's check before its label; the others are outlined in `line`. Its
-/// label is in Roboto Flex, as the QML's buttons' were
-/// (modules/PushButton.qml:28) and as the scenarios' chips are, where
-/// MinkaConf's are in monospace, as its QML's were. Off while an account is
-/// being made. A click on it chooses it, and a click on the one chosen
-/// leaves it chosen.
+/// One of a few values, md3e's filter chip (`kit::chips::choice`), off
+/// while an account is being made.
 fn choice(
     state: AppState,
     label: impl IntoTextSource,
@@ -275,16 +255,7 @@ fn choice(
     choose: impl Fn() + 'static,
 ) -> Div {
     let a = state.account;
-    styled_filter_chip(
-        label,
-        Binding::new(chosen, move |on: bool| {
-            if on {
-                choose();
-            }
-        }),
-        ChipStyle::new().disabled_when(move || a.creating.get()),
-    )
-    .on_focus_change(back_to_the_window(state.keys))
+    chips::choice(state.keys, label, chosen, choose, move || a.creating.get())
 }
 
 /// The four kinds, expense chosen at first (shell.qml:600-616).

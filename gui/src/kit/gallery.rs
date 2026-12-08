@@ -1,6 +1,9 @@
-//! The kit on one page, every input in its states, for the pictures
+//! The kit on one page, its inputs in their states, for the pictures
 //! `--shot kit` draws (`shot.rs`) and for the kit's tests. The window does
-//! not show it: the forms that use the kit come with their panels.
+//! not show it: the forms that use the kit come with their panels. The
+//! chips, the stops editor and the forms' own buttons are not on it: the
+//! page has no room left for them at the window's first size, and the
+//! forms' pictures show them in their states.
 //!
 //! Over the seeded book (`shot::seed`), whose accounts the pickers offer
 //! and whose descriptions the description picker suggests. A row to each
@@ -20,7 +23,7 @@ use super::messages::{RULES_NOTE, Said, Write, status_line};
 use super::money::{PAYMENT, money_field, reading};
 use super::pickers::{Choice, Suggesting, account_picker, asking, description_picker};
 use crate::frame::window_box;
-use crate::state::{AppState, Loaded};
+use crate::state::AppState;
 use crate::theme::*;
 use anti_webui::prelude::*;
 use anti_webui_md3e::components::TextFieldStyle;
@@ -196,7 +199,7 @@ fn dates(state: AppState, refs: Refs) -> Div {
 }
 
 fn money(state: AppState, refs: Refs) -> Div {
-    let scales = memo(move || state.loaded.with(Loaded::scales));
+    let scales = state.scales();
     let field = || TextFieldStyle::new().label("amount (GBP)");
     let amount = move |text: Signal<String>, style: TextFieldStyle| {
         let read = reading(

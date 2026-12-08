@@ -8,7 +8,7 @@
 //! Each gives the keys back to the window when it is turned off while it
 //! has them ([`back_to_the_window`]).
 
-use super::focus::back_to_the_window;
+use super::focus::{back_to_the_window, within};
 use anti_webui::prelude::*;
 use anti_webui_md3e::components::{ButtonSize, ButtonStyle, styled_button};
 
@@ -16,6 +16,43 @@ use anti_webui_md3e::components::{ButtonSize, ButtonStyle, styled_button};
 /// window's box (`AppState::keys`).
 pub fn filled(keys: NodeRef, label: impl IntoTextSource, off: impl Fn() -> bool + 'static) -> Div {
     small(keys, label, ButtonStyle::filled(), off)
+}
+
+/// The button a form is for, which does `act` when it is clicked, or
+/// pressed by the keys, while it is on: [`filled`], in a box of its own
+/// that hears where a press lands first. A press gives the button the keys
+/// while it is on, and the window's box otherwise. A press that leaves a
+/// picker holding a search puts the account's name back in it, and so can
+/// turn the button on before it is let go: that click does nothing, for the
+/// form showed no account when the button was pressed (Sophie's pick,
+/// 7/12/2026, for Record). A click by the keys has no press.
+pub fn submit(
+    keys: NodeRef,
+    label: impl IntoTextSource,
+    off: impl Fn() -> bool + 'static,
+    act: impl Fn() + 'static,
+) -> Div {
+    // Whether the press of a click found the button off.
+    let (button, pressed_off) = (node_ref(), signal(false));
+    div()
+        .flex_none()
+        .on_pointer_down(move |_| pressed_off.set(!within(button)))
+        .child(
+            filled(keys, label, off)
+                .node_ref(button)
+                .on_click(move |click| {
+                    if click.button.is_none() || !pressed_off.get_untracked() {
+                        act();
+                    }
+                }),
+        )
+}
+
+/// What Create says, and while its write is in flight, in every form that
+/// creates (shell.qml:663, modules/SeriesForm.qml:653-654,
+/// modules/ScenarioPanel.qml:178).
+pub fn create_label(creating: bool) -> &'static str {
+    if creating { "Creating…" } else { "Create" }
 }
 
 /// Any other button of a form, off while `off` says so.

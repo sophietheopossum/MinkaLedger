@@ -120,13 +120,9 @@ pub fn listed<T>(answer: &Answer<Vec<T>>) -> &[T] {
     }
 }
 
-/// Why a reply did not read, if it did not.
-fn fault<T>(answer: &Answer<T>) -> Option<Unreadable> {
-    match answer {
-        Some(Err(why)) => Some(why.clone()),
-        _ => None,
-    }
-}
+/// Why a reply did not read, and what a box says of those, the kit's, as
+/// every panel says them.
+pub(crate) use crate::kit::messages::{fault, faults};
 
 /// What the overview shows, worked out by the model from the replies, the
 /// selection and the date, each again only when what it is made from
@@ -306,33 +302,6 @@ fn list(
                 s
             }
         })
-}
-
-/// What a box says of the replies it needs that did not read: a line each,
-/// in `warnAmber` monospace as the header's error line is, and nothing,
-/// taking no room, while every one reads.
-fn faults(of: impl Fn() -> Vec<Option<Unreadable>> + 'static) -> Div {
-    let said = memo(move || {
-        of().into_iter()
-            .flatten()
-            .map(|why| format!("could not read {why}"))
-            .collect::<Vec<String>>()
-    });
-    div()
-        .flex_none()
-        .flex()
-        .flex_col()
-        .dyn_style(move |s| {
-            if said.with(Vec::is_empty) {
-                s.hidden()
-            } else {
-                s
-            }
-        })
-        .child(dyn_view(move || {
-            let lines = said.get();
-            untrack(|| fragment(lines.into_iter().map(|line| small_mono(line, WARN_AMBER))))
-        }))
 }
 
 /// What Escape does in the window: on the overview, with accounts chosen,

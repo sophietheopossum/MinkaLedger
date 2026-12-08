@@ -50,6 +50,18 @@ pub fn small_mono(source: impl IntoTextSource, hex: u32) -> Text {
 pub const FIELD_H: f32 = 36.0;
 pub const FIELD_W: f32 = 280.0;
 
+/// How thick a chosen row's `red` edge is, all round.
+pub const CHOSEN_EDGE: f32 = 1.0;
+
+/// A row that is chosen, as a chosen account's in ACCOUNTS and the chosen
+/// scenario's are: filled `surfaceRaised`, with a `red` edge, for red
+/// marks what is chosen (Sophie's pick, 28/11/2026).
+pub fn chosen_row(s: Style) -> Style {
+    s.bg(color(SURFACE_RAISED))
+        .border(CHOSEN_EDGE)
+        .border_color(color(RED))
+}
+
 /// A form's box on a part of the window: md3e's outlined card, its outline
 /// `line`, filled `surfaceRaised` as the QML's were (shell.qml:581-585,
 /// modules/OccurrenceEditor.qml:46).

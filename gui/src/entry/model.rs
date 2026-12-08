@@ -34,6 +34,7 @@
 
 use crate::kit::date::for_core;
 use crate::kit::money::{ARRIVING, Amount, LEG, PAYMENT, amount};
+use crate::kit::route::Route;
 use crate::model::Scales;
 use crate::model::reply::Balance;
 use minka_ledger::money::Minor;
@@ -47,12 +48,11 @@ pub const CHAIN_TITLE: &str = "RECORD A CHAIN";
 /// The hint beside "+ stop" while there is none (EntryForm.qml:462-464).
 pub const CHAIN_HINT: &str = "a chain: add each account the money passes through on the way";
 
-/// The four hints beside the buttons (EntryForm.qml:556-588). The last
+/// The hints beside the buttons (EntryForm.qml:556-588) after the two the
+/// form for a new recurring payment gives too (`kit::route`). The last
 /// names the window's way of writing a date, where the QML's named the
 /// core's: a stop's date is typed d/M/yyyy or as 2026-12-07, as every date
 /// field here takes it.
-pub const DIFFER: &str = "from and to must differ";
-pub const TWICE: &str = "the same account twice in a row";
 pub const ONE_CURRENCY: &str =
     "a chain stays in one currency — record the conversion as its own payment";
 pub const STOP_DATE: &str = "a stop's date needs d/M/yyyy";
@@ -65,20 +65,9 @@ pub const ENTER_ARRIVED: &str = "enter what arrived";
 /// And under it, always (EntryForm.qml:525).
 pub const TWO_AMOUNTS: &str = "recorded as two real amounts, not a stored rate";
 
-/// A stop the money passes through, as typed: the account, chosen or not,
-/// and the date and the amount of the leg that leaves it, each blank for
-/// the same as the leg above (`stops`, EntryForm.qml:40-48).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Stop {
-    /// Tells the stop's row from the others while stops come and go.
-    pub key: u64,
-    pub account: Option<i64>,
-    pub date: String,
-    pub amount: String,
-    /// Its "via" holds a search no row was taken for, and so the stop's
-    /// account counts as not chosen ([`Typed::from_untaken`]).
-    pub untaken: bool,
-}
+/// A stop the money passes through, as typed (`stops`, EntryForm.qml:40-48):
+/// the kit's, which the form for a new recurring payment shares.
+pub use crate::kit::stops::Stop;
 
 /// What the form holds.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -146,21 +135,19 @@ fn blank(text: &str) -> bool {
     text.trim().is_empty()
 }
 
-fn ready(amount: &Amount) -> Option<Minor> {
-    match amount {
-        Amount::Ready(minor) => Some(*minor),
-        _ => None,
-    }
-}
-
 /// What the form makes of `typed`, over the open accounts `accounts` and
 /// the currencies' `scales`.
 pub fn check(typed: &Typed, accounts: &[Balance], scales: &Scales) -> Checked {
-    let open = |id: Option<i64>| id.and_then(|id| accounts.iter().find(|a| a.account_id == id));
-    let currency = |id: Option<i64>| open(id).map(|account| account.currency.clone());
-    let name = |id: Option<i64>| open(id).map_or("…", |account| account.name.as_str());
-    let from_currency = currency(typed.from);
-    let to_currency = currency(typed.to);
+    // Every account the money visits, in order, while each is chosen
+    // (`route`, EntryForm.qml:82-87).
+    let route = Route::of(
+        (typed.from, typed.from_untaken),
+        &typed.stops,
+        (typed.to, typed.to_untaken),
+        accounts,
+    );
+    let from_currency = route.currency(typed.from);
+    let to_currency = route.currency(typed.to);
     // A currency not chosen yet is read at 2 places, as the QML's
     // `Money.digits("")` did (services/Money.qml:44-47).
     let digits = |code: &Option<String>| scales.digits(code.as_deref().unwrap_or_default());
@@ -175,21 +162,8 @@ pub fn check(typed: &Typed, accounts: &[Balance], scales: &Scales) -> Checked {
         .map(|stop| amount(&stop.amount, digits(&from_currency), LEG))
         .collect();
 
-    // Every account the money visits, in order, while each is chosen
-    // (`route`, EntryForm.qml:82-87).
-    let route: Vec<Option<i64>> = std::iter::once(typed.from)
-        .chain(typed.stops.iter().map(|stop| stop.account))
-        .chain(std::iter::once(typed.to))
-        .map(|id| open(id).map(|account| account.account_id))
-        .collect();
-    let (first, last) = (route[0], route[route.len() - 1]);
-    let chosen = route.iter().all(Option::is_some);
-    // Consecutive accounts differ; from and to may be one in a chain, money
-    // that goes out and comes back (EntryForm.qml:84-86).
-    let moves = route.windows(2).all(|pair| pair[0] != pair[1]);
-    let one_currency = route
-        .iter()
-        .all(|&id| id.is_none() || currency(id) == from_currency);
+    let (first, last) = (route.first(), route.last());
+    let (chosen, moves, one_currency) = (route.chosen(), route.moves(), route.one_currency());
     // A stop's date is blank, the leg above's, or a date
     // (`stopDatesOk`, EntryForm.qml:89-90).
     let stop_dates = typed
@@ -207,10 +181,9 @@ pub fn check(typed: &Typed, accounts: &[Balance], scales: &Scales) -> Checked {
         .all(|code| scales.known(code).is_some());
     // A picker whose field holds a search no row was taken for leaves its
     // account not chosen, until a row is taken or the name is back in it.
-    let searching =
-        typed.from_untaken || typed.to_untaken || typed.stops.iter().any(|stop| stop.untaken);
+    let searching = route.searching;
     let complete = scaled
-        && ready(&headline).is_some()
+        && headline.ready().is_some()
         && chosen
         && !searching
         && moves
@@ -218,26 +191,17 @@ pub fn check(typed: &Typed, accounts: &[Balance], scales: &Scales) -> Checked {
         && (!chain || (one_currency && stops_filled))
         && on.is_some()
         && !blank(&typed.description)
-        && (!cross || ready(&arrives).is_some());
-    let hint = if !chain && first.is_some() && first == last {
-        Some(DIFFER)
-    } else if chain && chosen && !moves {
-        Some(TWICE)
-    } else if chain && chosen && moves && !one_currency {
+        && (!cross || arrives.ready().is_some());
+    let own = if chain && chosen && moves && !one_currency {
         Some(ONE_CURRENCY)
     } else if chain && moves && one_currency && !stop_dates {
         Some(STOP_DATE)
     } else {
         None
     };
-    let route_text = route
-        .iter()
-        .map(|&id| name(id))
-        .collect::<Vec<&str>>()
-        .join(" → ");
-    let round_trip = (chain && chosen && first == last)
-        .then(|| format!("a round trip: leaves and comes back to {}", name(first)));
-    let implied_rate = match (cross, ready(&headline), ready(&arrives)) {
+    let hint = route.hint().or(own);
+    let (route_text, round_trip) = (route.text(), route.round_trip());
+    let implied_rate = match (cross, headline.ready(), arrives.ready()) {
         (true, Some(from), Some(to)) => {
             rate((from, digits(&from_currency)), (to, digits(&to_currency))).map(|rate| {
                 format!(
@@ -249,9 +213,9 @@ pub fn check(typed: &Typed, accounts: &[Balance], scales: &Scales) -> Checked {
         }
         _ => None,
     };
-    let request = match (complete, on, ready(&headline), first, last) {
+    let request = match (complete, on, headline.ready(), first, last) {
         (true, Some(on), Some(minor), Some(from), Some(to)) => Some(if chain {
-            chain_request(typed, &route, &stops, on, minor, from)
+            chain_request(typed, &route.ids, &stops, on, minor, from)
         } else if cross {
             // Conversion postings through a trading account are the
             // core's to build: two real amounts go to it, both positive
@@ -264,7 +228,7 @@ pub fn check(typed: &Typed, accounts: &[Balance], scales: &Scales) -> Checked {
                     "from_account": from,
                     "from_minor": minor,
                     "to_account": to,
-                    "to_minor": ready(&arrives).unwrap_or_default(),
+                    "to_minor": arrives.ready().unwrap_or_default(),
                 }),
                 payments: 1,
             }
@@ -323,7 +287,7 @@ fn chain_request(
             if let Some(typed) = for_core(&typed.stops[i - 1].date) {
                 date = typed;
             }
-            if let Some(typed) = ready(&stops[i - 1]) {
+            if let Some(typed) = stops[i - 1].ready() {
                 amount = typed;
             }
         }

@@ -169,6 +169,14 @@ pub enum Amount {
 }
 
 impl Amount {
+    /// The amount, in minor units, once the form may use it.
+    pub fn ready(&self) -> Option<Minor> {
+        match self {
+            Amount::Ready(minor) => Some(*minor),
+            _ => None,
+        }
+    }
+
     /// The words it is refused in, if it is.
     pub fn refusal(&self) -> Option<&str> {
         match self {

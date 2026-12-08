@@ -72,6 +72,7 @@
 //! said "no match" (:336-349); and the description picker has no count in
 //! its corner while its list is closed (the "×3 ▾" badge, :280-317).
 
+use crate::model::Kind;
 use crate::model::reply::Balance;
 use crate::state::AppState;
 use crate::theme::MONO_FAMILY;
@@ -105,6 +106,21 @@ impl Choice {
                 kind: account.kind.clone(),
             })
             .collect()
+    }
+}
+
+/// What a form's account picker offers of the open accounts `accounts`:
+/// every one, or for a chain's stop only those money can sit in, assets
+/// and liabilities (`passThroughAccounts`, modules/EntryForm.qml:91-93,
+/// modules/SeriesForm.qml:78).
+pub fn offered(accounts: Memo<Vec<Balance>>, passing: bool) -> impl Fn() -> Vec<Choice> + 'static {
+    move || {
+        accounts.with(|all| {
+            Choice::of(all)
+                .into_iter()
+                .filter(|account| !passing || Kind::of(&account.kind).is_some_and(Kind::holds))
+                .collect()
+        })
     }
 }
 
