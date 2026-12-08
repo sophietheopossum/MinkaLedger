@@ -234,6 +234,15 @@ pub fn describe(rrule: &str, dtstart: NaiveDate) -> String {
                         format!("the {}{}", out.join(" and "), skips(&nums))
                     }
                 }
+                // The last of the 28th to a later day that the month has: that day, or the month's
+                // last day when it is shorter. This is how the window writes "monthly on the 31st",
+                // so that no month is skipped.
+                (Some(days), None, Some(pos)) if pos == "-1" => {
+                    match ["28,29", "28,29,30", "28,29,30,31"].iter().position(|set| days == set) {
+                        Some(i) => format!("the {}, or the last day", ordinal(29 + i as u32)),
+                        None => return raw,
+                    }
+                }
                 (None, Some(days), Some(pos)) if pos == "-1" => {
                     if days == "MO,TU,WE,TH,FR" {
                         "the last working day".to_string()
@@ -270,6 +279,16 @@ pub fn describe(rrule: &str, dtstart: NaiveDate) -> String {
                 _ => return raw,
             };
             format!("{base} on {suffix}")
+        }
+        // The last of 28 and 29 February: the 29th in a leap year, the 28th in any other. This is
+        // how the window writes "yearly" from 29 February, so that no year is skipped.
+        Some("YEARLY")
+            if byday.is_none()
+                && bymonth.as_deref() == Some("2")
+                && bymonthday.as_deref() == Some("28,29")
+                && bysetpos.as_deref() == Some("-1") =>
+        {
+            format!("{} on 29 February, or 28 February in other years", every("yearly", "years"))
         }
         Some("YEARLY") if byday.is_none() && bysetpos.is_none() => {
             let base = every("yearly", "years");
@@ -368,11 +387,48 @@ mod tests {
     }
 
     #[test]
+    fn the_last_of_28_and_29_february_is_the_29th_in_a_leap_year_and_the_28th_in_any_other() {
+        // What the window writes for "yearly" from 29 February: no year is skipped.
+        let rule = "FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=28,29;BYSETPOS=-1";
+        let got = expand(rule, "2024-02-29", "2027-01-01", "2033-12-31");
+        assert_eq!(
+            got,
+            ["2027-02-28", "2028-02-29", "2029-02-28", "2030-02-28", "2031-02-28", "2032-02-29", "2033-02-28"]
+        );
+        // From 29 February itself, which is its first payment.
+        let got = expand(rule, "2028-02-29", "2028-01-01", "2030-12-31");
+        assert_eq!(got, ["2028-02-29", "2029-02-28", "2030-02-28"]);
+        // A plain FREQ=YEARLY from 29 February pays only in leap years.
+        let got = expand("FREQ=YEARLY", "2024-02-29", "2027-01-01", "2033-12-31");
+        assert_eq!(got, ["2028-02-29", "2032-02-29"]);
+    }
+
+    #[test]
     fn bymonthday_31_skips_short_months_rather_than_clamping() {
         // RFC 5545 says an invalid date is OMITTED, not clamped to the 30th. A ledger that clamps
         // would invent a payment in February that never happens.
         let got = expand("FREQ=MONTHLY;BYMONTHDAY=31", "2026-01-31", "2026-01-01", "2026-08-31");
         assert_eq!(got, ["2026-01-31", "2026-03-31", "2026-05-31", "2026-07-31", "2026-08-31"]);
+    }
+
+    #[test]
+    fn the_last_of_the_28th_to_the_31st_is_the_31st_or_the_last_day_of_a_shorter_month() {
+        // What the window writes for "monthly on the 31st": no month is skipped.
+        let got = expand("FREQ=MONTHLY;BYMONTHDAY=28,29,30,31;BYSETPOS=-1", "2026-12-07", "2026-12-01", "2028-03-31");
+        assert_eq!(
+            got,
+            [
+                "2026-12-31", "2027-01-31", "2027-02-28", "2027-03-31", "2027-04-30", "2027-05-31",
+                "2027-06-30", "2027-07-31", "2027-08-31", "2027-09-30", "2027-10-31", "2027-11-30",
+                "2027-12-31", "2028-01-31", "2028-02-29", "2028-03-31",
+            ]
+        );
+        // The 29th and the 30th, across a February of 28 days and one of 29.
+        let got = expand("FREQ=MONTHLY;BYMONTHDAY=28,29;BYSETPOS=-1", "2027-01-01", "2027-01-01", "2028-03-31");
+        assert_eq!(&got[..3], ["2027-01-29", "2027-02-28", "2027-03-29"]);
+        assert_eq!(&got[13..], ["2028-02-29", "2028-03-29"]);
+        let got = expand("FREQ=MONTHLY;BYMONTHDAY=28,29,30;BYSETPOS=-1", "2027-01-01", "2027-01-01", "2027-04-30");
+        assert_eq!(got, ["2027-01-30", "2027-02-28", "2027-03-30", "2027-04-30"]);
     }
 
     #[test]
@@ -498,6 +554,29 @@ mod tests {
                    "a quarterly rule must never read monthly");
         assert_eq!(say("FREQ=MONTHLY", fri), "monthly on the 7th");
         assert_eq!(say("FREQ=MONTHLY;BYMONTHDAY=-1", fri), "monthly on the last day");
+        // That day, or the last day of a shorter month: how the window writes the 29th, 30th
+        // and 31st.
+        assert_eq!(say("FREQ=MONTHLY;BYMONTHDAY=28,29;BYSETPOS=-1", fri), "monthly on the 29th, or the last day");
+        assert_eq!(say("FREQ=MONTHLY;BYMONTHDAY=28,29,30;BYSETPOS=-1", fri), "monthly on the 30th, or the last day");
+        assert_eq!(
+            say("FREQ=MONTHLY;BYMONTHDAY=28,29,30,31;BYSETPOS=-1", fri),
+            "monthly on the 31st, or the last day"
+        );
+        assert_eq!(
+            say("FREQ=MONTHLY;INTERVAL=2;BYMONTHDAY=28,29,30,31;BYSETPOS=-1", fri),
+            "every 2 months on the 31st, or the last day"
+        );
+        // Any other set with a position is not that, and comes back as itself.
+        for rule in [
+            "FREQ=MONTHLY;BYMONTHDAY=29,30,31;BYSETPOS=-1",
+            "FREQ=MONTHLY;BYMONTHDAY=28,30;BYSETPOS=-1",
+            "FREQ=MONTHLY;BYMONTHDAY=28;BYSETPOS=-1",
+            "FREQ=MONTHLY;BYMONTHDAY=1,15;BYSETPOS=-1",
+            "FREQ=MONTHLY;BYMONTHDAY=28,29,30,31;BYSETPOS=1",
+            "FREQ=MONTHLY;BYMONTHDAY=28,29,30,31;BYSETPOS=-2",
+        ] {
+            assert_eq!(say(rule, fri), rule);
+        }
         assert_eq!(say("FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1", fri), "monthly on the last working day");
         assert_eq!(say("FREQ=MONTHLY;BYDAY=FR;BYSETPOS=-1", fri), "monthly on the last Friday");
         assert_eq!(say("FREQ=MONTHLY;BYDAY=-1FR", fri), "monthly on the last Friday");
@@ -505,6 +584,30 @@ mod tests {
         assert_eq!(say("FREQ=MONTHLY;BYDAY=MO;BYSETPOS=1", fri), "monthly on the first Monday");
         assert_eq!(say("FREQ=YEARLY", d("2026-03-05")), "yearly on 5 March");
         assert_eq!(say("FREQ=YEARLY;BYMONTH=12;BYMONTHDAY=25", fri), "yearly on 25 December");
+        // 29 February, or the 28th in a year without one: how the window writes "yearly" from
+        // 29 February.
+        let leap = d("2028-02-29");
+        for rule in [
+            "FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=28,29;BYSETPOS=-1",
+            "freq=yearly;bymonth=2;bymonthday=28,29;bysetpos=-1",
+        ] {
+            assert_eq!(say(rule, leap), "yearly on 29 February, or 28 February in other years");
+        }
+        assert_eq!(
+            say("FREQ=YEARLY;INTERVAL=2;BYMONTH=2;BYMONTHDAY=28,29;BYSETPOS=-1", leap),
+            "every 2 years on 29 February, or 28 February in other years"
+        );
+        assert_eq!(say("FREQ=YEARLY", leap), "yearly on 29 February");
+        // Any other set with a position is not that, and comes back as itself.
+        for rule in [
+            "FREQ=YEARLY;BYMONTH=3;BYMONTHDAY=28,29;BYSETPOS=-1",
+            "FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=27,28,29;BYSETPOS=-1",
+            "FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=28,29;BYSETPOS=1",
+            "FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=28,29",
+            "FREQ=YEARLY;BYMONTHDAY=28,29;BYSETPOS=-1",
+        ] {
+            assert_eq!(say(rule, leap), rule);
+        }
         // Anything it cannot fully read comes back as itself.
         assert_eq!(say("FREQ=MONTHLY;BYWEEKNO=3", fri), "FREQ=MONTHLY;BYWEEKNO=3");
         assert_eq!(say("FREQ=NOPE", fri), "FREQ=NOPE");
