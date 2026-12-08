@@ -1,9 +1,9 @@
 //! What the window holds while it is open: which panel shows, the date it
 //! is as of, what it shows of the core, what the core answered to the
 //! requests it makes as it opens, which accounts are chosen and which
-//! scenarios are on, what is typed in the payment form and in the new
-//! account form, the occurrence open in its editor, and the rule that
-//! editor asked the rules panel to open.
+//! scenarios are on, what is typed in the payment form, in the new account
+//! form and in the form for a new recurring payment, the occurrence open in
+//! its editor, and the rule that editor asked the rules panel to open.
 //!
 //! The QML keeps which panel shows in eleven booleans (shell.qml:34-38,
 //! :98-108), switched on and off by hand in each button's handler
@@ -19,6 +19,7 @@ use crate::model::reply::{Balance, balances as read_balances, currencies as read
 use crate::overview::new_account::NewAccount;
 use crate::overview::occurrence::Editing;
 use crate::rail::BookPath;
+use crate::series::Series;
 use crate::today::{AsOf, iso};
 use anti_webui::prelude::*;
 use anti_webui_md3e::components::{Snackbar, Snackbars, snackbars};
@@ -34,8 +35,20 @@ pub enum SeriesFrom {
     /// The rules panel's "+ new" (shell.qml:968-973).
     Rules,
     /// A scenario's "Add a payment": the form then builds a hypothetical
-    /// payment in that scenario (shell.qml:948-955).
+    /// payment in that scenario (shell.qml:948-955), the one
+    /// [`AppState::new_hypothetical`] names.
     Scenario,
+}
+
+/// The scenario a new recurring payment is made in when a scenario's "Add
+/// a payment" opens the form: a hypothetical payment, which the projection
+/// counts only while that scenario is on (`seriesScenario`,
+/// `seriesScenarioName`, shell.qml:107-108). One value, so that the id and
+/// the name the form is headed with never part (Sophie's pick, 7/12/2026).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hypothetical {
+    pub scenario_id: i64,
+    pub name: String,
 }
 
 /// What shows under the header. One at a time: the QML's panels were made
@@ -358,6 +371,10 @@ pub struct AppState {
     /// (`overview::new_account`), which lasts while another panel shows,
     /// as the QML's did.
     pub account: NewAccount,
+    /// What the form for a new recurring payment holds (`series`), which
+    /// lasts while another panel shows, as the QML's form did while it was
+    /// hidden, and the scenario it was opened for.
+    pub series: Series,
     /// The occurrence open in the overview's editor, if one is, and what
     /// is typed in it (`overview::occurrence`).
     pub editing: Editing,
@@ -389,6 +406,7 @@ impl AppState {
             snackbars: snackbars(),
             payment: Payment::new(today),
             account: NewAccount::new(),
+            series: Series::new(today),
             editing: Editing::new(),
             asked_rule: signal(None),
             book: signal(book),
@@ -418,8 +436,9 @@ impl AppState {
     }
 
     /// A call whose refusal is expected (`Core::quiet`): the header is not
-    /// touched. No panel makes one yet; a picture does, to write to its
-    /// book unseen by the window (`shot`).
+    /// touched. The form for a new recurring payment asks a rule's dates so,
+    /// and says what is refused itself (`series`); a picture writes to its
+    /// book so, unseen by the window (`shot`).
     pub fn quiet(self, method: &str, params: Value, on_reply: impl FnOnce(Reply) + 'static) {
         self.calls().quiet(method, params, on_reply);
     }
@@ -489,6 +508,28 @@ impl AppState {
     /// ([`Panel::closes_to`]).
     pub fn close(self) {
         self.open(self.panel.get_untracked().closes_to());
+    }
+
+    /// "+ new" on the recurring tab: the form for a new recurring payment
+    /// of the book's own (`newRequested`, shell.qml:968-973). The scenario
+    /// a scenario's "Add a payment" named is dropped, as the QML's
+    /// "recurring" button dropped it, so that a real commitment is never
+    /// made hypothetical by what a what-if left behind (shell.qml:451-453).
+    pub fn new_recurring(self) {
+        batch(|| {
+            self.series.scenario.set(None);
+            self.open(Panel::Series(SeriesFrom::Rules));
+        });
+    }
+
+    /// A scenario's "Add a payment": the same form, for a payment that
+    /// counts only while `scenario` is on (`addPaymentRequested`,
+    /// shell.qml:948-955). What is typed in the form stays, as in the QML.
+    pub fn new_hypothetical(self, scenario: Hypothetical) {
+        batch(|| {
+            self.series.scenario.set(Some(scenario));
+            self.open(Panel::Series(SeriesFrom::Scenario));
+        });
     }
 
     /// The rule the occurrence editor asked the rules panel to open, while

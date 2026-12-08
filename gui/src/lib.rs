@@ -9,16 +9,18 @@
 //! QML's has the line it comes from.
 //!
 //! What is here so far is the window's skeleton, its overview and its
-//! first three forms. It opens over the book that was named and no other
+//! first four forms. It opens over the book that was named and no other
 //! (`rail.rs`), starts the core on it and talks to it over its stdio
 //! (`core.rs`), and shows which book is open and whether the core runs in
 //! its header (`frame.rs`). Under the header are the navigation and the
 //! panels (`state.rs`). The overview (`overview/`) shows the accounts, the
 //! balance chart of those chosen and what is coming, from what the core
-//! answered to the window's first requests, worked out in `model/`. Three
+//! answered to the window's first requests, worked out in `model/`. Four
 //! forms write: the new account form in ACCOUNTS and the occurrence
-//! editor, which a row of what is coming opens, both on the overview, and
-//! the payment form (`entry/`). Every other panel is only its title yet.
+//! editor, which a row of what is coming opens, both on the overview, the
+//! payment form (`entry/`), and the form for a new recurring payment
+//! (`series/`), which "+ new" on the recurring tab opens. Every other panel
+//! is only its title yet.
 //! Everything shown is as of today, and moves when the date does
 //! (`today.rs`), and every date shows as 7/12/2026 (`model::dates`). The
 //! colours are Proustite's and the controls md3e's compact ones
@@ -30,7 +32,9 @@
 //! confirmation, in a snackbar at the window's foot; `--shot kit` draws
 //! them on a page of their own. The payment form, on "+ payment"
 //! (`entry/`), records a payment, a chain of them or a conversion between
-//! two currencies.
+//! two currencies. The form for a new recurring payment (`series/`) makes
+//! one, or a chain of them, from a preset rule or a typed one, in the book
+//! or in a scenario.
 //!
 //! The core is a process of its own, the same binary under the name
 //! `minka-ledger`, always started with `--db` and the book's absolute
@@ -62,6 +66,7 @@ mod kit;
 mod model;
 mod overview;
 mod rail;
+mod series;
 mod shot;
 mod state;
 mod theme;

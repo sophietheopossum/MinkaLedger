@@ -530,6 +530,15 @@ done
         }
     }
 
+    /// A scratch directory of its own, named `what` and a number no other
+    /// has had in this process: the tests run side by side, and a directory
+    /// of the same name would be emptied under another's book.
+    pub(crate) fn scratch(what: &str) -> Scratch {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Scratch::new(&format!("{what}-{n}"))
+    }
+
     impl std::ops::Deref for Scratch {
         type Target = fake::Scratch;
 

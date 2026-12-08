@@ -18,8 +18,10 @@
 //! one more for the overview ([`tabs`]).
 //!
 //! The overview is `overview`'s: the accounts, the balance chart and what
-//! is coming. The payment form, on "+ payment", is `entry`'s. Every other
-//! panel has nothing in it yet but its title.
+//! is coming. The payment form, on "+ payment", is `entry`'s. The
+//! recurring tab has "+ new", which opens the form for a new recurring
+//! payment, `series`'s. Every other panel has nothing in it yet but its
+//! title.
 //!
 //! Over everything, at the foot of the window, is where a short
 //! confirmation shows, md3e's snackbar (`AppState::confirm`).
@@ -38,7 +40,8 @@ use crate::core::{Core, State, Status};
 use crate::entry;
 use crate::overview;
 use crate::rail::{BookPath, Rail};
-use crate::state::{AppState, Destination, Panel};
+use crate::series;
+use crate::state::{AppState, Destination, Panel, SeriesFrom};
 use crate::theme::*;
 use crate::today::{self, Clock};
 use anti_webui::prelude::*;
@@ -369,7 +372,7 @@ fn fixed_tabs_need() -> f32 {
     Destination::ALL.len() as f32 * (widest + 2.0 * TAB_SIDE)
 }
 
-/// Under the header: every panel, each as big as this, one showing. They
+/// Under the header: every page, each as big as this, one showing. They
 /// are all built when the window opens, so what a panel holds lasts while
 /// another shows.
 fn panels(state: AppState) -> Div {
@@ -379,7 +382,23 @@ fn panels(state: AppState) -> Div {
         .min_h(0.0_f32)
         .flex()
         .flex_col()
-        .children(Panel::ALL.map(|panel| self::panel(state, panel)))
+        .children(
+            Panel::ALL
+                .into_iter()
+                .filter(|panel| page(*panel) == *panel)
+                .map(|panel| self::panel(state, panel)),
+        )
+}
+
+/// The page that shows `panel`: its own, but for the form for a new
+/// recurring payment, which is one form however it was opened, so that
+/// what is typed in it is in one place. It is built as the page of the
+/// form opened from the rules.
+fn page(panel: Panel) -> Panel {
+    match panel {
+        Panel::Series(_) => Panel::Series(SeriesFrom::Rules),
+        panel => panel,
+    }
 }
 
 /// A box as each QML panel is: `surface` with a line of `line` around it
@@ -388,6 +407,12 @@ fn panels(state: AppState) -> Div {
 /// what it holds (PaymentsPanel.qml:524-526), headed with `title`. As high
 /// as what it holds, as the QML's forms are (modules/EntryForm.qml:34-36).
 pub(crate) fn panel_box(title: impl IntoTextSource) -> Div {
+    panel_box_headed(section_label(title))
+}
+
+/// The same, headed with `head`: a title of another colour, or a row with
+/// the title in it.
+pub(crate) fn panel_box_headed(head: impl IntoView) -> Div {
     div()
         .flex()
         .flex_col()
@@ -397,7 +422,7 @@ pub(crate) fn panel_box(title: impl IntoTextSource) -> Div {
         .border(1.0_f32)
         .border_color(color(LINE))
         .rounded(PANEL_RADIUS)
-        .child(section_label(title))
+        .child(head)
 }
 
 /// The same, as high as the room under the header.
@@ -405,17 +430,20 @@ fn boxed(title: &'static str) -> Div {
     panel_box(title).flex_1().min_h(0.0_f32)
 }
 
-/// One panel, hidden while another shows: the overview, which is three
-/// boxes of its own (`overview`), the payment form (`entry`), or a box with
-/// the panel's title, which is all there is of it yet.
+/// One page, hidden while another shows: the overview, which is three
+/// boxes of its own (`overview`), the payment form (`entry`), the recurring
+/// tab with its "+ new", the form for a new recurring payment (`series`),
+/// or a box with the panel's title, which is all there is of it yet.
 fn panel(state: AppState, panel: Panel) -> Div {
-    let page = match panel {
+    let built = match panel {
         Panel::Overview => overview::overview(state),
         Panel::Entry => entry::panel(state),
+        Panel::Rules => series::recurring(state),
+        Panel::Series(_) => series::panel(state),
         _ => boxed(panel.title()),
     };
-    page.dyn_style(move |s| {
-        if state.panel.get() == panel {
+    built.dyn_style(move |s| {
+        if page(state.panel.get()) == panel {
             s
         } else {
             s.hidden()
@@ -493,13 +521,14 @@ fn refusal() -> Div {
 pub(crate) mod tests {
     use super::*;
     use crate::core::tests::{CANNOT_OPEN, STARTED, Scratch, book, fake_program};
-    use crate::state::SeriesFrom;
     use crate::state::tests::{FIRST, answered, over_a_stand_in};
     use crate::today::tests::{Hand, day};
     use anti_webui::app::headless::{filled, first_frame, spread};
     use anti_webui::core::Ui;
     use anti_webui::core::channel::pump;
-    use anti_webui::core::event::{KeyEvent, Modifiers, PointerButton, WindowEvent};
+    use anti_webui::core::event::{
+        KeyEvent, Modifiers, PointerButton, ScrollPhase, ScrollSource, WindowEvent,
+    };
     use anti_webui::core::geometry::{PointF, RectI, Scale, SizeI};
     use anti_webui::core::scene::{GlyphRun, Quad, Scene};
     use anti_webui::core::tree::{NodeKind, with_doc};
@@ -663,6 +692,25 @@ pub(crate) mod tests {
             self.ui.update();
         }
 
+        /// The wheel turned `notches` notches over the middle of `rect`,
+        /// which is in physical pixels: what scrolls there moves its
+        /// content up by a positive number, down by one below zero.
+        pub(crate) fn wheel(&mut self, rect: RectI, notches: f32) {
+            self.ui.handle_event(WindowEvent::Scroll {
+                position: PointF::new(
+                    rect.x as f32 + rect.width as f32 / 2.0,
+                    rect.y as f32 + rect.height as f32 / 2.0,
+                ),
+                delta_x: 0.0,
+                delta_y: notches,
+                modifiers: Modifiers::default(),
+                source: ScrollSource::Wheel,
+                phase: ScrollPhase::Single,
+                time: 0,
+            });
+            self.sync();
+        }
+
         /// Lays the window out again, with the popups it asked for let go:
         /// no platform shows them here, and what they hold works by the
         /// keys alone.
@@ -778,7 +826,8 @@ pub(crate) mod tests {
         filled(scene, color(hex))
     }
 
-    fn token(hex: u32) -> Color {
+    /// A token's colour as a frame draws it.
+    pub(crate) fn token(hex: u32) -> Color {
         color(hex).snapped()
     }
 
@@ -1029,7 +1078,11 @@ pub(crate) mod tests {
             };
             let title = o.text(heading);
             assert_eq!(title.x, (MARGIN + inset) as i32, "{panel:?}");
-            assert_eq!(o.drawn_in(title), token(TEXT_MUTED));
+            // A hypothetical payment's form is headed in `purple`
+            // (modules/SeriesForm.qml:322).
+            let hypothetical = panel == Panel::Series(SeriesFrom::Scenario);
+            let colour = if hypothetical { PURPLE } else { TEXT_MUTED };
+            assert_eq!(o.drawn_in(title), token(colour), "{panel:?}");
         }
         // The overview's title is no heading of it: the QML's overview has
         // none.
