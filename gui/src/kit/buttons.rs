@@ -12,14 +12,20 @@
 //! row's own buttons, the account manager's, are md3e's tonal buttons, and
 //! one that opens something under its row is a tonal toggle, `red` with
 //! `ground` on it while what it opens is open ([`tonal`], [`toggle`]), as
-//! the kit's button pressed twice is (`arm`).
+//! the kit's button pressed twice is (`arm`). A toggle whose words say
+//! what it opens has md3e's close icon in its place while that is open
+//! ([`close_toggle`]), in the same colours.
 //!
 //! Each gives the keys back to the window when it is turned off while it
 //! has them ([`back_to_the_window`]).
 
 use super::focus::{back_to_the_window, within};
 use anti_webui::prelude::*;
-use anti_webui_md3e::components::{ButtonSize, ButtonStyle, styled_button, styled_toggle_button};
+use anti_webui_md3e::components::{
+    ButtonSize, ButtonStyle, IconButtonStyle, icon_toggle_button, styled_button,
+    styled_toggle_button,
+};
+use anti_webui_md3e::icons;
 
 /// The button a form is for, off while `off` says so. `keys` is the
 /// window's box (`AppState::keys`).
@@ -118,6 +124,29 @@ pub fn toggle(
             .size(ButtonSize::ExtraSmall)
             .disabled_when(off),
     )
+    .on_focus_change(back_to_the_window(keys))
+}
+
+/// What shows in a row's [`toggle`]'s place while what it opened is open,
+/// to close it: md3e's close icon, a tonal icon toggle at the compact
+/// size, 28 square as the toggle is high, `red` with `ground` on it while
+/// `open` says it is open, as the toggle is. It is called `label` for
+/// assistive technology, which an icon alone says nothing to. A click
+/// flips `open`. Off while `off` says so.
+pub fn close_toggle(
+    keys: NodeRef,
+    label: &'static str,
+    open: impl Into<Binding<bool>>,
+    off: impl Fn() -> bool + 'static,
+) -> Div {
+    icon_toggle_button(
+        icons::CLOSE,
+        open,
+        IconButtonStyle::tonal()
+            .size(ButtonSize::ExtraSmall)
+            .disabled_when(off),
+    )
+    .access(move |a| a.label(label))
     .on_focus_change(back_to_the_window(keys))
 }
 

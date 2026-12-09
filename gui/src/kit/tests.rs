@@ -1454,6 +1454,52 @@ fn the_arming_button_arms_acts_on_the_second_click_and_disarms_after_its_time() 
     assert!(armed.get_untracked(), "the other has no time");
 }
 
+#[test]
+fn the_arming_button_a_form_is_for_is_filled_armed_or_not() {
+    // The rules' editor's Save (Sophie's pick, 9/12/2026).
+    type Made = (Signal<bool>, Signal<bool>, Rc<Cell<u32>>);
+    let made: Rc<RefCell<Option<Made>>> = Rc::default();
+    let out = made.clone();
+    let mut w = Window::new(move || {
+        let (armed, off) = (signal(false), signal(false));
+        let acted = Rc::new(Cell::new(0));
+        *out.borrow_mut() = Some((armed, off, acted.clone()));
+        div().flex().flex_row().child(arming_button(
+            Arming::new("Save", "Confirm")
+                .filled(node_ref())
+                .disabled_when(move || off.get()),
+            armed,
+            move || acted.set(acted.get() + 1),
+        ))
+    });
+    let (armed, off, acted) = made.borrow_mut().take().expect("built");
+    let at = text_middle;
+    // At rest and armed: md3e's filled button, `red`, where the tonal
+    // one is `line`; its words say which.
+    assert!(w.says("Save"));
+    assert_eq!((filled_with(&mut w, RED), filled_with(&mut w, LINE)), (1, 0));
+    let (x, y) = at(&mut w, "Save");
+    w.click(x, y);
+    assert!(armed.get_untracked() && w.says("Confirm"));
+    assert_eq!(acted.get(), 0, "armed, not done");
+    assert_eq!((filled_with(&mut w, RED), filled_with(&mut w, LINE)), (1, 0));
+    let (x, y) = at(&mut w, "Confirm");
+    w.click(x, y);
+    assert_eq!(acted.get(), 1);
+    assert!(!armed.get_untracked() && w.says("Save"));
+    // Its panel disarms it.
+    let (x, y) = at(&mut w, "Save");
+    w.click(x, y);
+    armed.set(false);
+    assert!(w.says("Save"));
+    // Off, a press neither arms it nor acts.
+    off.set(true);
+    let (x, y) = at(&mut w, "Save");
+    w.click(x, y);
+    assert!(!armed.get_untracked());
+    assert_eq!(acted.get(), 1);
+}
+
 /// How many boxes of the window at rest are filled with `hex`.
 fn filled_with(w: &mut Window, hex: u32) -> usize {
     let scene = w.scene();

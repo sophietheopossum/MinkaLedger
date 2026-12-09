@@ -12,8 +12,10 @@
 //! - [`route`]: what both forms check of the accounts a payment visits;
 //! - [`chips`]: a choice of one of a few values;
 //! - [`rows`]: fields side by side;
-//! - [`arm`]: the button pressed twice, which arms and then acts;
-//! - [`buttons`]: the forms' small buttons;
+//! - [`arm`]: the button pressed twice, which arms and then acts, tonal,
+//!   or filled where it is the button a form is for;
+//! - [`buttons`]: the forms' small buttons, and the close icon a toggle
+//!   gives its place to;
 //! - [`messages`]: a form's writes, one at a time, a panel's status line,
 //!   what each says when the core stops mid-write, and the window's
 //!   snackbars (`AppState::confirm`);

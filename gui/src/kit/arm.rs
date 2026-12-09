@@ -13,7 +13,11 @@
 //! while armed: filled `red` with `ground` on it, where it is `line` with
 //! `text` on it at rest, as every Minka app marks what is chosen. It is the
 //! compact size's smallest, 28 high, where the QML's were 30, and 22 in
-//! the accounts' rows.
+//! the accounts' rows. The button a form is for, when it asks twice, is
+//! md3e's filled button at all times instead, `red` with `ground` on it
+//! armed or not, its words saying which ([`Arming::filled`]): the rules'
+//! editor's Save, which the QML kept its primary one while it asked
+//! (modules/RuleEditor.qml:891-898; Sophie's pick, 9/12/2026).
 //!
 //! What disarms it, besides acting: its panel, which in the QML disarmed
 //! every armed button when anything else in it was done (AccountAdmin.qml:147,
@@ -22,6 +26,7 @@
 //! no time limit; [`Arming::disarm_after`] gives one, and none is given
 //! unless a panel asks.
 
+use super::buttons::submit;
 use anti_webui::prelude::*;
 use anti_webui_md3e::components::{ButtonSize, ButtonStyle, styled_toggle_button};
 use std::cell::Cell;
@@ -35,6 +40,8 @@ pub struct Arming {
     armed: String,
     lasts: Option<Duration>,
     disabled: Option<Rc<dyn Fn() -> bool>>,
+    /// The window's box, for the button a form is for ([`Arming::filled`]).
+    main: Option<NodeRef>,
 }
 
 impl Arming {
@@ -45,7 +52,18 @@ impl Arming {
             armed: armed.into(),
             lasts: None,
             disabled: None,
+            main: None,
         }
+    }
+
+    /// The button a form is for: filled at all times, armed or not, where
+    /// another arming button is tonal and `red` while armed. It is the
+    /// kit's [`submit`], so a press that found it off does nothing, and it
+    /// gives the keys back to the window's box, `keys` (`AppState::keys`),
+    /// when it is turned off while it has them.
+    pub fn filled(mut self, keys: NodeRef) -> Arming {
+        self.main = Some(keys);
+        self
     }
 
     /// Disarms by itself this long after it was armed, if it has not acted.
@@ -75,6 +93,7 @@ pub fn arming_button(
         armed: armed_words,
         lasts,
         disabled,
+        main,
     } = style;
     let armed: Binding<bool> = armed.into();
     // The disarming that waits, if there is one: a click that acts or arms
@@ -104,6 +123,10 @@ pub fn arming_button(
             }
         },
     );
+    if let Some(keys) = main {
+        let off = move || disabled.as_ref().is_some_and(|off| off());
+        return submit(keys, words, off, move || flip.set(!flip.get_untracked()));
+    }
     let mut look = ButtonStyle::tonal().size(ButtonSize::ExtraSmall);
     if let Some(off) = disabled {
         look = look.disabled_when(move || off());
