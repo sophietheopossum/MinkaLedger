@@ -534,6 +534,16 @@ done
                 .collect()
         }
 
+        /// What a [`scripted`] core was asked of `method`, in its order.
+        pub(crate) fn asked(&self, method: &str) -> Vec<Value> {
+            self.lines("lines")
+                .iter()
+                .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+                .filter(|asked| asked["method"] == method)
+                .map(|asked| asked["params"].clone())
+                .collect()
+        }
+
         /// The methods the fake core has read, in its order, of those
         /// `which` keeps.
         pub(crate) fn methods(&self, which: impl Fn(&str) -> bool) -> Vec<String> {
@@ -585,6 +595,37 @@ done
 "#
         );
         fake::sh(&fake::script(&scratch.0, "holding.sh", &script))
+    }
+
+    /// A core whose answers a test writes, a /bin/sh script from `scratch`
+    /// after MinkaIPC's helpers: it writes each line it reads to `lines`
+    /// ([`Scratch::asked`]) and answers it by the first of `arms`, the arms
+    /// of a shell `case` over its method, that matches; any other method
+    /// with an empty list, and at `die` it ends. An arm may keep a line to
+    /// answer it later, `held=$line`, as a `release` arm then does with
+    /// `answer "$held" ...`. Write an answer with [`quoted`].
+    pub(crate) fn scripted(scratch: &Scratch, arms: &str) -> Command {
+        let script = format!(
+            r#"
+here=${{0%/*}}
+held=
+while IFS= read -r line; do
+    printf '%s\n' "$line" >> "$here/lines"
+    case $(method_of "$line") in
+{arms}
+        die) exit 1 ;;
+        *) answer "$line" '[]' ;;
+    esac
+done
+"#
+        );
+        fake::sh(&fake::script(&scratch.0, "scripted.sh", &script))
+    }
+
+    /// `answer` as a word of the shell, for an arm of [`scripted`]: in
+    /// single quotes, with any in its strings written as JSON's '.
+    pub(crate) fn quoted(answer: &Value) -> String {
+        format!("'{}'", answer.to_string().replace('\'', "\\u0027"))
     }
 
     /// The book the tests name. Nothing opens it: the fake core only writes

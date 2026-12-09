@@ -21,6 +21,22 @@ pub fn has_the_keys(input: NodeRef) -> bool {
     with_doc(|d| id.is_some() && d.state.focused == id)
 }
 
+/// Whether a menu is open in the window: one of md3e's, or a date field's
+/// calendar. The toolkit closes the top one on an Escape that nothing took
+/// before it, so a panel that does something of its own on Escape leaves
+/// it alone while one is open.
+pub fn a_menu_is_open() -> bool {
+    with_doc(|d| {
+        d.popups.iter().any(|&id| {
+            d.get(id)
+                .and_then(|node| node.popup())
+                .is_some_and(|popup| {
+                    popup.kind == PopupKind::Menu && popup.sent.is_some() && !popup.dismissed
+                })
+        })
+    })
+}
+
 /// Whether what has the keys is inside `form`.
 pub fn within(form: NodeRef) -> bool {
     let root = untrack(|| form.get());
