@@ -73,6 +73,7 @@
 //! its corner while its list is closed (the "×3 ▾" badge, :280-317).
 
 use crate::model::Kind;
+use crate::model::rank::{self, Found, Query};
 use crate::model::reply::Balance;
 use crate::state::AppState;
 use crate::theme::MONO_FAMILY;
@@ -107,6 +108,13 @@ impl Choice {
             })
             .collect()
     }
+
+    /// Whether money can sit in it on its way, as at a chain's stop: an
+    /// asset or a liability (`passThroughAccounts`,
+    /// modules/EntryForm.qml:91-93).
+    pub fn holds(&self) -> bool {
+        Kind::of(&self.kind).is_some_and(Kind::holds)
+    }
 }
 
 /// What a form's account picker offers of the open accounts `accounts`:
@@ -118,46 +126,45 @@ pub fn offered(accounts: Memo<Vec<Balance>>, passing: bool) -> impl Fn() -> Vec<
         accounts.with(|all| {
             Choice::of(all)
                 .into_iter()
-                .filter(|account| !passing || Kind::of(&account.kind).is_some_and(Kind::holds))
+                .filter(|account| !passing || account.holds())
                 .collect()
         })
     }
 }
 
 /// The accounts that match `query`, best first (`matches`,
-/// AccountPicker.qml:183-208): those whose name is the query, then those
-/// whose name starts with it, then those whose name has it in it, then
-/// those whose kind has it in it; within each, in the order they were
-/// given, so nothing moves between keystrokes. Without case, and with the
-/// spaces around the query left out. Every account, in its order, for a
-/// query of nothing.
+/// AccountPicker.qml:183-208), by the window's one ranking
+/// (`model::rank`): those whose name is the query, then those whose name
+/// starts with it, then those with a later word of their name that starts
+/// with it, then those whose name has it inside a word, then those whose
+/// kind has it in it; within each, in the order they were given, so
+/// nothing moves between keystrokes but what changes tier. The QML had no
+/// tier for a later word: "card" found "Discard" and "Credit card" in
+/// their order, and here "Credit card" first (Sophie's pick, 9/12/2026).
+/// Without case, and with the spaces around the query left out. Every
+/// account, in its order, for a query of nothing.
 pub fn ranked<'a>(accounts: &'a [Choice], query: &str) -> Vec<&'a Choice> {
-    let query = query.trim().to_lowercase();
+    let query = Query::new(query);
     if query.is_empty() {
         return accounts.iter().collect();
     }
-    let mut tiers: [Vec<&Choice>; 4] = Default::default();
-    for account in accounts {
-        let (name, kind) = (account.name.to_lowercase(), account.kind.to_lowercase());
-        let tier = if name == query {
-            0
-        } else if name.starts_with(&query) {
-            1
-        } else if name.contains(&query) {
-            2
-        } else if kind.contains(&query) {
-            3
-        } else {
-            continue;
-        };
-        tiers[tier].push(account);
-    }
-    tiers.concat()
+    rank::ranked(accounts, |account| match query.found_in(&account.name) {
+        Some(Found::Whole) => Some(0),
+        Some(Found::Start) => Some(1),
+        Some(Found::Word) => Some(2),
+        Some(Found::Inside) => Some(3),
+        None => query.found_in(&account.kind).map(|_| 4),
+    })
 }
 
 /// What a field to search in says while it is empty
 /// (AccountPicker.qml:322).
 pub const SEARCH_HINT: &str = "search name or kind…";
+
+/// What a recurring payment's description hints at while it is empty, in
+/// the form for a new one and in the rules' editor
+/// (modules/SeriesForm.qml:339, modules/RuleEditor.qml:594).
+pub const DESCRIPTION_HINT: &str = "Rent, Salary, Netflix…";
 
 /// How many accounts the account picker's list shows before it scrolls
 /// (AccountPicker.qml:170-171).
@@ -583,6 +590,20 @@ mod tests {
             ]
         );
         assert_eq!(a[5].account_id, 4);
+        // A later word of a name that starts with it comes before a name
+        // that has it inside a word, whatever their order (Sophie's pick,
+        // 9/12/2026): where the QML listed "Savings" first.
+        assert_eq!(names(ranked(&book, "in")), ["Rentals in", "Savings"]);
+        let cards = vec![
+            account(1, "Discard", "expense"),
+            account(2, "Credit card", "liability"),
+            account(3, "Cards", "liability"),
+            account(4, "Card", "liability"),
+        ];
+        assert_eq!(
+            names(ranked(&cards, "card")),
+            ["Card", "Cards", "Credit card", "Discard"]
+        );
         // Nothing typed: every account, in its order. Nothing that matches:
         // none.
         assert_eq!(ranked(&book, "").len(), book.len());
