@@ -206,7 +206,35 @@ that variable is unset), never from the book --db, MINKA_LEDGER_DB or
                     against their usual month;
                     brief-reading: the same book's brief while it is
                     asked for, as that is set by hand. The brief of the
-                    same book is seeded with --panel brief
+                    same book is seeded with --panel brief;
+                    rules: the window over the same book with more
+                    recurring payments, a card's interest and its
+                    minimum payment, on the rules, the recurring tab;
+                    rules-ended: the same with the ended rules chosen;
+                    rules-search: the same with groceries searched for;
+                    rules-search-rent: the same with rent searched for,
+                    the rent first;
+                    rules-ending: the same with the salary's end
+                    chooser open and a day typed in it;
+                    rules-refused: the same with an end the ledger core
+                    refused;
+                    rules-cards: the same scrolled to the card and loan
+                    rules;
+                    editor-plain: the same with the phone's rule open in
+                    the editor, its amount changed for the whole rule,
+                    at the change's impact;
+                    editor-whole: the salary's amount changed for the
+                    whole rule, as the editor starts;
+                    editor-from: the phone's changed from a date, which
+                    splits it, at the impact;
+                    editor-armed: the salary, adjusted, on another day,
+                    Save pressed once;
+                    editor-chain: a chain's first hop changed;
+                    editor-custom: a rule with legs of its own;
+                    editor-undo: the phone's, undo pressed once;
+                    editor-refused: a change its recorded payments stand
+                    in the way of;
+                    editor-upcoming: the editor opened from UPCOMING
   <file.png>        where the picture goes. Its name has to end in .png. A
                     PNG file of that name is replaced; any other file of
                     that name is left as it is, and no picture is written
@@ -220,12 +248,13 @@ that variable is unset), never from the book --db, MINKA_LEDGER_DB or
                     for a new recurring payment, nor the scenario views,
                     which show the scenarios, nor the accounts and
                     emptying views, which show the account manager and
-                    emptying the book, nor the currencies and brief
-                    views, which show those. The names:
+                    emptying the book, nor the currencies, brief and
+                    rules views, which show those. The names:
                     @PANELS@
   --book <file>     for empty, seeded, the kit's, the payment, the account,
                     the occurrence, the series, the scenario, the accounts,
-                    the emptying, the currencies and the brief views: make
+                    the emptying, the currencies, the brief and the rules
+                    views: make
                     the picture's book here and keep it, to open the window
                     on afterwards with --db. The file has to be inside
                     $XDG_CACHE_HOME/minka-ledger, once the links in its
@@ -243,10 +272,11 @@ that variable is unset), never from the book --db, MINKA_LEDGER_DB or
   --copy <name>     for empty and seeded, on the overview: the account whose
                     copy menu is open in the picture, opened by a
                     right-click on it once any accounts are clicked
-  --pointer <x>,<y> for empty and seeded: where the pointer is put before
-                    the picture is drawn, once any accounts are clicked and
-                    a menu opened, in the window's logical pixels, as
-                    600,300
+  --pointer <x>,<y> for empty, seeded and the rules views: where the
+                    pointer is put before the picture is drawn, once any
+                    accounts are clicked and a menu opened, or what the
+                    rules view does is done, in the window's logical
+                    pixels, as 600,300
 
 Exit status: 0 done, or a window was already open; 1 the window or the
 picture failed; 2 usage, or a --book that may not be used.";
@@ -491,12 +521,18 @@ pub fn parse(args: &[OsString]) -> Result<Request, String> {
     } else {
         None
     };
+    // The rules views put the pointer where they are told, for the card a
+    // rule shows under it, and take none of the other flags.
+    let own = own.or_else(|| {
+        view.listed()
+            .map(|_| ("the window as it opens", "the rules"))
+    });
     if let Some((window, drawn)) = own {
         for (given, flag) in [
             (panel.is_some(), "--panel"),
             (select.is_some(), "--select"),
             (copy.is_some(), "--copy"),
-            (pointer.is_some(), "--pointer"),
+            (pointer.is_some() && view.listed().is_none(), "--pointer"),
         ] {
             if given {
                 return Err(format!(
@@ -934,6 +970,16 @@ mod tests {
             assert!(why.starts_with("--pointer takes a place inside the window"), "{place:?}: {why}");
         }
         assert!(parsed(&["--shot", "seeded", "a.png", "--pointer", "899.5,619"]).is_ok());
+        // The rules views put the pointer where they are told, too.
+        let Ok(Request::Shot(rules)) =
+            parsed(&["--shot", "rules", "a.png", "--pointer", "300,200"])
+        else {
+            panic!("rules with --pointer was refused");
+        };
+        assert_eq!(
+            (rules.view.name(), rules.acts.pointer),
+            ("rules", Some((300.0, 200.0)))
+        );
         // The kit's pages are no window: no panel, no account, no pointer.
         for list in [
             &["--shot", "kit", "a.png", "--panel", "graph"][..],
@@ -990,6 +1036,8 @@ mod tests {
             (&["--shot", "currencies-refused", "a.png", "--copy", "Current"][..], "the currencies"),
             (&["--shot", "brief-usual", "a.png", "--panel", "brief"][..], "the brief"),
             (&["--shot", "brief-reading", "a.png", "--select", "Current"][..], "the brief"),
+            (&["--shot", "rules", "a.png", "--panel", "recurring"][..], "the rules"),
+            (&["--shot", "rules-ending", "a.png", "--copy", "Current"][..], "the rules"),
         ] {
             let why = parsed(list).unwrap_err();
             assert!(why.ends_with(&format!("is of {drawn}")), "{list:?}: {why}");

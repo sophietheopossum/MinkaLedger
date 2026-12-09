@@ -89,7 +89,7 @@
 //! the form does not send: its hint says why, and Ctrl+Enter makes
 //! nothing; `series-creating` a payment whose write is in
 //! flight, so set by hand. The recurring tab, with its "+ new", is
-//! `seeded --panel recurring`.
+//! `seeded --panel recurring`, and the `rules` views below.
 //!
 //! The `scenario-` views are the window on the scenarios, over the same
 //! small book with the chain of [`card_top_up`] and two scenarios more,
@@ -146,6 +146,37 @@
 //! brief is asked for, set by hand, for a picture's book answers at once.
 //! The brief of the small book is `seeded --panel brief`, and of a new one
 //! `empty --panel brief`.
+//!
+//! The `rules` views are the window on the rules, the "recurring" tab,
+//! over the same small book with more recurring payments, a card's
+//! interest and its minimum payment ([`more_rules`]), with what is done in
+//! it once it is laid out, as someone at it would ([`Listed`],
+//! [`rules_pixels`]): `rules` the list as the tab opens, every filter with
+//! its count; `rules-ended` with "ended" chosen; `rules-search` with
+//! "groceries" typed in the search; `rules-search-rent` with "rent" typed
+//! in it, which finds the rent and, after it, the rules paid from Current;
+//! `rules-ending` with the salary's end chooser open
+//! and 28/6/2027 typed in it; `rules-refused` with the rent's chooser
+//! open, 1/3/2027 typed, before its change from 1/4/2027, and Enter
+//! pressed, which the core refuses; `rules-cards` scrolled to the list's
+//! end, where the card and loan rules are. `--pointer` puts the pointer
+//! somewhere once that is done, over a rule for its card.
+//!
+//! The `editor-` views are the rules' editor over the same book ([`Edited`]),
+//! opened on a rule, changed, and checked by the core once the typing has
+//! paused: `editor-plain` the phone's amount made 32.00 for the whole rule,
+//! scrolled to its impact; `editor-whole` the salary's made 2600 for the
+//! whole rule, as the form starts; `editor-from` the phone at 35 from
+//! 20/5/2027, which splits it, scrolled to its impact; `editor-armed` the
+//! salary, with a payment skipped and one moved, on the 6th for the whole
+//! rule and Save pressed once, which removes the two and makes a payment
+//! fall due; `editor-chain` the card top-up, a chain, its first hop made
+//! 120; `editor-custom` a rule with legs of its own, which the editor does
+//! not change the amounts of; `editor-undo` the phone with "undo change
+//! from 20/3/2027" pressed once; `editor-refused` the gym on the 6th for the
+//! whole rule, which its recorded payments stand in the way of; and
+//! `editor-upcoming` the phone's editor opened from UPCOMING, with "Edit
+//! rule…" pressed in the occurrence editor of its next payment.
 //!
 //! `--select`, `--copy` and `--pointer` ([`Acts`]) do in the window what
 //! someone at it would before it is drawn, as the toolkit's own events:
@@ -239,6 +270,55 @@ pub enum View {
     /// The window over the book [`seed`] makes, on the brief, as
     /// [`Briefed`] says.
     Briefed(Briefed),
+    /// The window over the book [`seed`] makes, with more recurring
+    /// payments, on the rules, as [`Listed`] says.
+    Rules(Listed),
+}
+
+/// What the rules show in a picture of them ([`rules_pixels`]), over the
+/// seeded book with what [`more_rules`] adds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Listed {
+    /// The list as the tab opens.
+    All,
+    /// "ended" chosen.
+    Ended,
+    /// What it holds typed in the search: "groceries", or "rent".
+    Search(&'static str),
+    /// The salary's end chooser open, 28/6/2027 typed in it.
+    Ending,
+    /// The rent's chooser open, 1/3/2027 typed, before its change from
+    /// 1/4/2027, and Enter pressed: the core's refusal on the status line.
+    Refused,
+    /// The list scrolled to its end: the card and loan rules.
+    Cards,
+    /// The editor, as [`Edited`] says.
+    Editor(Edited),
+}
+
+/// What the rules' editor shows in a picture of it ([`rules_pixels`]),
+/// over the seeded book with what [`more_rules`] adds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Edited {
+    /// The phone, 32.00 for the whole rule, scrolled to its impact.
+    Plain,
+    /// The salary, 2600 for the whole rule, as the form starts.
+    Whole,
+    /// The phone, 35 from 20/5/2027, scrolled to its impact.
+    From,
+    /// The salary with a payment skipped and one moved, on the 6th for the
+    /// whole rule, Save pressed once, scrolled to its foot.
+    Armed,
+    /// The card top-up, a chain, its first hop 120.
+    Chain,
+    /// "Split bill", a rule with legs of its own, renamed.
+    Custom,
+    /// The phone, undo pressed once, scrolled to its foot.
+    Undo,
+    /// The gym on the 6th for the whole rule, scrolled to its impact.
+    Refused,
+    /// The phone's editor opened from UPCOMING.
+    Upcoming,
 }
 
 /// What the currencies panel shows in a picture of it
@@ -425,7 +505,7 @@ pub enum Form {
 
 impl View {
     /// Every view, with the name `--shot` takes for it.
-    pub const ALL: [(&'static str, View); 65] = [
+    pub const ALL: [(&'static str, View); 81] = [
         ("refusal", View::Refusal),
         ("empty", View::Empty),
         ("seeded", View::Seeded),
@@ -503,6 +583,22 @@ impl View {
         ("currencies-refused", View::Codes(Codes::Refused)),
         ("brief-usual", View::Briefed(Briefed::Usual)),
         ("brief-reading", View::Briefed(Briefed::Reading)),
+        ("rules", View::Rules(Listed::All)),
+        ("rules-ended", View::Rules(Listed::Ended)),
+        ("rules-search", View::Rules(Listed::Search("groceries"))),
+        ("rules-search-rent", View::Rules(Listed::Search("rent"))),
+        ("rules-ending", View::Rules(Listed::Ending)),
+        ("rules-refused", View::Rules(Listed::Refused)),
+        ("rules-cards", View::Rules(Listed::Cards)),
+        ("editor-plain", View::Rules(Listed::Editor(Edited::Plain))),
+        ("editor-whole", View::Rules(Listed::Editor(Edited::Whole))),
+        ("editor-from", View::Rules(Listed::Editor(Edited::From))),
+        ("editor-armed", View::Rules(Listed::Editor(Edited::Armed))),
+        ("editor-chain", View::Rules(Listed::Editor(Edited::Chain))),
+        ("editor-custom", View::Rules(Listed::Editor(Edited::Custom))),
+        ("editor-undo", View::Rules(Listed::Editor(Edited::Undo))),
+        ("editor-refused", View::Rules(Listed::Editor(Edited::Refused))),
+        ("editor-upcoming", View::Rules(Listed::Editor(Edited::Upcoming))),
     ];
 
     pub fn named(name: &str) -> Option<View> {
@@ -535,6 +631,15 @@ impl View {
             || self.wipe().is_some()
             || self.codes().is_some()
             || self.briefed().is_some()
+            || self.listed().is_some()
+    }
+
+    /// What the rules show, for a picture of them.
+    pub fn listed(self) -> Option<Listed> {
+        match self {
+            View::Rules(shown) => Some(shown),
+            _ => None,
+        }
     }
 
     /// What the currencies panel shows, for a picture of it.
@@ -626,6 +731,7 @@ impl View {
             || self.wipe().is_some()
             || self.codes().is_some()
             || self.briefed().is_some()
+            || self.listed().is_some()
     }
 }
 
@@ -1757,6 +1863,413 @@ fn more_months(state: AppState) -> Result<(), String> {
     written(state, "txn.delete", json!({ "id": card_payment })).map(drop)
 }
 
+/// The pixels of a picture of the rules, at rest, as [`pixels`] draws the
+/// window's, over the seeded book with what [`more_rules`] adds, once what
+/// `shown` says is done, as someone at it would: a click on "ended 1";
+/// "groceries" or "rent" typed in the search, given the keys; the salary's "end" pressed and
+/// 28/6/2027 typed in its chooser's day, emptied first; the same on the
+/// rent with 1/3/2027, and Enter; the list scrolled to its end; or the
+/// editor opened and changed as [`Edited`] says ([`edit`]). Then the
+/// pointer is put at `pointer`, in the window's logical pixels, or taken
+/// away after a press.
+fn rules_pixels(
+    drawn: Drawn,
+    shown: Listed,
+    today: NaiveDate,
+    scale: f64,
+    pointer: Option<(f32, f32)>,
+) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let set_up = move |state| {
+        let made = more_rules(state)?;
+        if let Listed::Editor(edited) = shown {
+            before_editing(state, edited)?;
+        }
+        Ok((state, made))
+    };
+    let drive = move |ui: &mut Ui, (state, made): (AppState, MoreRules)| {
+        let r = state.rules;
+        let ending = |ui: &mut Ui, name: &str, lineage: i64, day: &str| -> Result<(), String> {
+            let end = on_the_row_of(name, crate::rules::model::END)
+                .ok_or_else(|| format!("no rule named {name:?} shows with its end"))?;
+            press(ui, middle(end));
+            if r.ending.get_untracked() != Some(lineage) {
+                return Err(format!("the end chooser of {name:?} did not open"));
+            }
+            r.end_on.set(String::new());
+            r.inputs.end.focus();
+            ui.update();
+            type_in(ui, day);
+            Ok(())
+        };
+        let mut pressed = false;
+        match shown {
+            Listed::All => {}
+            Listed::Ended => {
+                let chip = leftmost_text("ended 1").ok_or("no chip says \"ended 1\"")?;
+                press(ui, middle(chip));
+                pressed = true;
+            }
+            Listed::Search(typed) => {
+                r.inputs.search.focus();
+                ui.update();
+                type_in(ui, typed);
+            }
+            Listed::Ending => {
+                ending(ui, "Salary", made.salary, "28/6/2027")?;
+                pressed = true;
+            }
+            Listed::Refused => {
+                ending(ui, "Rent", made.rent, "1/3/2027")?;
+                key(ui, NamedKey::Enter, Modifiers::default());
+                pressed = true;
+            }
+            Listed::Cards => {
+                r.inputs.list.scroll_to(0.0, 100_000.0);
+                ui.update();
+            }
+            Listed::Editor(edited) => pressed = edit(ui, state, edited)?,
+        }
+        match pointer {
+            Some((x, y)) => point(
+                ui,
+                PointF::new((f64::from(x) * scale) as f32, (f64::from(y) * scale) as f32),
+            ),
+            None if pressed => point(ui, PointF::new(1.0, 1.0)),
+            None => {}
+        }
+        ui.update();
+        Ok(())
+    };
+    // The editor opened from UPCOMING starts on the overview.
+    let panel = match shown {
+        Listed::Editor(Edited::Upcoming) => Panel::Overview,
+        _ => Panel::Rules,
+    };
+    settled_pixels((drawn, panel, today, scale), set_up, drive)
+}
+
+/// What the book has, or the window shows, before the editor is opened as
+/// `edited` says: for `Armed`, the salary's payment of 5/2/2027 skipped and
+/// that of 5/3/2027 moved to 8/3/2027 at 2,500.00; for `Custom`, "Split
+/// bill", 60.00 from Current on the 10th of each month from 10/12/2026, 40.00
+/// of it to Groceries and 20.00 to Savings; for `Upcoming`, the occurrence
+/// editor on the phone's next payment in UPCOMING.
+fn before_editing(state: AppState, edited: Edited) -> Result<(), String> {
+    match edited {
+        Edited::Armed => {
+            let as_of = today::iso(state.today.get_untracked());
+            let review = asked(state, reply::REVIEW, json!({ "as_of": as_of }))?;
+            let review = reply::review(&review).map_err(|why| why.to_string())?;
+            let salary = review
+                .rules
+                .iter()
+                .find(|rule| rule.description == "Salary")
+                .and_then(|rule| rule.current.ids.first().copied())
+                .ok_or("the book has no salary")?;
+            written(
+                state,
+                "series.override",
+                json!({ "series_id": salary, "occurrence_on": "2027-02-05", "action": "skip" }),
+            )?;
+            written(
+                state,
+                "series.override",
+                json!({ "series_id": salary, "occurrence_on": "2027-03-05", "action": "amend",
+                        "moved_to": "2027-03-08", "amount_minor": 250_000 }),
+            )
+            .map(drop)
+        }
+        Edited::Custom => {
+            let id = |name: &str| account_named(state, name);
+            let (current, groceries, savings) = (id("Current")?, id("Groceries")?, id("Savings")?);
+            written(
+                state,
+                "series.create",
+                json!({
+                    "description": "Split bill", "rrule": "FREQ=MONTHLY;BYMONTHDAY=10",
+                    "dtstart": "2026-12-10",
+                    "postings": [
+                        { "account_id": current, "amount_minor": -6_000, "role": "primary" },
+                        { "account_id": groceries, "amount_minor": 4_000, "role": "balancing" },
+                        { "account_id": savings, "amount_minor": 2_000, "role": "other" },
+                    ],
+                }),
+            )
+            .map(drop)
+        }
+        Edited::Upcoming => open_row(state, "Phone"),
+        _ => Ok(()),
+    }
+}
+
+/// Opens the rules' editor and changes what `edited` says, as someone at it
+/// would, lets the pause before its check run out, so that the core checks
+/// the change, then presses Save or undo once for `Armed` and `Undo`, and
+/// scrolls the form to its foot where the impact is what is drawn. Says
+/// whether a button was pressed.
+fn edit(ui: &mut Ui, state: AppState, edited: Edited) -> Result<bool, String> {
+    use crate::rules::editor::model as editor;
+    let f = state.rules.form;
+    let name = match edited {
+        Edited::Plain | Edited::From | Edited::Undo | Edited::Upcoming => "Phone",
+        Edited::Whole | Edited::Armed => "Salary",
+        Edited::Chain => "Card top-up",
+        Edited::Custom => "Split bill",
+        Edited::Refused => "Gym",
+    };
+    if edited == Edited::Upcoming {
+        let at = leftmost_text("Edit rule…").ok_or("\"Edit rule…\" does not show")?;
+        press(ui, middle(at));
+    } else {
+        let review = state.rules.review.get_untracked().ok_or("the rules were not read")?;
+        let rule = reply::review(&review)
+            .map_err(|why| why.to_string())?
+            .rules
+            .into_iter()
+            .find(|rule| rule.description == name)
+            .ok_or_else(|| format!("no rule named {name:?}"))?;
+        crate::rules::open_editor(state, rule, None);
+    }
+    ui.update();
+    let opened = state.rules.editor.with_untracked(|opened| {
+        opened.as_ref().map(|opened| opened.rule.description.clone())
+    });
+    if opened.as_deref() != Some(name) {
+        return Err(format!("the editor did not open on {name:?}"));
+    }
+    match edited {
+        Edited::Plain => {
+            f.mode.set(editor::Mode::Whole);
+            f.amounts.set(vec!["32.00".to_owned()]);
+        }
+        Edited::Whole => {
+            f.mode.set(editor::Mode::Whole);
+            f.amounts.set(vec!["2600".to_owned()]);
+        }
+        Edited::From => {
+            f.from.set("20/5/2027".to_owned());
+            f.amounts.set(vec!["35".to_owned()]);
+        }
+        Edited::Armed | Edited::Refused => {
+            f.mode.set(editor::Mode::Whole);
+            f.schedule.day.set("6".to_owned());
+        }
+        Edited::Chain => f.amounts.update(|amounts| {
+            if let Some(first) = amounts.first_mut() {
+                *first = "120".to_owned();
+            }
+        }),
+        Edited::Custom => f.description.set("Split bills".to_owned()),
+        Edited::Undo | Edited::Upcoming => {}
+    }
+    ui.update();
+    ui.tick(Instant::now() + editor::PAUSE + Duration::from_millis(50));
+    ui.update();
+    if f.check.with_untracked(Option::is_none) {
+        return Err(format!("the change to {name:?} was not checked"));
+    }
+    let to_the_foot = |ui: &mut Ui| {
+        f.inputs.form.scroll_to(0.0, 100_000.0);
+        ui.update();
+    };
+    let pressed = match edited {
+        Edited::Armed | Edited::Undo => {
+            to_the_foot(ui);
+            let label = match edited {
+                Edited::Armed => "Save",
+                _ => "undo change from 20/3/2027",
+            };
+            let at = leftmost_text(label).ok_or_else(|| format!("{label:?} does not show"))?;
+            press(ui, middle(at));
+            if !f.armed.get_untracked() && !f.undo_armed.get_untracked() {
+                return Err(format!("{label:?} did not ask again"));
+            }
+            true
+        }
+        Edited::Upcoming => true,
+        _ => false,
+    };
+    if matches!(
+        edited,
+        Edited::Plain | Edited::From | Edited::Armed | Edited::Undo | Edited::Refused
+    ) {
+        to_the_foot(ui);
+    }
+    Ok(pressed)
+}
+
+/// Where the button labelled `label` is on the row of the rule named
+/// `name`, in the window's physical pixels: the first such label at or
+/// under the name, of those that show.
+fn on_the_row_of(name: &str, label: &str) -> Option<RectI> {
+    let named = leftmost_text(name)?;
+    with_doc(|d| {
+        d.nodes
+            .iter()
+            .filter(|(_, node)| node.visible)
+            .filter_map(|(id, node)| match &node.kind {
+                NodeKind::Text(text) if text.text == label => d.window_rect(id),
+                _ => None,
+            })
+            .filter(|rect| rect.y >= named.y)
+            .min_by_key(|rect| rect.y)
+    })
+}
+
+/// The rules of [`more_rules`] a picture of them ends, by their lineage.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct MoreRules {
+    pub(crate) rent: i64,
+    pub(crate) salary: i64,
+}
+
+/// What a book answers to a method and its parameters, or why it did not:
+/// the window's core, or a `Book` in a test.
+pub(crate) type Call<'a> = &'a mut dyn FnMut(&str, Value) -> Result<Value, String>;
+
+/// [`more_rules_in`] through `state`'s core, as the window writes, as of
+/// the day the window is.
+pub(crate) fn more_rules(state: AppState) -> Result<MoreRules, String> {
+    let as_of = state.today.get_untracked();
+    more_rules_in(
+        &mut |method: &str, params: Value| {
+            if method.ends_with(".list") {
+                asked(state, method, params)
+            } else {
+                written(state, method, params)
+            }
+        },
+        as_of,
+    )
+}
+
+/// Adds to the seeded book, through `call`, with `as_of` the day it is
+/// for what is changed from a date:
+/// - the chain of [`card_top_up`];
+/// - "Phone", 25.00 from Current to Groceries on the 20th of each month
+///   from 20/10/2026, its first two recorded, 20/1/2027 skipped, 20/2/2027
+///   amended to 28.00 for roaming, and changed to 30.00 from 20/3/2027;
+/// - "Salary", 2500.00 from Salary into Current on the 5th of each month
+///   from 5/11/2026, paid the Friday before when the 5th is at a weekend:
+///   as of Saturday 5/12/2026 that day's is due, paid on 4/12/2026 and not
+///   recorded;
+/// - "Gym", 35.00 from Current to Groceries on the 5th of each month from
+///   5/8/2026 to 5/10/2026, all three recorded, so ended;
+/// - the rent changed to 950.00 from 1/4/2027, and cancelled in a scenario
+///   "Live with family";
+/// - the card's interest, 24.9% effective, charged to an account "Card
+///   interest" on the 12th from 12/11/2026, with a grace period, and its
+///   minimum payment from Current, 3% of the statement and at least 25.00,
+///   25 days after it.
+pub(crate) fn more_rules_in(call: Call<'_>, as_of: NaiveDate) -> Result<MoreRules, String> {
+    let as_of = today::iso(as_of);
+    let accounts = call("account.list", json!({}))?;
+    let id = |name: &str| {
+        accounts
+            .as_array()
+            .and_then(|accounts| {
+                accounts
+                    .iter()
+                    .find(|account| account["name"] == name)
+                    .and_then(|account| account["id"].as_i64())
+            })
+            .ok_or_else(|| format!("the sample book has no account named {name:?}"))
+    };
+    let (current, savings, card) = (id("Current")?, id("Savings")?, id("Card")?);
+    let (groceries, earned) = (id("Groceries")?, id("Salary")?);
+    let made = |made: Value, what: &str| {
+        made["id"]
+            .as_i64()
+            .ok_or_else(|| format!("{what} has no id"))
+    };
+    let monthly =
+        |description: &str, day: u32, from_on: &str, (from, to, minor): (i64, i64, i64)| {
+            json!({
+                "description": description, "rrule": format!("FREQ=MONTHLY;BYMONTHDAY={day}"),
+                "dtstart": from_on,
+                "postings": [
+                    { "account_id": from, "amount_minor": -minor, "role": "primary" },
+                    { "account_id": to, "amount_minor": minor, "role": "balancing" },
+                ],
+            })
+        };
+    let record = |series_id: i64, on: &str| json!({ "series_id": series_id, "occurrence_on": on });
+    let from = |id: i64, on: &str, minor: i64| {
+        json!({
+            "id": id, "as_of": as_of, "mode": "from", "from_on": on, "amounts": [minor],
+        })
+    };
+    call("series.create_chain", top_up(current, savings, card))?;
+    let phone = monthly("Phone", 20, "2026-10-20", (current, groceries, 2_500));
+    let phone = made(call("series.create", phone)?, "the phone")?;
+    call("series.record", record(phone, "2026-10-20"))?;
+    call("series.record", record(phone, "2026-11-20"))?;
+    call(
+        "series.override",
+        json!({ "series_id": phone, "occurrence_on": "2027-01-20", "action": "skip" }),
+    )?;
+    call(
+        "series.override",
+        json!({
+            "series_id": phone, "occurrence_on": "2027-02-20", "action": "amend",
+            "amount_minor": 2_800, "description": "roaming",
+        }),
+    )?;
+    call("series.revise", from(phone, "2027-03-20", 3_000))?;
+    let mut salary = monthly("Salary", 5, "2026-11-05", (earned, current, 250_000));
+    salary["weekend_rule"] = json!("before");
+    let salary = made(call("series.create", salary)?, "the salary")?;
+    let mut gym = monthly("Gym", 5, "2026-08-05", (current, groceries, 3_500));
+    gym["until_on"] = json!("2026-10-05");
+    let gym = made(call("series.create", gym)?, "the gym")?;
+    for on in ["2026-08-05", "2026-09-05", "2026-10-05"] {
+        call("series.record", record(gym, on))?;
+    }
+    let rent = call("series.list", json!({}))?
+        .as_array()
+        .and_then(|rows| {
+            rows.iter()
+                .find(|row| row["description"] == "Rent" && row["scenario_id"].is_null())
+                .and_then(|row| row["id"].as_i64())
+        })
+        .ok_or("the sample book has no rent")?;
+    let family = call("scenario.create", json!({ "name": "Live with family" }))?;
+    let family = made(family, "Live with family")?;
+    call(
+        "series.create",
+        json!({
+            "description": "cancelled: Rent", "rrule": "FREQ=MONTHLY;BYMONTHDAY=1",
+            "dtstart": "2027-01-01", "scenario_id": family, "supersedes_id": rent,
+            "postings": [],
+        }),
+    )?;
+    call("series.revise", from(rent, "2027-04-01", 95_000))?;
+    let charged = call(
+        "account.create",
+        json!({ "name": "Card interest", "kind": "expense", "currency": "GBP" }),
+    )?;
+    let charged = made(charged, "Card interest")?;
+    let interest = call(
+        "interest.create_rule",
+        json!({
+            "account_id": card, "counter_account_id": charged, "shape": "revolving",
+            "capitalise_rrule": "FREQ=MONTHLY;BYMONTHDAY=12",
+            "capitalise_dtstart": "2026-11-12", "grace_period": true,
+            "quoted_rate": "24.9", "rate_basis": "effective",
+        }),
+    )?;
+    let interest = made(interest, "the card's interest")?;
+    call(
+        "payment.create_rule",
+        json!({
+            "account_id": card, "from_account_id": current, "amount_kind": "pct_of_statement",
+            "pct": "3", "floor_minor": 2_500, "rrule": "FREQ=MONTHLY;BYMONTHDAY=7",
+            "dtstart": "2027-01-07", "interest_rule_id": interest, "due_offset_days": 25,
+        }),
+    )?;
+    Ok(MoreRules { rent, salary })
+}
+
 /// What the picture's book answers to `method`, asked through `state`'s
 /// core as the window asks: as a write, which the window hears of, or as a
 /// quiet read. The book answers before the call returns.
@@ -2026,14 +2539,7 @@ pub(crate) fn card_top_up(state: AppState) -> Result<(), String> {
     let told = failed.clone();
     state.write(
         "series.create_chain",
-        json!({
-            "description": "Card top-up", "rrule": "FREQ=MONTHLY;BYMONTHDAY=15",
-            "dtstart": "2026-12-15", "from_account": current,
-            "hops": [
-                { "to_account": savings, "amount_minor": 10_000 },
-                { "to_account": card, "amount_minor": 9_950 },
-            ],
-        }),
+        top_up(current, savings, card),
         move |reply| {
             if let Err(failed) = reply {
                 *told.borrow_mut() = Some(format!("the sample chain could not be made: {failed}"));
@@ -2042,6 +2548,19 @@ pub(crate) fn card_top_up(state: AppState) -> Result<(), String> {
     );
     let failed = failed.borrow_mut().take();
     failed.map_or(Ok(()), Err)
+}
+
+/// The chain of [`card_top_up`], from `current` through `savings` to
+/// `card`.
+fn top_up(current: i64, savings: i64, card: i64) -> Value {
+    json!({
+        "description": "Card top-up", "rrule": "FREQ=MONTHLY;BYMONTHDAY=15",
+        "dtstart": "2026-12-15", "from_account": current,
+        "hops": [
+            { "to_account": savings, "amount_minor": 10_000 },
+            { "to_account": card, "amount_minor": 9_950 },
+        ],
+    })
 }
 
 /// The id of the open account named `name` in the sample book.
@@ -2242,6 +2761,8 @@ pub fn write(shot: &Shot, world: &World) -> Result<(), Failed> {
         currency_pixels(drawn, shown, today, shot.scale)
     } else if let Some(shown) = shot.view.briefed() {
         brief_pixels(drawn, shown, today, shot.scale)
+    } else if let Some(shown) = shot.view.listed() {
+        rules_pixels(drawn, shown, today, shot.scale, shot.acts.pointer)
     } else {
         pixels(drawn, shot.panel, today, shot.scale, shot.acts.clone())
     }
@@ -3028,11 +3549,11 @@ mod tests {
     }
 
     #[test]
-    fn the_currencies_and_brief_views_draw_and_leave_no_book() {
+    fn the_currencies_brief_and_rules_views_draw_and_leave_no_book() {
         let scratch = Scratch::new("shot-codes");
         let (world, place) = (world_in(&scratch), scratch.0.join("cache/minka-ledger"));
         for (name, view) in View::ALL {
-            if view.codes().is_none() && view.briefed().is_none() {
+            if view.codes().is_none() && view.briefed().is_none() && view.listed().is_none() {
                 continue;
             }
             let png = scratch.0.join(format!("{name}.png"));
@@ -3066,7 +3587,10 @@ mod tests {
              accounts-rename, accounts-owed, accounts-overdrawn, accounts-delete, \
              accounts-refused, emptying-typed, emptying-done, currencies-known, \
              currencies-unknown, currencies-existing, currencies-added, currencies-refused, \
-             brief-usual, brief-reading"
+             brief-usual, brief-reading, rules, rules-ended, rules-search, rules-search-rent, \
+             rules-ending, rules-refused, rules-cards, editor-plain, editor-whole, editor-from, \
+             editor-armed, editor-chain, editor-custom, editor-undo, editor-refused, \
+             editor-upcoming"
         );
         // The views of what `keep` keeps, in their order.
         let views = |keep: fn(&View) -> bool| -> Vec<View> {
@@ -3093,6 +3617,23 @@ mod tests {
                 && view.wipe().is_none()
         }));
         assert!(codes.iter().all(|view| view.briefed().is_none()));
+        // The rules' and their editor's are of the seeded book, and of
+        // nothing else.
+        let listed = views(|view| view.listed().is_some());
+        assert_eq!(listed.len(), 16);
+        assert!(listed.iter().all(|view| {
+            view.has_a_book()
+                && view.is_seeded()
+                && !view.is_kit()
+                && view.form().is_none()
+                && view.opened().is_none()
+                && view.recurring().is_none()
+                && view.what_if().is_none()
+                && view.admin().is_none()
+                && view.wipe().is_none()
+                && view.codes().is_none()
+                && view.briefed().is_none()
+        }));
         // The account manager's and emptying the book's are of the seeded
         // book, and of nothing else.
         let admin = views(|view| view.admin().is_some());
