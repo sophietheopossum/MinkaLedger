@@ -19,8 +19,9 @@
 //!
 //! The overview is `overview`'s: the accounts, the balance chart and what
 //! is coming. The payment form, on "+ payment", is `entry`'s. The
-//! recurring tab has "+ new", which opens the form for a new recurring
-//! payment, `series`'s. The scenarios, on "what if", are `scenarios`'s.
+//! recurring tab, every recurring payment as one rule, is `rules`'s, and
+//! its "+ new" opens the form for a new recurring payment, `series`'s.
+//! The scenarios, on "what if", are `scenarios`'s.
 //! The account manager, which "edit" in ACCOUNTS opens, is `manager`'s, and
 //! emptying the book, which its foot opens, `emptying`'s. The currencies,
 //! which the new account form's "+ currency…" opens, are `currencies`'s,
@@ -33,9 +34,9 @@
 //! Escape is the window's, as the QML's `Shortcut` had it (shell.qml:393-415):
 //! the window's box takes it from whatever has the focus, and can itself be
 //! focused, so a click on what takes no focus of its own leaves the keys
-//! with the window and not with nothing (`overview::escape`). A menu takes
-//! the focus while it is open and gives it to the window's box as it goes
-//! (`AppState::keys`).
+//! with the window and not with nothing (`overview::escape`,
+//! `rules::escape`). A menu takes the focus while it is open and gives it
+//! to the window's box as it goes (`AppState::keys`).
 //!
 //! Sizes are logical pixels. One that is the QML's has its line in
 //! `shell.qml`.
@@ -48,6 +49,7 @@ use crate::entry;
 use crate::manager;
 use crate::overview;
 use crate::rail::{BookPath, Rail};
+use crate::rules;
 use crate::scenarios;
 use crate::series;
 use crate::state::{AppState, Destination, Panel, SeriesFrom};
@@ -153,9 +155,10 @@ fn window(
 /// over its stand-in. A window with a book has the place for its snackbars
 /// too.
 pub fn root(state: AppState) -> Div {
-    let frame = window_box(state)
-        .gap(GAP)
-        .on_key_down(move |key| overview::escape(state, key));
+    let frame = window_box(state).gap(GAP).on_key_down(move |key| {
+        overview::escape(state, key);
+        rules::escape(state, key);
+    });
     if state.book().is_none() {
         return frame.child(header(state)).child(refusal());
     }
@@ -454,8 +457,8 @@ fn boxed(title: &'static str) -> Div {
 }
 
 /// One page, hidden while another shows: the overview, which is three
-/// boxes of its own (`overview`), the payment form (`entry`), the recurring
-/// tab with its "+ new", the form for a new recurring payment (`series`),
+/// boxes of its own (`overview`), the payment form (`entry`), the rules
+/// (`rules`), the form for a new recurring payment (`series`),
 /// the scenarios (`scenarios`), the account manager (`manager`), emptying
 /// the book (`emptying`), the currencies (`currencies`), the brief
 /// (`brief`), or a box with the panel's title, which is all there is of it
@@ -464,7 +467,7 @@ fn panel(state: AppState, panel: Panel) -> Div {
     let built = match panel {
         Panel::Overview => overview::overview(state),
         Panel::Entry => entry::panel(state),
-        Panel::Rules => series::recurring(state),
+        Panel::Rules => rules::panel(state),
         Panel::Series(_) => series::panel(state),
         Panel::Scenarios => scenarios::panel(state),
         Panel::Accounts => manager::panel(state),

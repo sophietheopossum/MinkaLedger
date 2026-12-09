@@ -7,7 +7,7 @@
 //! the one rule (:16-19). What it makes of what is typed is `model`'s, and
 //! the rule is `model::rule`'s.
 //!
-//! "+ new" at the top of the recurring tab opens it ([`recurring`],
+//! "+ new" at the top of the recurring tab opens it (`rules`,
 //! `AppState::new_recurring`), and Create and Cancel go back there. A
 //! scenario's "Add a payment" opens it for a hypothetical payment, which
 //! counts only while that scenario is on (`AppState::new_hypothetical`):
@@ -79,9 +79,8 @@ mod model;
 #[cfg(test)]
 mod tests;
 
-use crate::frame::{panel_box_headed, panel_head};
+use crate::frame::panel_box_headed;
 use crate::kit::buttons;
-use crate::kit::chips::{chip_row, choice};
 use crate::kit::date::{DATE_W, Following, date_field};
 use crate::kit::focus::{ctrl_enter, done_with, focus_on_opening};
 use crate::kit::messages::{Said, Write, status_line, write_once};
@@ -334,20 +333,6 @@ fn scenario_name(state: AppState) -> Option<String> {
             .with(|scenario| scenario.as_ref().map(|scenario| scenario.name.clone())),
         _ => None,
     }
-}
-
-/// The recurring tab (`Panel::Rules`), titled as the QML's rules panel is
-/// (modules/RulesPanel.qml:379), with "+ new" at its top, which opens the
-/// form for a new recurring payment (:401-407). The list of rules under it
-/// is not here yet. The QML's "+ new" was its primary button while the book
-/// had no rule (:405), which needs the list; here it is outlined.
-pub fn recurring(state: AppState) -> Div {
-    panel_box_headed(panel_head(
-        Panel::Rules.title(),
-        buttons::outlined(state.keys, "+ new", || false).on_click(move |_| state.new_recurring()),
-    ))
-    .flex_1()
-    .min_h(0.0_f32)
 }
 
 /// The form, for the window's state: built once, as the window opens, in a

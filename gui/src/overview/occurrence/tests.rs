@@ -744,9 +744,12 @@ fn edit_rule_opens_the_rules_panel_with_the_rule_and_its_slot_held() {
     ed.o.click_on("Edit rule…");
     assert_eq!(state.panel.get_untracked(), Panel::Rules);
     assert_eq!(ed.open(), None);
+    // The rules took it as they showed, and hold it until the book has
+    // answered what its rules are, which this one's stand-in never does
+    // in words the rules read.
     let revision = state.core.revision.get_untracked();
     assert_eq!(
-        state.take_rule_to_open(),
+        state.rules.pending.get_untracked(),
         Some(RuleAsked {
             series_id: 11,
             occurrence_on: day(2026, 12, 15),
@@ -756,14 +759,16 @@ fn edit_rule_opens_the_rules_panel_with_the_rule_and_its_slot_held() {
     // Given once: the rules shown again later open no rule asked for
     // before.
     assert_eq!(state.take_rule_to_open(), None);
-    // Asked again, and the book written to before the rules take it: its
-    // id may be another rule's, so none is given, and none is left.
+    // Asked again, and the book written to before the rules have it
+    // answered: its id may be another rule's, so it is let go.
     ed.o.click_on("overview");
+    assert_eq!(state.rules.pending.get_untracked(), None);
     ed.o.click_on(CHAIN_ROW);
     ed.o.click_on("Edit rule…");
-    assert!(state.asked_rule.get_untracked().is_some());
+    assert!(state.rules.pending.get_untracked().is_some());
     state.write("account.create", json!({ "name": "Elsewhere" }), |_| {});
-    assert_eq!(state.take_rule_to_open(), None);
+    ed.o.sync();
+    assert_eq!(state.rules.pending.get_untracked(), None);
     assert_eq!(state.asked_rule.get_untracked(), None);
 }
 

@@ -329,9 +329,6 @@ pub fn rrule(
 /// A rule as the form's presets hold it: the preset, and the day and the
 /// weekday, which are the 1st and Monday where the preset has none, as the
 /// QML's are (RuleEditor.qml:94-111).
-// The rules' editor reads a rule back into one, and is not built yet:
-// until it is, only the tests do.
-#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rule {
     pub preset: Preset,
@@ -339,7 +336,6 @@ pub struct Rule {
     pub weekday: Weekday,
 }
 
-#[allow(dead_code)]
 impl Rule {
     fn of(preset: Preset, day: u32, weekday: Weekday) -> Rule {
         Rule {
@@ -357,7 +353,6 @@ impl Rule {
 /// another. So a plain 29th, 30th or 31st is custom, as no preset makes it
 /// now. Yearly from 29 February is the yearly preset, as `FREQ=YEARLY` is:
 /// which of the two it makes is the start's to say.
-#[allow(dead_code)]
 pub fn rule_of(text: &str) -> Rule {
     let text = text.trim();
     if text == YEARLY_LEAP_DAY {
