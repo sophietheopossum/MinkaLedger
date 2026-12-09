@@ -739,7 +739,7 @@ fn struck(scene: &Scene, rect: RectI) -> bool {
 
 /// Whether a box filled `hex` lies under the text at `rect`, as a filled
 /// button's does under its label.
-fn filled_under(o: &mut Open, rect: RectI, hex: u32) -> bool {
+pub(crate) fn filled_under(o: &mut Open, rect: RectI, hex: u32) -> bool {
     let scene = o.settled();
     quads(&scene).into_iter().any(|q| {
         q.background == token(hex)
