@@ -1,8 +1,9 @@
 //! The core's answers to the window's six first requests
 //! (`AppState::refresh`, shell.qml:137-153), to `series.list`, which the
 //! scenarios panel asks for itself (`scenarios`), to `account.opening`,
-//! which the account manager asks for a row (`manager`), and to
-//! `analysis.brief`, which the brief asks for (`brief`), as types.
+//! which the account manager asks for a row (`manager`), to
+//! `analysis.brief`, which the brief asks for (`brief`), and to
+//! `series.review`, which the rules panel asks for (`rules`), as types.
 //!
 //! A reply is read strictly. A field the core always writes has to be
 //! there, with its type. A field the core writes as null may be null or
@@ -38,6 +39,12 @@ pub const PROJECTION: &str = "forecast.project";
 pub const SERIES: &str = "series.list";
 /// What the brief asks for (modules/AnalysisPanel.qml:52).
 pub const BRIEF: &str = "analysis.brief";
+/// What the rules panel asks for (modules/RulesPanel.qml:55).
+pub const REVIEW: &str = "series.review";
+/// What the rules' editor asks, as a dry run and to save, and to undo a
+/// rule's latest change (modules/RuleEditor.qml:359, :445, :462, :473).
+pub const REVISE: &str = "series.revise";
+pub const UNDO: &str = "series.undo_change";
 
 /// A reply that could not be read: the method that was answered, and what
 /// in its answer is wrong, as a path into it (`occurrences[3].value_on`).
@@ -334,6 +341,390 @@ pub struct Limit {
     pub detail: String,
 }
 
+/// What `series.review` answers: every recurring payment of the book as a
+/// rule, the what-ifs' changes, the card and loan rules, and the counts
+/// and monthly sums the rules panel heads its list with (the core's
+/// `series_edit::review`; `review`, modules/RulesPanel.qml:38).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Review {
+    pub as_of: NaiveDate,
+    /// The book's own rules, those with a next payment first, by it, then
+    /// the rest by name.
+    pub rules: Vec<Rule>,
+    /// Each scenario that changes something, with its rules and cancels.
+    pub what_if: Vec<WhatIfChanges>,
+    pub card_rules: Vec<CardRule>,
+    pub interest_rules: Vec<InterestRule>,
+    pub totals: Totals,
+    /// What the book's own rules that have not ended move a month, over the
+    /// next twelve, in each currency (`monthly_by_currency`).
+    pub monthly: Vec<Monthly>,
+}
+
+/// How many rules of each kind the review counts (`totals`): the book's
+/// own by their group, those changed from a date, those with no end, the
+/// what-ifs' rules and cancels, and the card and loan rules.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Totals {
+    pub running: i64,
+    pub not_started: i64,
+    pub ended: i64,
+    pub what_if: i64,
+    pub cancels: i64,
+    pub changed: i64,
+    pub no_end: i64,
+    pub card_rules: i64,
+    pub interest_rules: i64,
+}
+
+/// A month's worth of the book's own rules in one currency: what leaves the
+/// household, below zero, and what arrives.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Monthly {
+    pub currency: String,
+    pub out_minor: Minor,
+    pub in_minor: Minor,
+}
+
+/// One scenario's changes, as the review lists them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WhatIfChanges {
+    pub scenario_id: i64,
+    pub name: String,
+    pub rules: Vec<Rule>,
+    pub cancels: Vec<Cancel>,
+}
+
+/// A scenario's cancel of one of the book's own rules.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Cancel {
+    pub id: i64,
+    pub target_lineage_id: i64,
+    /// The rule it cancels, by its description.
+    pub target: String,
+    /// How many legs that rule has, when it is a chain.
+    pub chain_len: Option<i64>,
+    /// That rule's schedule in words.
+    pub phrase: Option<String>,
+}
+
+/// Which of the three a rule of the book's own is in, as of the day asked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Group {
+    Running,
+    NotStarted,
+    Ended,
+}
+
+/// Where a rule's money goes, from the kinds of the accounts at its two
+/// ends: out of the household, into it, between its own accounts, or
+/// none of those (a rule with legs of its own).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Direction {
+    Out,
+    In,
+    Transfer,
+    Other,
+}
+
+/// A recurring payment as one rule: every part of it, a part being every
+/// leg of a chain over one stretch of time (the core's `series_edit`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rule {
+    /// The rule's own number, which every part and every leg shares.
+    pub lineage_id: i64,
+    pub scenario_id: Option<i64>,
+    pub scenario: Option<String>,
+    pub group: Group,
+    pub description: String,
+    /// The currency of a rule of two legs a hop; none for one with legs of
+    /// its own in more than one.
+    pub currency: Option<String>,
+    pub direction: Direction,
+    /// Whether it is of the shape the forms make: two legs a hop, the hops
+    /// end to end, in one currency (`"two_leg"`); otherwise `"custom"`.
+    pub two_leg: bool,
+    /// How many legs it has, when it is a chain.
+    pub chain_len: Option<i64>,
+    /// Its newest part, the one that runs now or will.
+    pub current: Current,
+    /// Every part, oldest first; the last is `current`.
+    pub parts: Vec<Part>,
+    pub editable: Editable,
+    /// Its next payments from the day asked, six at most.
+    pub next: Vec<Slot>,
+    /// Payments that should have moved by the day asked and are not in the
+    /// book.
+    pub due: Vec<Slot>,
+    pub next_12m: Year,
+    pub recorded: Recorded,
+    /// Its adjustments that can still change a forecast, one to a slot.
+    pub overrides: Vec<Adjustment>,
+    /// Payments and adjustments on dates its rule never makes.
+    pub stray: Vec<Stray>,
+    /// The scenarios that cancel it.
+    pub cancelled_in: Vec<CancelledIn>,
+    /// The book's own rule a what-if rule takes the place of.
+    pub replaces: Option<Replaces>,
+    pub warnings: Vec<Warning>,
+    /// Why its rule does not expand, when it does not.
+    pub rule_error: Option<String>,
+}
+
+/// A rule's newest part.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Current {
+    /// Its legs' ids, the first first.
+    pub ids: Vec<i64>,
+    pub chain_id: Option<i64>,
+    pub dtstart: NaiveDate,
+    pub until_on: Option<NaiveDate>,
+    pub rrule: String,
+    /// The rule in words (`recur::describe`).
+    pub phrase: String,
+    pub weekend_rule: String,
+    /// The first day the rule makes, if it makes one.
+    pub first_slot: Option<NaiveDate>,
+    /// The accounts the money visits, in order, for a rule of two legs a
+    /// hop; none for one with legs of its own.
+    pub route: Vec<Visit>,
+    /// Each hop and its amount.
+    pub hops: Vec<Hop>,
+    /// Each hop's legs as the book keeps them.
+    pub legs: Vec<Vec<Leg>>,
+}
+
+/// An account a rule's money visits.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Visit {
+    pub account_id: i64,
+    pub name: String,
+    pub kind: Option<String>,
+    pub currency: Option<String>,
+    pub closed: bool,
+    pub system: bool,
+}
+
+/// A hop of a rule's newest part: its amount, as a size, and whether its
+/// primary leg is the money leaving.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hop {
+    pub id: i64,
+    pub seq: i64,
+    pub amount_minor: Option<Minor>,
+    pub primary_negative: bool,
+}
+
+/// A leg of a hop, signed as the book keeps it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Leg {
+    pub account_id: i64,
+    pub name: String,
+    pub role: String,
+    pub amount_minor: Minor,
+}
+
+/// One stretch of a rule's time, with the terms it had then.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Part {
+    pub ids: Vec<i64>,
+    pub dtstart: NaiveDate,
+    pub until_on: Option<NaiveDate>,
+    pub rrule: String,
+    pub phrase: String,
+    pub weekend_rule: String,
+    /// Each hop's amount, as a size.
+    pub amounts: Vec<Minor>,
+    pub route_names: Vec<String>,
+    /// How many payments are recorded against its first leg.
+    pub recorded: i64,
+    /// Its adjustments dated after its end, which do nothing now.
+    pub left_behind: Vec<LeftBehind>,
+}
+
+/// An adjustment left behind after its part's end.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LeftBehind {
+    pub occurrence_on: NaiveDate,
+    pub action: String,
+    /// "skipped", "moved", "amended" or "moved and amended".
+    pub word: String,
+}
+
+/// What a rule may have changed in its editor (`editable`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Editable {
+    pub whole: bool,
+    /// Whether it may be changed from a date: not a what-if's.
+    pub from: bool,
+    /// Whether its amounts and accounts may be changed: a rule of two legs
+    /// a hop.
+    pub money: bool,
+    /// Whether its start may be moved: a rule of one part.
+    pub start: bool,
+    /// Why its amounts and accounts may not be.
+    pub reason: Option<String>,
+}
+
+/// A payment a rule will make, or should have made: its first hop's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Slot {
+    pub series_id: i64,
+    /// The slot, before a weekend moved it.
+    pub occurrence_on: NaiveDate,
+    /// The day the money moves.
+    pub value_on: NaiveDate,
+    pub amount_minor: Minor,
+    pub moved: bool,
+    /// Whether an adjustment gave it an amount of its own.
+    pub amended: bool,
+}
+
+/// A rule's next twelve months: how many payments, what they come to and
+/// that as a month's worth.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Year {
+    pub count: i64,
+    pub total_minor: Minor,
+    pub monthly_minor: Minor,
+}
+
+/// What has been recorded against a rule's first legs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Recorded {
+    pub count: i64,
+    /// The latest slot recorded, and what it moved.
+    pub last: Option<Paid>,
+    /// Slots after the day asked that are recorded already.
+    pub ahead: Vec<Ahead>,
+}
+
+/// The latest payment recorded against a rule.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Paid {
+    pub txn_id: i64,
+    pub occurrence_on: NaiveDate,
+    pub occurred_on: NaiveDate,
+    /// What it moved on its primary leg's account.
+    pub amount_minor: Option<Minor>,
+}
+
+/// A slot after the day asked that is recorded already.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ahead {
+    pub occurrence_on: NaiveDate,
+    pub occurred_on: NaiveDate,
+    pub txn_ids: Vec<i64>,
+}
+
+/// An adjustment of one slot, across a chain's hops.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Adjustment {
+    pub occurrence_on: NaiveDate,
+    pub action: String,
+    /// "skipped", "moved", "amended" or "moved and amended".
+    pub word: String,
+    pub moved_to: Option<NaiveDate>,
+    /// Each hop's amount of its own, as a size; none where the hop keeps
+    /// the rule's.
+    pub amounts: Vec<Option<Minor>>,
+    pub description: Option<String>,
+    pub series_ids: Vec<i64>,
+}
+
+/// A payment ("recorded") or an adjustment ("override") on a date its
+/// part's rule never makes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Stray {
+    pub series_id: i64,
+    pub occurrence_on: NaiveDate,
+    pub kind: String,
+}
+
+/// A scenario that cancels a rule.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CancelledIn {
+    pub scenario_id: i64,
+    pub scenario: String,
+    pub cancel_id: i64,
+}
+
+/// The book's own rule a what-if rule takes the place of.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Replaces {
+    pub lineage_id: i64,
+    pub description: Option<String>,
+}
+
+/// Something wrong with a rule: "error" when every forecast fails for it,
+/// "warn" otherwise.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Warning {
+    pub error: bool,
+    pub text: String,
+}
+
+/// A card's or a loan's payment rule, which nothing in the window makes or
+/// changes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CardRule {
+    pub id: i64,
+    pub account_id: i64,
+    pub account: String,
+    pub from_account_id: i64,
+    pub from_account: String,
+    pub currency: Option<String>,
+    pub amount_kind: String,
+    pub fixed_minor: Option<Minor>,
+    /// A percentage as the core writes it, "3" or "2.5".
+    pub pct: Option<String>,
+    pub floor_minor: Option<Minor>,
+    pub cap_minor: Option<Minor>,
+    pub level_payment_minor: Option<Minor>,
+    pub term_periods: Option<i64>,
+    pub interest_rule_id: Option<i64>,
+    pub due_offset_days: Option<i64>,
+    pub rrule: String,
+    pub phrase: String,
+    pub dtstart: NaiveDate,
+    pub until_on: Option<NaiveDate>,
+    pub scenario_id: Option<i64>,
+    pub scenario: Option<String>,
+    /// Why its rule does not expand, when it does not.
+    pub rule_error: Option<String>,
+}
+
+/// How a balance accrues interest, which nothing in the window makes or
+/// changes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InterestRule {
+    pub id: i64,
+    pub account_id: i64,
+    pub account: String,
+    pub counter_account: String,
+    /// "revolving", "amortising" or "savings".
+    pub shape: String,
+    /// "negative" for a debt, "positive" for savings.
+    pub accrues_on: String,
+    pub accrual_freq: String,
+    pub capitalise_rrule: String,
+    pub phrase: String,
+    pub capitalise_dtstart: NaiveDate,
+    pub grace_period: bool,
+    pub rate_in_force: Option<Rate>,
+    pub scenario: Option<String>,
+    /// What is wrong with it: no rate in force on the day asked.
+    pub warning: Option<String>,
+}
+
+/// The rate in force on the day asked: the quoted percentage as the core
+/// writes it, and its basis.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rate {
+    pub quoted: Option<String>,
+    pub basis: Option<String>,
+}
+
 /// Reads `account.balances`.
 pub fn balances(reply: &Value) -> Result<Vec<Balance>, Unreadable> {
     each(BALANCES, "", list(BALANCES, reply)?, |row| {
@@ -579,6 +970,689 @@ pub fn brief(reply: &Value) -> Result<Brief, Unreadable> {
     })
 }
 
+/// Reads `series.review`.
+pub fn review(reply: &Value) -> Result<Review, Unreadable> {
+    let answer = Fields::of(REVIEW, String::new(), reply)?;
+    let totals = answer.object("totals")?;
+    Ok(Review {
+        as_of: answer.date("as_of")?,
+        rules: each(REVIEW, "rules", answer.list("rules")?, rule)?,
+        what_if: each(REVIEW, "what_if", answer.list("what_if")?, |group| {
+            Ok(WhatIfChanges {
+                scenario_id: group.int("scenario_id")?,
+                name: group.text("name")?,
+                rules: each(REVIEW, &group.path("rules"), group.list("rules")?, rule)?,
+                cancels: each(
+                    REVIEW,
+                    &group.path("cancels"),
+                    group.list("cancels")?,
+                    |c| {
+                        Ok(Cancel {
+                            id: c.int("id")?,
+                            target_lineage_id: c.int("target_lineage_id")?,
+                            target: c.text("target")?,
+                            chain_len: c.opt_int("chain_len")?,
+                            phrase: c.opt_text("phrase")?,
+                        })
+                    },
+                )?,
+            })
+        })?,
+        card_rules: each(REVIEW, "card_rules", answer.list("card_rules")?, |c| {
+            Ok(CardRule {
+                id: c.int("id")?,
+                account_id: c.int("account_id")?,
+                account: c.text("account")?,
+                from_account_id: c.int("from_account_id")?,
+                from_account: c.text("from_account")?,
+                currency: c.opt_text("currency")?,
+                amount_kind: c.text("amount_kind")?,
+                fixed_minor: c.opt_int("fixed_minor")?,
+                pct: c.opt_text("pct")?,
+                floor_minor: c.opt_int("floor_minor")?,
+                cap_minor: c.opt_int("cap_minor")?,
+                level_payment_minor: c.opt_int("level_payment_minor")?,
+                term_periods: c.opt_int("term_periods")?,
+                interest_rule_id: c.opt_int("interest_rule_id")?,
+                due_offset_days: c.opt_int("due_offset_days")?,
+                rrule: c.text("rrule")?,
+                phrase: c.text("phrase")?,
+                dtstart: c.date("dtstart")?,
+                until_on: c.opt_date("until_on")?,
+                scenario_id: c.opt_int("scenario_id")?,
+                scenario: c.opt_text("scenario")?,
+                rule_error: c.opt_text("rule_error")?,
+            })
+        })?,
+        interest_rules: each(
+            REVIEW,
+            "interest_rules",
+            answer.list("interest_rules")?,
+            |i| {
+                Ok(InterestRule {
+                    id: i.int("id")?,
+                    account_id: i.int("account_id")?,
+                    account: i.text("account")?,
+                    counter_account: i.text("counter_account")?,
+                    shape: i.text("shape")?,
+                    accrues_on: i.text("accrues_on")?,
+                    accrual_freq: i.text("accrual_freq")?,
+                    capitalise_rrule: i.text("capitalise_rrule")?,
+                    phrase: i.text("phrase")?,
+                    capitalise_dtstart: i.date("capitalise_dtstart")?,
+                    grace_period: i.flag("grace_period")?,
+                    rate_in_force: i
+                        .opt_object("rate_in_force")?
+                        .map(|rate| -> Result<Rate, Unreadable> {
+                            Ok(Rate {
+                                quoted: rate.opt_text("quoted")?,
+                                basis: rate.opt_text("basis")?,
+                            })
+                        })
+                        .transpose()?,
+                    scenario: i.opt_text("scenario")?,
+                    warning: i.opt_text("warning")?,
+                })
+            },
+        )?,
+        totals: Totals {
+            running: totals.int("running")?,
+            not_started: totals.int("not_started")?,
+            ended: totals.int("ended")?,
+            what_if: totals.int("what_if")?,
+            cancels: totals.int("cancels")?,
+            changed: totals.int("changed")?,
+            no_end: totals.int("no_end")?,
+            card_rules: totals.int("card_rules")?,
+            interest_rules: totals.int("interest_rules")?,
+        },
+        monthly: each(
+            REVIEW,
+            "monthly_by_currency",
+            answer.list("monthly_by_currency")?,
+            |m| {
+                Ok(Monthly {
+                    currency: m.text("currency")?,
+                    out_minor: m.int("out_minor")?,
+                    in_minor: m.int("in_minor")?,
+                })
+            },
+        )?,
+    })
+}
+
+/// One rule of `series.review`, of the book's own or of a what-if.
+fn rule(r: &Fields<'_>) -> Result<Rule, Unreadable> {
+    let current = r.object("current")?;
+    let editable = r.object("editable")?;
+    let year = r.object("next_12m")?;
+    let recorded = r.object("recorded")?;
+    let group = match r.text("group")?.as_str() {
+        "running" => Group::Running,
+        "not_started" => Group::NotStarted,
+        "ended" => Group::Ended,
+        other => return Err(r.wrong("group", &format!("is {other:?}, not a group"))),
+    };
+    let direction = match r.text("direction")?.as_str() {
+        "out" => Direction::Out,
+        "in" => Direction::In,
+        "transfer" => Direction::Transfer,
+        "other" => Direction::Other,
+        other => return Err(r.wrong("direction", &format!("is {other:?}, not a direction"))),
+    };
+    let two_leg = match r.text("shape")?.as_str() {
+        "two_leg" => true,
+        "custom" => false,
+        other => return Err(r.wrong("shape", &format!("is {other:?}, not a shape"))),
+    };
+    let slot = |s: &Fields<'_>| {
+        Ok(Slot {
+            series_id: s.int("series_id")?,
+            occurrence_on: s.date("occurrence_on")?,
+            value_on: s.date("value_on")?,
+            amount_minor: s.int("amount_minor")?,
+            moved: s.flag("moved")?,
+            amended: s.flag("amended")?,
+        })
+    };
+    Ok(Rule {
+        lineage_id: r.int("lineage_id")?,
+        scenario_id: r.opt_int("scenario_id")?,
+        scenario: r.opt_text("scenario")?,
+        group,
+        description: r.text("description")?,
+        currency: r.opt_text("currency")?,
+        direction,
+        two_leg,
+        chain_len: r.opt_int("chain_len")?,
+        current: Current {
+            ids: current.ints("ids")?,
+            chain_id: current.opt_int("chain_id")?,
+            dtstart: current.date("dtstart")?,
+            until_on: current.opt_date("until_on")?,
+            rrule: current.text("rrule")?,
+            phrase: current.text("phrase")?,
+            weekend_rule: current.text("weekend_rule")?,
+            first_slot: current.opt_date("first_slot")?,
+            route: each(
+                REVIEW,
+                &current.path("route"),
+                current.list("route")?,
+                |v| {
+                    Ok(Visit {
+                        account_id: v.int("account_id")?,
+                        name: v.text("name")?,
+                        kind: v.opt_text("kind")?,
+                        currency: v.opt_text("currency")?,
+                        closed: v.flag("closed")?,
+                        system: v.flag("system")?,
+                    })
+                },
+            )?,
+            hops: each(REVIEW, &current.path("hops"), current.list("hops")?, |h| {
+                Ok(Hop {
+                    id: h.int("id")?,
+                    seq: h.int("seq")?,
+                    amount_minor: h.opt_int("amount_minor")?,
+                    primary_negative: h.flag("primary_negative")?,
+                })
+            })?,
+            legs: current
+                .list("legs")?
+                .iter()
+                .enumerate()
+                .map(|(i, hop)| {
+                    let at = format!("{}[{i}]", current.path("legs"));
+                    let legs = hop.as_array().ok_or_else(|| Unreadable {
+                        method: REVIEW,
+                        why: format!("{at} is not a list"),
+                    })?;
+                    each(REVIEW, &at, legs, |l| {
+                        Ok(Leg {
+                            account_id: l.int("account_id")?,
+                            name: l.text("name")?,
+                            role: l.text("role")?,
+                            amount_minor: l.int("amount_minor")?,
+                        })
+                    })
+                })
+                .collect::<Result<Vec<_>, _>>()?,
+        },
+        parts: each(REVIEW, &r.path("parts"), r.list("parts")?, |p| {
+            Ok(Part {
+                ids: p.ints("ids")?,
+                dtstart: p.date("dtstart")?,
+                until_on: p.opt_date("until_on")?,
+                rrule: p.text("rrule")?,
+                phrase: p.text("phrase")?,
+                weekend_rule: p.text("weekend_rule")?,
+                amounts: p.ints("amounts")?,
+                route_names: p.texts("route_names")?,
+                recorded: p.int("recorded")?,
+                left_behind: each(
+                    REVIEW,
+                    &p.path("left_behind"),
+                    p.list("left_behind")?,
+                    |l| {
+                        Ok(LeftBehind {
+                            occurrence_on: l.date("occurrence_on")?,
+                            action: l.text("action")?,
+                            word: l.text("word")?,
+                        })
+                    },
+                )?,
+            })
+        })?,
+        editable: Editable {
+            whole: editable.flag("whole")?,
+            from: editable.flag("from")?,
+            money: editable.flag("money")?,
+            start: editable.flag("start")?,
+            reason: editable.opt_text("reason")?,
+        },
+        next: each(REVIEW, &r.path("next"), r.list("next")?, slot)?,
+        due: each(REVIEW, &r.path("due"), r.list("due")?, slot)?,
+        next_12m: Year {
+            count: year.int("count")?,
+            total_minor: year.int("total_minor")?,
+            monthly_minor: year.int("monthly_minor")?,
+        },
+        recorded: Recorded {
+            count: recorded.int("count")?,
+            last: recorded
+                .opt_object("last")?
+                .map(|last| -> Result<Paid, Unreadable> {
+                    Ok(Paid {
+                        txn_id: last.int("txn_id")?,
+                        occurrence_on: last.date("occurrence_on")?,
+                        occurred_on: last.date("occurred_on")?,
+                        amount_minor: last.opt_int("amount_minor")?,
+                    })
+                })
+                .transpose()?,
+            ahead: each(
+                REVIEW,
+                &recorded.path("ahead"),
+                recorded.list("ahead")?,
+                |a| {
+                    Ok(Ahead {
+                        occurrence_on: a.date("occurrence_on")?,
+                        occurred_on: a.date("occurred_on")?,
+                        txn_ids: a.ints("txn_ids")?,
+                    })
+                },
+            )?,
+        },
+        overrides: each(REVIEW, &r.path("overrides"), r.list("overrides")?, |o| {
+            Ok(Adjustment {
+                occurrence_on: o.date("occurrence_on")?,
+                action: o.text("action")?,
+                word: o.text("word")?,
+                moved_to: o.opt_date("moved_to")?,
+                amounts: o.opt_ints("amounts")?,
+                description: o.opt_text("description")?,
+                series_ids: o.ints("series_ids")?,
+            })
+        })?,
+        stray: each(REVIEW, &r.path("stray"), r.list("stray")?, |s| {
+            Ok(Stray {
+                series_id: s.int("series_id")?,
+                occurrence_on: s.date("occurrence_on")?,
+                kind: s.text("kind")?,
+            })
+        })?,
+        cancelled_in: each(
+            REVIEW,
+            &r.path("cancelled_in"),
+            r.list("cancelled_in")?,
+            |c| {
+                Ok(CancelledIn {
+                    scenario_id: c.int("scenario_id")?,
+                    scenario: c.text("scenario")?,
+                    cancel_id: c.int("cancel_id")?,
+                })
+            },
+        )?,
+        replaces: r
+            .opt_object("replaces")?
+            .map(|replaces| -> Result<Replaces, Unreadable> {
+                Ok(Replaces {
+                    lineage_id: replaces.int("lineage_id")?,
+                    description: replaces.opt_text("description")?,
+                })
+            })
+            .transpose()?,
+        warnings: each(REVIEW, &r.path("warnings"), r.list("warnings")?, |w| {
+            Ok(Warning {
+                error: w.text("level")? == "error",
+                text: w.text("text")?,
+            })
+        })?,
+        rule_error: r.opt_text("rule_error")?,
+    })
+}
+
+/// What a change to a rule did, or as a dry run would do: `series.revise`'s
+/// answer (the core's `series_edit::revise`), which RuleImpact.qml shows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Revision {
+    pub mode: Revised,
+    /// What changes, by the core's names for the terms: "description",
+    /// "rrule", "dtstart", "until_on", "weekend_rule", "route", "amounts".
+    pub changed: Vec<String>,
+    /// For a change from a date, the day the current terms end on
+    /// (`ended.until_on`) and the day the new ones start (`created.dtstart`).
+    pub ended: Option<NaiveDate>,
+    pub created: Option<NaiveDate>,
+    pub anchor: Option<Anchor>,
+    /// What stands in the way of a save, or would but for a confirmation.
+    pub blockers: Vec<Blocker>,
+    pub refusal: Option<Refusal>,
+    /// The earliest day a change from a date would do, when payments
+    /// recorded stand in the way.
+    pub suggest_from: Option<NaiveDate>,
+    /// Adjustments that go with the new terms, that stay with the earlier
+    /// ones, that a save removes, and older ones left where they are.
+    pub carried: Vec<Moved>,
+    pub left_behind: Vec<Moved>,
+    pub dropped: Vec<Moved>,
+    pub left_on_old_dates: Vec<Moved>,
+    /// What falls after a new end.
+    pub dormant: Vec<Dormant>,
+    /// The adjusted dates that carried the old amount only because they
+    /// were moved, which take the new one when they follow it, and those
+    /// with an amount of their own.
+    pub amends_follow: Vec<NaiveDate>,
+    pub amends_keep: Vec<Kept>,
+    /// The terms before and after.
+    pub before: Terms,
+    pub after: Terms,
+    /// What the forecast gains, loses and reprices over the next twelve
+    /// months; none when nothing changes.
+    pub impact: Option<Impact>,
+    /// The payments around where the change starts.
+    pub seam: Vec<Seam>,
+}
+
+/// How a change is made.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Revised {
+    /// It changes nothing.
+    Unchanged,
+    /// The terms are corrected where they are.
+    InPlace,
+    /// The current terms end and new ones start from a date.
+    Split,
+}
+
+/// Where a change from a date starts, and whether its rule is the one it
+/// had.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Anchor {
+    pub rrule_unchanged: bool,
+    pub from_on: NaiveDate,
+    pub first_slot: NaiveDate,
+}
+
+/// What stands in the way of a change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Blocking {
+    /// A payment recorded under the schedule it changes.
+    Recorded,
+    /// An adjustment the new schedule has no date for, which a save
+    /// removes.
+    Override,
+    /// A payment that would fall due now.
+    Due,
+}
+
+/// One of them, on its slot.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Blocker {
+    pub kind: Blocking,
+    pub occurrence_on: NaiveDate,
+    /// The day its money moves, or moved.
+    pub value_on: Option<NaiveDate>,
+    /// The day a recorded payment was made.
+    pub occurred_on: Option<NaiveDate>,
+    /// What an adjustment did, "skipped", say, and where it moved to.
+    pub word: Option<String>,
+    pub moved_to: Option<NaiveDate>,
+}
+
+/// What the core refuses, as data, in a dry run: its code and its words.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Refusal {
+    pub code: String,
+    pub message: String,
+}
+
+/// An adjustment on its slot, and what it did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Moved {
+    pub occurrence_on: NaiveDate,
+    pub word: String,
+    pub moved_to: Option<NaiveDate>,
+}
+
+/// A payment recorded, or an adjustment, after a new end.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Dormant {
+    pub occurrence_on: NaiveDate,
+    pub recorded: bool,
+    pub word: Option<String>,
+}
+
+/// An adjusted date with an amount of its own, each hop's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Kept {
+    pub occurrence_on: NaiveDate,
+    pub amounts: Vec<Option<Minor>>,
+}
+
+/// A rule's terms, as a change reports them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Terms {
+    pub description: String,
+    pub rrule: String,
+    pub phrase: String,
+    pub dtstart: NaiveDate,
+    pub until_on: Option<NaiveDate>,
+    pub weekend_rule: String,
+    pub route_names: Vec<String>,
+    /// Each hop's amount, as a size.
+    pub amounts: Vec<Minor>,
+}
+
+/// What the forecast of the rule gains, loses and reprices.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Impact {
+    pub appears: Vec<Paying>,
+    pub disappears: Vec<Paying>,
+    pub changes: Vec<Repriced>,
+    /// Why the stored rule does not expand, when it does not.
+    pub before_error: Option<String>,
+}
+
+/// A hop's payment in the forecast.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Paying {
+    /// Which hop, from 0.
+    pub seq: i64,
+    pub occurrence_on: NaiveDate,
+    pub value_on: NaiveDate,
+    pub amount_minor: Minor,
+}
+
+/// A hop's payment that moves or is repriced: its day and amount before and
+/// after.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Repriced {
+    pub seq: i64,
+    pub occurrence_on: NaiveDate,
+    pub before: (NaiveDate, Minor),
+    pub after: (NaiveDate, Minor),
+}
+
+/// A payment around where a change starts: recorded, before it, or from it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Seam {
+    pub value_on: NaiveDate,
+    pub amount_minor: Option<Minor>,
+    /// "recorded", "earlier", "new" or "current".
+    pub state: String,
+    /// Days since the one before.
+    pub gap_days: Option<i64>,
+}
+
+/// What undoing a rule's latest change did, or as a dry run would do:
+/// `series.undo_change`'s answer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Undo {
+    /// The end the earlier terms run on to, the change's: none for none.
+    pub until_on: Option<NaiveDate>,
+    /// Adjustments that go back to the earlier terms, and those lost.
+    pub carried_back: Vec<Moved>,
+    pub lost: Vec<Moved>,
+    /// What would fall due now.
+    pub blockers: Vec<Blocker>,
+    pub refusal: Option<Refusal>,
+    pub impact: Option<Impact>,
+}
+
+/// Reads `series.revise`.
+pub fn revision(reply: &Value) -> Result<Revision, Unreadable> {
+    let r = Fields::of(REVISE, String::new(), reply)?;
+    let mode = match r.text("mode")?.as_str() {
+        "unchanged" => Revised::Unchanged,
+        "in_place" => Revised::InPlace,
+        "split" => Revised::Split,
+        other => return Err(r.wrong("mode", &format!("is {other:?}, not a mode"))),
+    };
+    let amends = r.object("amends")?;
+    Ok(Revision {
+        mode,
+        changed: r.texts("changed")?,
+        ended: r
+            .opt_object("ended")?
+            .map(|ended| ended.date("until_on"))
+            .transpose()?,
+        created: r
+            .opt_object("created")?
+            .map(|created| created.date("dtstart"))
+            .transpose()?,
+        anchor: r
+            .opt_object("anchor")?
+            .map(|a| -> Result<Anchor, Unreadable> {
+                Ok(Anchor {
+                    rrule_unchanged: a.flag("rrule_unchanged")?,
+                    from_on: a.date("from_on")?,
+                    first_slot: a.date("first_slot")?,
+                })
+            })
+            .transpose()?,
+        blockers: blockers(REVISE, &r)?,
+        refusal: refusal(&r)?,
+        suggest_from: r.opt_date("suggest_from")?,
+        carried: moved(REVISE, &r, "carried")?,
+        left_behind: moved(REVISE, &r, "left_behind")?,
+        dropped: moved(REVISE, &r, "dropped")?,
+        left_on_old_dates: moved(REVISE, &r, "left_on_old_dates")?,
+        dormant: each(REVISE, &r.path("dormant"), r.list("dormant")?, |d| {
+            Ok(Dormant {
+                occurrence_on: d.date("occurrence_on")?,
+                recorded: d.text("kind")? == "recorded",
+                word: d.opt_text("word")?,
+            })
+        })?,
+        amends_follow: each(
+            REVISE,
+            &amends.path("follow"),
+            amends.list("follow")?,
+            |f| f.date("occurrence_on"),
+        )?,
+        amends_keep: each(REVISE, &amends.path("keep"), amends.list("keep")?, |k| {
+            Ok(Kept {
+                occurrence_on: k.date("occurrence_on")?,
+                amounts: k.opt_ints("amounts")?,
+            })
+        })?,
+        before: terms(&r.object("before")?)?,
+        after: terms(&r.object("after")?)?,
+        impact: impact(&r)?,
+        seam: each(REVISE, &r.path("seam"), r.list("seam")?, |s| {
+            Ok(Seam {
+                value_on: s.date("value_on")?,
+                amount_minor: s.opt_int("amount_minor")?,
+                state: s.text("state")?,
+                gap_days: s.opt_int("gap_days")?,
+            })
+        })?,
+    })
+}
+
+/// Reads `series.undo_change`.
+pub fn undo(reply: &Value) -> Result<Undo, Unreadable> {
+    let u = Fields::of(UNDO, String::new(), reply)?;
+    Ok(Undo {
+        until_on: u.object("restored")?.opt_date("until_on")?,
+        carried_back: moved(UNDO, &u, "carried_back")?,
+        lost: moved(UNDO, &u, "lost")?,
+        blockers: blockers(UNDO, &u)?,
+        refusal: refusal(&u)?,
+        impact: impact(&u)?,
+    })
+}
+
+/// A change's blockers.
+fn blockers(method: &'static str, r: &Fields<'_>) -> Result<Vec<Blocker>, Unreadable> {
+    each(method, &r.path("blockers"), r.list("blockers")?, |b| {
+        let kind = match b.text("kind")?.as_str() {
+            "recorded" => Blocking::Recorded,
+            "override" => Blocking::Override,
+            "due" => Blocking::Due,
+            other => return Err(b.wrong("kind", &format!("is {other:?}, not a blocker"))),
+        };
+        Ok(Blocker {
+            kind,
+            occurrence_on: b.date("occurrence_on")?,
+            value_on: b.opt_date("value_on")?,
+            occurred_on: b.opt_date("occurred_on")?,
+            word: b.opt_text("word")?,
+            moved_to: b.opt_date("moved_to")?,
+        })
+    })
+}
+
+/// A change's refusal, as data.
+fn refusal(r: &Fields<'_>) -> Result<Option<Refusal>, Unreadable> {
+    r.opt_object("refusal")?
+        .map(|refusal| -> Result<Refusal, Unreadable> {
+            Ok(Refusal {
+                code: refusal.text("code")?,
+                message: refusal.text("message")?,
+            })
+        })
+        .transpose()
+}
+
+/// A change's adjustments under `name`.
+fn moved(method: &'static str, r: &Fields<'_>, name: &str) -> Result<Vec<Moved>, Unreadable> {
+    each(method, &r.path(name), r.list(name)?, |m| {
+        Ok(Moved {
+            occurrence_on: m.date("occurrence_on")?,
+            word: m.text("word")?,
+            moved_to: m.opt_date("moved_to")?,
+        })
+    })
+}
+
+/// A change's terms (`terms_json`).
+fn terms(t: &Fields<'_>) -> Result<Terms, Unreadable> {
+    Ok(Terms {
+        description: t.text("description")?,
+        rrule: t.text("rrule")?,
+        phrase: t.text("phrase")?,
+        dtstart: t.date("dtstart")?,
+        until_on: t.opt_date("until_on")?,
+        weekend_rule: t.text("weekend_rule")?,
+        route_names: t.texts("route_names")?,
+        amounts: t.ints("amounts")?,
+    })
+}
+
+/// A change's impact, which is null when nothing changes.
+fn impact(r: &Fields<'_>) -> Result<Option<Impact>, Unreadable> {
+    let Some(i) = r.opt_object("impact")? else {
+        return Ok(None);
+    };
+    let method = i.method;
+    let paying = |p: &Fields<'_>| {
+        Ok(Paying {
+            seq: p.int("seq")?,
+            occurrence_on: p.date("occurrence_on")?,
+            value_on: p.date("value_on")?,
+            amount_minor: p.int("amount_minor")?,
+        })
+    };
+    let at = |p: &Fields<'_>| -> Result<(NaiveDate, Minor), Unreadable> {
+        Ok((p.date("value_on")?, p.int("amount_minor")?))
+    };
+    Ok(Some(Impact {
+        appears: each(method, &i.path("appears"), i.list("appears")?, paying)?,
+        disappears: each(method, &i.path("disappears"), i.list("disappears")?, paying)?,
+        changes: each(method, &i.path("changes"), i.list("changes")?, |c| {
+            Ok(Repriced {
+                seq: c.int("seq")?,
+                occurrence_on: c.date("occurrence_on")?,
+                before: at(&c.object("before")?)?,
+                after: at(&c.object("after")?)?,
+            })
+        })?,
+        before_error: i.opt_text("before_error")?,
+    }))
+}
+
 /// A reply that is a list, as five of the six are.
 fn list<'a>(method: &'static str, reply: &'a Value) -> Result<&'a [Value], Unreadable> {
     reply
@@ -714,6 +1788,60 @@ impl<'a> Fields<'a> {
     /// The fields of an object in this one.
     fn object(&self, name: &str) -> Result<Fields<'a>, Unreadable> {
         Fields::of(self.method, self.path(name), self.given(name)?)
+    }
+
+    /// The same, of an object that may be null or absent.
+    fn opt_object(&self, name: &str) -> Result<Option<Fields<'a>>, Unreadable> {
+        match self.fields.get(name) {
+            None | Some(Value::Null) => Ok(None),
+            Some(value) => Fields::of(self.method, self.path(name), value).map(Some),
+        }
+    }
+
+    /// A list of whole numbers, as ids and amounts are listed.
+    fn ints(&self, name: &str) -> Result<Vec<i64>, Unreadable> {
+        self.list(name)?
+            .iter()
+            .enumerate()
+            .map(|(i, item)| {
+                item.as_i64().ok_or_else(|| {
+                    self.wrong(
+                        &format!("{name}[{i}]"),
+                        "is not a whole number in i64's range",
+                    )
+                })
+            })
+            .collect()
+    }
+
+    /// The same, any of which may be null.
+    fn opt_ints(&self, name: &str) -> Result<Vec<Option<i64>>, Unreadable> {
+        self.list(name)?
+            .iter()
+            .enumerate()
+            .map(|(i, item)| match item {
+                Value::Null => Ok(None),
+                item => item.as_i64().map(Some).ok_or_else(|| {
+                    self.wrong(
+                        &format!("{name}[{i}]"),
+                        "is not a whole number in i64's range",
+                    )
+                }),
+            })
+            .collect()
+    }
+
+    /// A list of texts.
+    fn texts(&self, name: &str) -> Result<Vec<String>, Unreadable> {
+        self.list(name)?
+            .iter()
+            .enumerate()
+            .map(|(i, item)| {
+                item.as_str()
+                    .map(str::to_owned)
+                    .ok_or_else(|| self.wrong(&format!("{name}[{i}]"), "is not text"))
+            })
+            .collect()
     }
 
     fn list(&self, name: &str) -> Result<&'a [Value], Unreadable> {
