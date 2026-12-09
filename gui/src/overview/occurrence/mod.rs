@@ -65,7 +65,7 @@ mod tests;
 
 use super::Shown;
 use crate::kit::buttons;
-use crate::kit::date::date_field;
+use crate::kit::date::{DATE_W, date_field};
 use crate::kit::focus::within;
 use crate::kit::messages::{Said, Write, status_line, write_once};
 use crate::kit::money::{Amount, labelled, labelled_money_field};
@@ -89,9 +89,8 @@ const SPACING: f32 = 8.0;
 const LINE_GAP: f32 = 2.0;
 /// Between the two fields and the notes beside them (:169).
 const FIELD_GAP: f32 = 8.0;
-/// How wide the date and the amount are: room for 10/12/2026 and the
-/// calendar's button, and for "amount (GBP)".
-const DATE_W: f32 = 160.0;
+/// How wide the amount is: room for "amount (GBP)". The date is the
+/// kit's date width.
 const AMOUNT_W: f32 = 160.0;
 
 /// The occurrence held, and the core's revision when it was opened.

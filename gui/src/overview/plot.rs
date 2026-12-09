@@ -21,6 +21,7 @@
 //! them.
 
 use super::Shown;
+use crate::kit::tip::{EDGE, tip_box};
 use crate::model::chart::{Chart, PAD_LEFT, PAD_TOP, Plot, TODAY_BELOW, readout_at, strokes};
 use crate::model::dates::dmy;
 use crate::model::lines::Line;
@@ -43,14 +44,13 @@ pub(super) const END_DOT: f64 = 2.5;
 const MARK_DOT: f64 = 3.0;
 const LABEL_SIZE: f32 = 10.0;
 
-/// The readout's box (ForecastChart.qml:344-362): what it holds 6 in from
-/// its left and top edges, 10 from its right and 6 from its bottom, its line
-/// the first pixel of each; corners of 4; 2 between its lines.
+/// The readout's box (ForecastChart.qml:344-362, `kit::tip`): what it
+/// holds 6 in from its left and top edges, 10 from its right and 6 from its
+/// bottom, its line the first pixel of each; 2 between its lines.
 const TIP_LEFT: f32 = 6.0;
 const TIP_RIGHT: f32 = 10.0;
 const TIP_TOP: f32 = 6.0;
 const TIP_BOTTOM: f32 = 6.0;
-const TIP_RADIUS: f32 = 4.0;
 const TIP_SPACING: f32 = 2.0;
 /// A row of the readout (ForecastChart.qml:372-398): a dot 6 across, the
 /// line's name in a column 110 wide, its balance, 8 apart.
@@ -243,22 +243,12 @@ fn readout(
     });
     // The box's own size, once laid out.
     let own = signal((0.0_f32, 0.0_f32));
-    div()
-        .absolute()
-        .pointer_events_none()
-        .flex()
-        .flex_col()
-        .gap(TIP_SPACING)
-        .pl(TIP_LEFT - 1.0)
-        .pr(TIP_RIGHT - 1.0)
-        .pt(TIP_TOP - 1.0)
-        .pb(TIP_BOTTOM - 1.0)
-        .bg(color(SURFACE_RAISED))
-        .border(1.0_f32)
-        .border_color(color(LINE))
-        .rounded(TIP_RADIUS)
+    tip_box(TIP_SPACING, own)
+        .pl(TIP_LEFT - EDGE)
+        .pr(TIP_RIGHT - EDGE)
+        .pt(TIP_TOP - EDGE)
+        .pb(TIP_BOTTOM - EDGE)
         .whitespace_nowrap()
-        .on_resized(move |width, height| own.set_if_changed((width, height)))
         .dyn_style(move |s| {
             let placed = rows.with(Option::is_some).then(|| {
                 let (at, room) = (pointer.get()?, size.get()?);

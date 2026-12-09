@@ -29,6 +29,11 @@ pub const HINT: &str = "d/M/yyyy";
 /// window's lower case where md3e's says "Not a date".
 pub const NOT_A_DATE: &str = "not a date";
 
+/// How wide a date field is where it does not share a row's width: room
+/// for 10/12/2026 and md3e's calendar button, wider than the QML's plain
+/// fields of typed text.
+pub const DATE_W: f32 = 160.0;
+
 /// Monday, as md3e counts the days of the week from Sunday.
 const MONDAY: u32 = 1;
 

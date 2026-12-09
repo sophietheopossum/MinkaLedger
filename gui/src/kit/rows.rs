@@ -33,6 +33,12 @@ pub fn beside(view: impl IntoView) -> Div {
         .child(view)
 }
 
+/// A style that shows what it is given while `shows` says so, and
+/// otherwise takes no room.
+pub fn shown_while(shows: impl Fn() -> bool + 'static) -> impl Fn(Style) -> Style + 'static {
+    move |s| if shows() { s } else { s.hidden() }
+}
+
 /// A line under a form's fields, in a box of its own, cut with "…" at its
 /// end when the form is too narrow for it, and taking no room while
 /// `shows` says it is not shown, as a status line takes none while it says
@@ -44,7 +50,7 @@ pub fn line(text: Text, shows: impl Fn() -> bool + 'static) -> Div {
         .flex()
         .flex_row()
         .min_w(0.0_f32)
-        .dyn_style(move |s| if shows() { s } else { s.hidden() })
+        .dyn_style(shown_while(shows))
         .child(text.min_w(0.0_f32).text_ellipsis())
 }
 

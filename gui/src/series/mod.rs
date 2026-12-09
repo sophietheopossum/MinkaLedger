@@ -82,7 +82,7 @@ mod tests;
 use crate::frame::{panel_box_headed, panel_head};
 use crate::kit::buttons;
 use crate::kit::chips::{chip_row, choice};
-use crate::kit::date::{Following, date_field};
+use crate::kit::date::{DATE_W, Following, date_field};
 use crate::kit::focus::{ctrl_enter, done_with, focus_on_opening};
 use crate::kit::messages::{Said, Write, status_line, write_once};
 use crate::kit::money::{Amount, labelled, labelled_money_field};
@@ -90,6 +90,7 @@ use crate::kit::pickers::{
     PAUSE, Suggesting, account_picker_telling, asking, description_picker, offered,
 };
 use crate::kit::rows::{FIELD_GAP, beside, cell, line, row};
+use crate::kit::schedule::{self, Off, Schedule};
 use crate::kit::stops::{self, Stop};
 use crate::model::reply::Balance;
 use crate::model::rule::{Preset, Weekday, Weekend};
@@ -101,30 +102,19 @@ use anti_webui_md3e::components::{TextFieldStyle, outlined_text_field};
 use chrono::NaiveDate;
 pub use model::Ends;
 use model::{
-    Answered, CUSTOM_HINT, Checked, DESCRIPTION_HINT, Falls, Last, LastKey, MOVED, NO_DATES, PAGE,
-    Preview, Request, RuleKey, Target, Typed, create_label, created, falls_line, payments_line,
-    slots, title,
+    Answered, Checked, DESCRIPTION_HINT, Falls, Last, LastKey, MOVED, NO_DATES, PAGE, Preview,
+    Request, RuleKey, Target, Typed, create_label, created, falls_line, payments_line, slots,
+    title,
 };
 use std::cell::Cell;
 use std::rc::Rc;
 
-/// How wide the start is (SeriesForm.qml:420), the last payment's date
-/// (:544, 130 there, which has no room for md3e's calendar button), the
-/// day (:383) and how many payments (:551, 70 there, which has no room for
-/// md3e's label).
-const START_W: f32 = 150.0;
-const END_W: f32 = 150.0;
-const DAY_W: f32 = 90.0;
+/// How many payments (:551, 70 there, which has no room for md3e's
+/// label). The start (:420) and the last payment's date (:544) are the
+/// kit's date width.
 const COUNT_W: f32 = 90.0;
-/// Between the chips of a row and what is beside them, across and down
-/// (SeriesForm.qml:355, :377, :520, :575).
-const ROW_GAP: f32 = 6.0;
-/// Between the lines under a chain's stops (:489), and in the rule's box
-/// (:611).
+/// Between the lines under a chain's stops (:489).
 const LINE_GAP: f32 = 1.0;
-const BOX_GAP: f32 = 2.0;
-/// Inside the rule's box (:610).
-const BOX_INSIDE: f32 = 6.0;
 
 /// The inputs of the form, to give the keys to.
 #[derive(Clone, Copy)]
@@ -401,6 +391,19 @@ pub fn panel(state: AppState) -> Div {
             TEXT_MUTED
         }))
     });
+    // While a write is in flight the chips are off, so what is sent stays
+    // what the form shows.
+    let off: Off = Rc::new(move || s.saving.get());
+    let schedule = Schedule {
+        preset: s.preset,
+        day: s.day,
+        weekday: s.weekday,
+        custom: s.custom,
+        weekend: s.weekend,
+        day_input: s.inputs.day,
+        custom_input: s.inputs.custom,
+    };
+    let day_refusal = memo(move || checked.with(|c| c.day_refusal));
     let form = panel_box_headed(heading)
         .node_ref(s.inputs.form)
         .min_h(0.0_f32)
@@ -411,9 +414,14 @@ pub fn panel(state: AppState) -> Div {
                 .child(cell(60.0, description(state, suggesting.clone())))
                 .child(cell(40.0, headline(state, checked))),
         )
-        .child(presets(state))
-        .child(day_or_weekday(state, checked))
-        .child(custom(state))
+        .child(schedule::presets(state.keys, schedule, &off))
+        .child(schedule::day_or_weekday(
+            state.keys,
+            schedule,
+            day_refusal,
+            &off,
+        ))
+        .child(schedule::custom(schedule))
         .child(start_row(state, accounts))
         .child(stops::editor(stops::Editor {
             stops: s.stops,
@@ -430,8 +438,8 @@ pub fn panel(state: AppState) -> Div {
             keys: state.keys,
         }))
         .child(route_lines(state, checked))
-        .child(ends_row(state, checked))
-        .child(weekend_row(state))
+        .child(ends_row(state, checked, &off))
+        .child(schedule::weekend_row(state.keys, s.weekend, &off))
         .child(rule_box(checked))
         .child(status_line(move || {
             s.said
@@ -488,113 +496,6 @@ fn headline(state: AppState, checked: Memo<Checked>) -> Div {
     .w_full()
 }
 
-/// A chip of one of a few values, off while a write is in flight.
-fn pick(
-    state: AppState,
-    label: &'static str,
-    chosen: impl Fn() -> bool + 'static,
-    choose: impl Fn() + 'static,
-) -> Div {
-    let s = state.series;
-    choice(state.keys, label, chosen, choose, move || s.saving.get())
-}
-
-/// How often: the eight presets (SeriesForm.qml:352-374).
-fn presets(state: AppState) -> Div {
-    let s = state.series;
-    chip_row(ROW_GAP).children(Preset::ALL.map(|preset| {
-        pick(
-            state,
-            preset.label(),
-            move || s.preset.get() == preset,
-            move || s.preset.set(preset),
-        )
-    }))
-}
-
-/// The monthly preset's day, or the weekly presets' weekday, Mon to Sun
-/// (SeriesForm.qml:376-402); nothing, taking no room, for the others.
-fn day_or_weekday(state: AppState, checked: Memo<Checked>) -> Div {
-    let s = state.series;
-    let refusal = memo(move || checked.with(|c| c.day_refusal));
-    let day = div()
-        .flex_none()
-        .w(DAY_W)
-        .dyn_style(move |st| {
-            if s.preset.get().needs_day() {
-                st
-            } else {
-                st.hidden()
-            }
-        })
-        .child(
-            outlined_text_field(
-                s.day,
-                TextFieldStyle::new()
-                    .label("day")
-                    .font_family(MONO_FAMILY)
-                    .input_ref(s.inputs.day)
-                    .complaint_once_entered(move || refusal.get().map(str::to_owned)),
-            )
-            .w_full(),
-        );
-    let weekdays = chip_row(ROW_GAP)
-        .dyn_style(move |st| {
-            if s.preset.get().needs_weekday() {
-                st
-            } else {
-                st.hidden()
-            }
-        })
-        .children(Weekday::ALL.map(|weekday| {
-            pick(
-                state,
-                weekday.label(),
-                move || s.weekday.get() == weekday,
-                move || s.weekday.set(weekday),
-            )
-        }));
-    div()
-        .flex_none()
-        .flex()
-        .flex_col()
-        .dyn_style(move |st| {
-            let preset = s.preset.get();
-            if preset.needs_day() || preset.needs_weekday() {
-                st
-            } else {
-                st.hidden()
-            }
-        })
-        .child(day)
-        .child(weekdays)
-}
-
-/// The custom rule, in monospace, for the custom preset (SeriesForm.qml:404-412).
-fn custom(state: AppState) -> Div {
-    let s = state.series;
-    div()
-        .flex_none()
-        .dyn_style(move |st| {
-            if s.preset.get() == Preset::Custom {
-                st
-            } else {
-                st.hidden()
-            }
-        })
-        .child(
-            outlined_text_field(
-                s.custom,
-                TextFieldStyle::new()
-                    .label("RRULE (RFC 5545)")
-                    .placeholder(CUSTOM_HINT)
-                    .font_family(MONO_FAMILY)
-                    .input_ref(s.inputs.custom),
-            )
-            .w_full(),
-        )
-}
-
 /// The start, FROM and TO, and "+ stop" (SeriesForm.qml:414-448): the start
 /// is today's until one is typed or picked.
 fn start_row(state: AppState, accounts: Memo<Vec<Balance>>) -> Div {
@@ -605,7 +506,7 @@ fn start_row(state: AppState, accounts: Memo<Vec<Balance>>) -> Div {
             .input_ref(s.inputs.start)
             .on_input(move |_| s.started.stop())
     })
-    .w(START_W);
+    .w(DATE_W);
     let picker = |chosen: Signal<Option<i64>>,
                   untaken: Signal<bool>,
                   input: NodeRef,
@@ -678,16 +579,10 @@ fn route_lines(state: AppState, checked: Memo<Checked>) -> Div {
         ))
 }
 
-/// A row's words before its chips: "ends:", "on a weekend:" (:521-527,
-/// :576-582).
-fn words(text: &'static str) -> Div {
-    beside(ui_text(text, FONT_SIZE - 2.0, TEXT_FAINT).whitespace_nowrap())
-}
-
 /// When it ends: never, on a date, or after N payments, with when the last
 /// of them falls (SeriesForm.qml:518-571). The QML's end date hinted at
 /// YYYY-MM-DD (:547); the kit's date field hints at d/M/yyyy.
-fn ends_row(state: AppState, checked: Memo<Checked>) -> Div {
+fn ends_row(state: AppState, checked: Memo<Checked>, off: &Off) -> Div {
     let s = state.series;
     let shows = move |ends: Ends| {
         move |st: Style| {
@@ -704,10 +599,10 @@ fn ends_row(state: AppState, checked: Memo<Checked>) -> Div {
     let end_on = div().flex_none().dyn_style(shows(Ends::OnDate)).child(
         date_field(s.end_on, state.today, move || {
             TextFieldStyle::new()
-                .label("last payment")
+                .label(schedule::LAST_PAYMENT)
                 .input_ref(s.inputs.end_on)
         })
-        .w(END_W),
+        .w(DATE_W),
     );
     let how_many = div()
         .flex_none()
@@ -742,87 +637,37 @@ fn ends_row(state: AppState, checked: Memo<Checked>) -> Div {
         }),
     )
     .dyn_style(shows(Ends::After));
-    div()
-        .flex_none()
-        .flex()
-        .flex_row()
-        .flex_wrap()
-        .items_start()
-        .column_gap(ROW_GAP)
-        .row_gap(ROW_GAP)
-        .child(words("ends:"))
-        .children(Ends::ALL.map(|ends| {
-            beside(pick(
-                state,
-                ends.label(),
-                move || s.ends.get() == ends,
-                move || s.ends.set(ends),
-            ))
-        }))
+    schedule::wrapping_row()
+        .children(schedule::end_choices(state.keys, s.ends, &Ends::ALL, off))
         .child(end_on)
         .child(how_many)
         .child(last)
 }
 
-/// What a payment that falls on a weekend does (SeriesForm.qml:573-597).
-fn weekend_row(state: AppState) -> Div {
-    let s = state.series;
-    chip_row(ROW_GAP)
-        .child(ui_text("on a weekend:", FONT_SIZE - 2.0, TEXT_FAINT).whitespace_nowrap())
-        .children(Weekend::ALL.map(|weekend| {
-            pick(
-                state,
-                weekend.label(),
-                move || s.weekend.get() == weekend,
-                move || s.weekend.set(weekend),
-            )
-        }))
-}
-
 /// The rule, and what it does (SeriesForm.qml:599-639): the rule as it is
 /// written, in faint monospace; its next dates, each as the window shows a
 /// date, a date moved off a weekend marked "*", or, with none, that there
-/// are none, in `warnAmber`; and what "*" means, when one is. md3e's
-/// outlined card, filled `surfaceRaised` as the QML's box was.
+/// are none, in `warnAmber`; and what "*" means, when one is
+/// (`schedule::rule_box`).
 fn rule_box(checked: Memo<Checked>) -> Div {
     let next = memo(move || checked.with(|c| c.next.clone()));
-    let one_line = |text: Text| text.min_w(0.0_f32).text_ellipsis();
-    raised_card()
-        .flex_none()
-        .p(BOX_INSIDE)
-        .gap(BOX_GAP)
-        .whitespace_nowrap()
-        .child(one_line(mono_text(
-            move || checked.with(|c| c.rrule.clone().unwrap_or_default()),
-            FONT_SIZE - 3.0,
-            TEXT_FAINT,
-        )))
-        .child(one_line(
-            mono_text(
-                move || next.get().unwrap_or_else(|| NO_DATES.to_owned()),
-                FONT_SIZE - 2.0,
-                TEXT,
-            )
+    schedule::rule_box(
+        move || checked.with(|c| c.rrule.clone().unwrap_or_default()),
+        move || next.get().unwrap_or_else(|| NO_DATES.to_owned()),
+        move || next.with(Option::is_none),
+    )
+    .child(
+        div()
+            .flex_none()
             .dyn_style(move |st| {
-                st.text_color(color(if next.with(Option::is_some) {
-                    TEXT
+                if checked.with(|c| c.moved) {
+                    st
                 } else {
-                    WARN_AMBER
-                }))
-            }),
-        ))
-        .child(
-            div()
-                .flex_none()
-                .dyn_style(move |st| {
-                    if checked.with(|c| c.moved) {
-                        st
-                    } else {
-                        st.hidden()
-                    }
-                })
-                .child(ui_text(MOVED, FONT_SIZE - 4.0, TEXT_FAINT)),
-        )
+                    st.hidden()
+                }
+            })
+            .child(ui_text(MOVED, FONT_SIZE - 4.0, TEXT_FAINT)),
+    )
 }
 
 /// Create, filled, and Cancel, outlined, and the hint, if one applies

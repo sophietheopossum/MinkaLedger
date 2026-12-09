@@ -172,6 +172,104 @@ impl Weekend {
             Weekend::LaterSameMonth => "later, same month",
         }
     }
+
+    /// The one the core's `word` is, and for any other word none moves,
+    /// as the QML read one (`weekendWords`, RuleImpact.qml:45-48,
+    /// RuleEditor.qml:140-143).
+    pub fn of(word: &str) -> Weekend {
+        Weekend::ALL
+            .into_iter()
+            .find(|weekend| weekend.word() == word)
+            .unwrap_or(Weekend::Leave)
+    }
+
+    /// What it does, as the rules' editor says it of a rule's terms
+    /// (`weekendWords`, RuleEditor.qml:140-143).
+    pub fn done(self) -> &'static str {
+        match self {
+            Weekend::Leave => "weekends left as they are",
+            Weekend::Earlier => "weekends moved earlier",
+            Weekend::Later => "weekends moved later",
+            Weekend::LaterSameMonth => "weekends moved later in the same month",
+        }
+    }
+
+    /// What it does, as the rules panel says it among a rule's terms, and
+    /// nothing for a rule that leaves weekends as they are
+    /// (`weekendPhrase`, RulesPanel.qml:143-147).
+    pub fn phrase(self) -> &'static str {
+        match self {
+            Weekend::Leave => "",
+            Weekend::Earlier => "weekends: move earlier",
+            Weekend::Later => "weekends: move later",
+            Weekend::LaterSameMonth => "weekends: later, same month",
+        }
+    }
+}
+
+/// When the payments end (`endMode`, SeriesForm.qml:59-63,
+/// RuleEditor.qml:59): most recurring payments do not recur forever.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ends {
+    Never,
+    OnDate,
+    After,
+}
+
+impl Ends {
+    /// In the order the form for a new one offers them
+    /// (SeriesForm.qml:529-533); the rules' editor offers the first two
+    /// (RuleEditor.qml:755-768).
+    pub const ALL: [Ends; 3] = [Ends::Never, Ends::OnDate, Ends::After];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Ends::Never => "never",
+            Ends::OnDate => "on a date",
+            Ends::After => "after N payments",
+        }
+    }
+}
+
+/// A date a rule lands on, as `series.preview` answers it: its slot, the
+/// day it is paid on once it is moved off a weekend, and whether it was.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Slot {
+    pub occurrence_on: NaiveDate,
+    pub value_on: NaiveDate,
+    pub moved: bool,
+}
+
+/// What `series.preview` answered, if it reads: `{ dates: [{ occurrence_on,
+/// value_on, moved }] }`.
+pub fn slots(answer: &serde_json::Value) -> Option<Vec<Slot>> {
+    let day = |row: &serde_json::Value, key: &str| {
+        row.get(key)?
+            .as_str()
+            .and_then(|text| NaiveDate::parse_from_str(text, "%Y-%m-%d").ok())
+    };
+    answer
+        .get("dates")?
+        .as_array()?
+        .iter()
+        .map(|row| {
+            Some(Slot {
+                occurrence_on: day(row, "occurrence_on")?,
+                value_on: day(row, "value_on")?,
+                moved: row.get("moved")?.as_bool()?,
+            })
+        })
+        .collect()
+}
+
+/// A whole number typed, with spaces around it or not, inside `range`: a
+/// monthly rule's day, or how many payments.
+pub fn number_in(text: &str, range: std::ops::RangeInclusive<u32>) -> Option<u32> {
+    let text = text.trim();
+    if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    text.parse::<u32>().ok().filter(|n| range.contains(n))
 }
 
 /// The days a monthly rule can be on (SeriesForm.qml:389).

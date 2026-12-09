@@ -10,12 +10,16 @@
 //! - [`stops`]: a chain's stops, for the payment form and for a recurring
 //!   payment's;
 //! - [`route`]: what both forms check of the accounts a payment visits;
+//! - [`schedule`]: a recurring payment's rule, as the form for a new one
+//!   and the rules' editor choose it;
 //! - [`chips`]: a choice of one of a few values;
 //! - [`rows`]: fields side by side;
 //! - [`arm`]: the button pressed twice, which arms and then acts, tonal,
 //!   or filled where it is the button a form is for;
 //! - [`buttons`]: the forms' small buttons, and the close icon a toggle
 //!   gives its place to;
+//! - [`tip`]: a box drawn by the pointer, the chart's readout and the
+//!   rules' card;
 //! - [`messages`]: a form's writes, one at a time, a panel's status line,
 //!   what each says when the core stops mid-write, and the window's
 //!   snackbars (`AppState::confirm`);
@@ -45,6 +49,8 @@ pub mod money;
 pub mod pickers;
 pub mod route;
 pub mod rows;
+pub mod schedule;
 pub mod stops;
 #[cfg(test)]
 mod tests;
+pub mod tip;

@@ -81,7 +81,7 @@ use crate::core::Failed;
 use crate::frame::{panel_box_headed, panel_head};
 use crate::kit::arm::{Arming, arming_button};
 use crate::kit::buttons;
-use crate::kit::date::{date_field, for_core};
+use crate::kit::date::{DATE_W, date_field, for_core};
 use crate::kit::focus::{done_with, give_the_keys, within};
 use crate::kit::messages::{Said, Write, fault, faults, status_line, write_once, write_once_or};
 use crate::kit::money::{money_field, reading};
@@ -125,10 +125,9 @@ const BUTTON_SIDE: f32 = 12.0;
 const EDITOR_SIDE: f32 = 6.0;
 const EDITOR_TOP: f32 = 2.0;
 const EDITOR_BOTTOM: f32 = 3.0;
-/// The opening balance's amount and day: wider than the QML's 82 and 104
-/// (:365, :377) for md3e's fields, the day's with its calendar's button.
+/// The opening balance's amount: wider than the QML's 82 (:365) for
+/// md3e's field. Its day, 104 there (:377), is the kit's date width.
 const AMOUNT_W: f32 = 160.0;
-const DATE_W: f32 = 160.0;
 /// Between "empty this book…" and the help (:404).
 const FOOT_GAP: f32 = 3.0;
 

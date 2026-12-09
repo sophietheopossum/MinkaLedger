@@ -40,7 +40,10 @@ use crate::kit::stops::Stop;
 use crate::model::Scales;
 use crate::model::dates::{dmy, typed as day_typed};
 use crate::model::reply::Balance;
-use crate::model::rule::{DAYS, Preset, Weekday, Weekend, rrule};
+pub use crate::kit::pickers::DESCRIPTION_HINT;
+pub use crate::kit::schedule::NOT_A_DAY;
+pub use crate::model::rule::{Ends, Slot, slots};
+use crate::model::rule::{DAYS, Preset, Weekday, Weekend, number_in, rrule};
 use crate::today::iso;
 use chrono::NaiveDate;
 use serde_json::{Value, json};
@@ -51,33 +54,6 @@ use serde_json::{Value, json};
 pub const PAYMENT_TITLE: &str = "NEW RECURRING PAYMENT";
 pub const CHAIN_TITLE: &str = "NEW RECURRING CHAIN";
 
-/// What the description hints at while it is empty (SeriesForm.qml:339).
-pub const DESCRIPTION_HINT: &str = "Rent, Salary, Netflix…";
-/// What the custom rule hints at (SeriesForm.qml:410).
-pub const CUSTOM_HINT: &str = "FREQ=MONTHLY;BYMONTHDAY=15";
-
-/// When the payments end (`endMode`, SeriesForm.qml:59-63): most recurring
-/// payments do not recur forever.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Ends {
-    Never,
-    OnDate,
-    After,
-}
-
-impl Ends {
-    /// In the order the form offers them (SeriesForm.qml:529-533).
-    pub const ALL: [Ends; 3] = [Ends::Never, Ends::OnDate, Ends::After];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Ends::Never => "never",
-            Ends::OnDate => "on a date",
-            Ends::After => "after N payments",
-        }
-    }
-}
-
 /// How many payments "after N payments" counts at most (SeriesForm.qml:557).
 pub const MOST: u32 = 600;
 /// How many dates the core answers to one `series.preview` at most
@@ -86,11 +62,9 @@ pub const PAGE: u32 = 50;
 /// How many dates the rule's box shows (SeriesForm.qml:207).
 pub const SHOWN: u32 = 5;
 
-/// What the day's field says of a day that is none, and the count's of a
-/// count that is none, under the field once it is entered, where the QML
-/// kept the last day or count that was one and said nothing (:387-391,
-/// :555-559).
-pub const NOT_A_DAY: &str = "a day of the month, from 1 to 31";
+/// What the count's field says of a count that is none, under the field
+/// once it is entered, where the QML kept the last count that was one and
+/// said nothing (:555-559); the day's says [`NOT_A_DAY`].
 pub const NOT_A_COUNT: &str = "a number of payments, from 1 to 600";
 
 /// The hints beside the buttons, one at a time: the QML's two for a chain
@@ -227,37 +201,6 @@ impl LastKey {
     }
 }
 
-/// A date the rule lands on: its slot, the day it is paid on once it is
-/// moved off a weekend, and whether it was.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Slot {
-    pub occurrence_on: NaiveDate,
-    pub value_on: NaiveDate,
-    pub moved: bool,
-}
-
-/// What `series.preview` answered, if it reads: `{ dates: [{ occurrence_on,
-/// value_on, moved }] }`.
-pub fn slots(answer: &Value) -> Option<Vec<Slot>> {
-    let day = |row: &Value, key: &str| {
-        row.get(key)?
-            .as_str()
-            .and_then(|text| NaiveDate::parse_from_str(text, "%Y-%m-%d").ok())
-    };
-    answer
-        .get("dates")?
-        .as_array()?
-        .iter()
-        .map(|row| {
-            Some(Slot {
-                occurrence_on: day(row, "occurrence_on")?,
-                value_on: day(row, "value_on")?,
-                moved: row.get("moved")?.as_bool()?,
-            })
-        })
-        .collect()
-}
-
 /// The dates the core answered for a rule, or its words for why not.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Preview {
@@ -350,15 +293,6 @@ pub struct Checked {
     pub falls: Option<Falls>,
     /// What Create sends, while it may be pressed.
     pub request: Option<Request>,
-}
-
-/// A whole number typed, with spaces around it or not, inside `range`.
-fn number_in(text: &str, range: std::ops::RangeInclusive<u32>) -> Option<u32> {
-    let text = text.trim();
-    if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    text.parse::<u32>().ok().filter(|n| range.contains(n))
 }
 
 /// The rule the preset and what is typed make (`rrule`, :144-155): none
