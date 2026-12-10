@@ -1270,9 +1270,170 @@ fn an_end_answered_once_another_chooser_is_open_leaves_that_one_open() {
     o.click(phones);
     o.sync();
     assert_eq!(r.ending.get_untracked(), Some(phone));
+    assert!(!o.says(WAITING), "its own end is no other panel's write");
     state.request("release", json!({}), |_| {});
     heard_all(state);
     o.sync();
     assert_eq!(r.ending.get_untracked(), Some(phone));
     assert!(o.says("Salary: ends 4/1/2027 — nothing is paid after that"));
+}
+
+/// Where "edit" is on the row of the rule named `name`.
+fn edit_on_the_row(o: &mut Open, name: &str) -> RectI {
+    let named = o.text(name);
+    o.texts()
+        .into_iter()
+        .filter(|(text, rect)| text == EDIT && rect.y >= named.y)
+        .map(|(_, rect)| rect)
+        .min_by_key(|rect| rect.y)
+        .unwrap_or_else(|| panic!("no edit on the row of {name}"))
+}
+
+#[test]
+fn a_rule_row_asked_for_before_the_last_write_opens_nothing_and_ends_nothing() {
+    // Her rule for UPCOMING's rows (7/12/2026), in the rules: a write sent
+    // before lands while the salary's chooser is open, and the rules asked
+    // again are held. Until they come the rows are of the book as it was,
+    // whose ids may be other rules' by then.
+    let (t, made) = booked("rules-stale-book");
+    let review = review_of(&t);
+    let scratch: Scratch = scratch("rules-stale");
+    let arms = format!(
+        r#"        series.review) if [ -z "$seen" ]; then seen=1; answer "$line" {review}; else asked=$line; fi ;;
+        anything) held=$line ;;
+        release) answer "$held" '{{}}'; answer "$line" '[]' ;;
+        again) answer "$asked" {review}; answer "$line" '[]' ;;"#,
+        review = quoted(&review)
+    );
+    let mut o = Open::over_the_fake(scripted(&scratch, &arms), Panel::Rules);
+    let (state, r) = (o.state, o.state.rules);
+    heard_all(state);
+    o.sync();
+    assert!(untrack(|| rows_are_current(state)));
+    let salarys = end_on_the_row(&mut o, "Salary");
+    o.click(salarys);
+    o.sync();
+    assert_eq!(r.ending.get_untracked(), Some(made.salary));
+    state.write("anything", json!({}), |_| {});
+    state.request("release", json!({}), |_| {});
+    heard_all(state);
+    heard_all(state);
+    o.sync();
+    assert_eq!(scratch.asked(reply::REVIEW).len(), 2);
+    assert!(!untrack(|| rows_are_current(state)));
+    assert!(!o.says(WAITING), "no write is in flight");
+    // The chooser's buttons and Enter in its day send nothing.
+    o.click_on("before the next payment (4/1/2027)");
+    o.click_on(END_ON);
+    r.inputs.end.focus();
+    o.sync();
+    o.key(NamedKey::Enter, NONE);
+    heard_all(state);
+    assert!(scratch.asked(END_METHOD).is_empty());
+    // "edit" opens no editor; with the chooser closed, neither does a click
+    // on a row, and "end" opens no chooser.
+    let edit = edit_on_the_row(&mut o, "Phone");
+    o.click(edit);
+    o.sync();
+    assert_eq!(r.editor.get_untracked(), None);
+    close_chooser(state);
+    o.sync();
+    o.click_on("Phone");
+    assert_eq!(r.editor.get_untracked(), None);
+    let phones = end_on_the_row(&mut o, "Phone");
+    o.click(phones);
+    o.sync();
+    assert_eq!(r.ending.get_untracked(), None);
+    // The rules asked again come: each acts again.
+    state.request("again", json!({}), |_| {});
+    heard_all(state);
+    heard_all(state);
+    o.sync();
+    assert!(untrack(|| rows_are_current(state)));
+    let edit = edit_on_the_row(&mut o, "Phone");
+    o.click(edit);
+    o.sync();
+    assert!(r.editor.get_untracked().is_some());
+    r.editor.set(None);
+    o.sync();
+    let salarys = end_on_the_row(&mut o, "Salary");
+    o.click(salarys);
+    o.sync();
+    o.click_on("before the next payment (4/1/2027)");
+    heard_all(state);
+    assert_eq!(scratch.asked(END_METHOD).len(), 1);
+}
+
+#[test]
+fn while_a_write_another_panel_sent_is_in_flight_a_rule_row_opens_nothing_and_ends_nothing() {
+    // The reviewer's third probe (10/12/2026): the salary's chooser open,
+    // and a write another panel sent still unanswered. The rules shown are
+    // the book's as it is, but the core would do that write before an end
+    // sent now.
+    let (t, made) = booked("rules-behind-book");
+    let review = review_of(&t);
+    let scratch: Scratch = scratch("rules-behind");
+    let arms = format!(
+        r#"        series.review) answer "$line" {review} ;;
+        anything) held=$line ;;
+        release) answer "$held" '{{}}'; answer "$line" '[]' ;;"#,
+        review = quoted(&review)
+    );
+    let mut o = Open::over_the_fake(scripted(&scratch, &arms), Panel::Rules);
+    let (state, r) = (o.state, o.state.rules);
+    heard_all(state);
+    o.sync();
+    let salarys = end_on_the_row(&mut o, "Salary");
+    o.click(salarys);
+    o.sync();
+    assert_eq!(r.ending.get_untracked(), Some(made.salary));
+    state.write("anything", json!({}), |_| {});
+    o.sync();
+    assert!(untrack(|| rows_are_current(state)), "nothing answered yet");
+    assert!(!untrack(|| rows_open(state)));
+    // The status line says why, faint.
+    let line = o.in_the_panel(WAITING);
+    assert_eq!(o.drawn_in(line), token(TEXT_FAINT));
+    // The chooser's buttons and Enter in its day send nothing.
+    o.click_on("before the next payment (4/1/2027)");
+    o.click_on(END_ON);
+    r.inputs.end.focus();
+    o.sync();
+    o.key(NamedKey::Enter, NONE);
+    heard_all(state);
+    assert!(scratch.asked(END_METHOD).is_empty());
+    // "edit" opens no editor; with the chooser closed, neither does a click
+    // on a row, and "end" opens no chooser.
+    let edit = edit_on_the_row(&mut o, "Phone");
+    o.click(edit);
+    o.sync();
+    assert_eq!(r.editor.get_untracked(), None);
+    close_chooser(state);
+    o.sync();
+    o.click_on("Phone");
+    assert_eq!(r.editor.get_untracked(), None);
+    let phones = end_on_the_row(&mut o, "Phone");
+    o.click(phones);
+    o.sync();
+    assert_eq!(r.ending.get_untracked(), None);
+    // Answered: the rules are asked again, and once they come each acts.
+    state.request("release", json!({}), |_| {});
+    heard_all(state);
+    heard_all(state);
+    o.sync();
+    assert_eq!(scratch.asked(reply::REVIEW).len(), 2);
+    assert!(untrack(|| rows_open(state)));
+    assert!(!o.says(WAITING));
+    let edit = edit_on_the_row(&mut o, "Phone");
+    o.click(edit);
+    o.sync();
+    assert!(r.editor.get_untracked().is_some());
+    r.editor.set(None);
+    o.sync();
+    let salarys = end_on_the_row(&mut o, "Salary");
+    o.click(salarys);
+    o.sync();
+    o.click_on("before the next payment (4/1/2027)");
+    heard_all(state);
+    assert_eq!(scratch.asked(END_METHOD).len(), 1);
 }

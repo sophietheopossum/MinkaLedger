@@ -83,6 +83,20 @@
 //! One write is in flight at a time (`saving`, :47): while it is, the
 //! chooser's buttons are off, and Enter sends nothing.
 //!
+//! The book gives a freed recurring payment's id to the next one made
+//! (`series.id`, migrations/0001_init.sql:77-78), so a row shown from an
+//! answer asked for before the book's last write may stand for another
+//! rule by then. While the list shows such rows ([`rows_are_current`],
+//! Sophie's rule for UPCOMING's rows, 7/12/2026), a row's click opens
+//! nothing, its "edit" and "end" are off and do nothing, and so are the
+//! chooser's buttons and Enter in its day: from the write's answer until
+//! the rules asked again are answered, or for as long as that is refused.
+//! And the core does what it is sent in order, so the same holds while a
+//! write another panel sent is in flight ([`rows_open`], Sophie's answer,
+//! 10/12/2026): one sent then is done after it. Meanwhile the status line
+//! says that the list waits for the book, in faint words, in place of what
+//! it said ([`elsewhere`]).
+//!
 //! Sizes are logical pixels, and one that is the QML's has its line in
 //! RulesPanel.qml.
 
@@ -96,8 +110,10 @@ use crate::kit::buttons::{self, SAVING};
 use crate::kit::chips::{chip_row, choice};
 use crate::kit::date::{DATE_W, date_field};
 use crate::kit::focus::{a_menu_is_open, has_the_keys, within};
-use crate::kit::messages::{RULES_NOTE, Said, Write, fault, faults, status_line, write_once};
-use crate::kit::rows::{its_own, search_field, shown_while};
+use crate::kit::messages::{
+    RULES_NOTE, Said, WAITING, Write, fault, faults, status_line, write_once,
+};
+use crate::kit::rows::{current, its_own, search_field, shown_while};
 use crate::kit::schedule::LAST_PAYMENT;
 use crate::kit::tip::{self, Hang};
 use crate::model::Scales;
@@ -223,6 +239,9 @@ pub struct Rules {
     /// Bumped each time the rules are asked for: an answer to what was
     /// asked before is not kept.
     asked: Signal<u64>,
+    /// The book's revision the rules shown were asked for at
+    /// ([`rows_are_current`]).
+    listed_at: Signal<u64>,
     /// The panel's size, once laid out.
     size: Signal<(f32, f32)>,
 }
@@ -254,6 +273,7 @@ impl Rules {
                 editor: node_ref(),
             },
             asked: signal(0),
+            listed_at: signal(0),
             size: signal((0.0, 0.0)),
         }
     }
@@ -298,7 +318,13 @@ pub fn panel(state: AppState) -> Div {
         .child(head(state, review, scales))
         .child(filters(state, review))
         .child(faults(move || vec![read.with(fault)]))
-        .child(status_line(move || r.said.get()))
+        .child(status_line(move || {
+            if elsewhere(state) {
+                Some(Said::faint(WAITING))
+            } else {
+                r.said.get()
+            }
+        }))
         .child(
             div()
                 .flex_none()
@@ -397,12 +423,14 @@ fn closes_what_is_hidden(state: AppState, items: Memo<Vec<Item>>) {
 }
 
 /// Asks the book for its rules as of today (`reload`, :52-56). Only the
-/// answer to the last question is kept. A refusal is said, and what was
-/// shown stays (:58-61).
+/// answer to the last question is kept, and the rules it lists are of the
+/// book as it was when it was asked ([`rows_are_current`]). A refusal is
+/// said, and what was shown stays (:58-61).
 pub fn ask(state: AppState) {
     let r = state.rules;
     let ticket = r.asked.get_untracked() + 1;
     r.asked.set(ticket);
+    let at = state.core.revision.get_untracked();
     let today = state.today.get_untracked();
     state.request(
         reply::REVIEW,
@@ -415,6 +443,7 @@ pub fn ask(state: AppState) {
                 Ok(answer) => {
                     let read = reply::review(&answer);
                     r.review.set(Some(answer));
+                    r.listed_at.set(at);
                     match read {
                         Ok(review) => reviewed(state, &review),
                         Err(_) => let_go_if_stale(state),
@@ -427,6 +456,27 @@ pub fn ask(state: AppState) {
             });
         },
     );
+}
+
+/// Whether the rules the list shows are of the book as it is: they were
+/// asked for after the book's last write (`kit::rows::current`). Tracked.
+pub fn rows_are_current(state: AppState) -> bool {
+    current(state, state.rules.listed_at.get())
+}
+
+/// Whether a rule shown may be opened or ended: not while the rules shown
+/// are stale ([`rows_are_current`]), nor while a write another panel sent
+/// is in flight ([`elsewhere`]). Tracked.
+pub fn rows_open(state: AppState) -> bool {
+    rows_are_current(state) && !elsewhere(state)
+}
+
+/// A write another panel sent is in flight (`core::Status::writing_besides`),
+/// which the core does before one sent now, on rules whose ids it may have
+/// freed and given again (Sophie's answer, 10/12/2026). The list's own end,
+/// one at a time, is not another's. Tracked.
+pub fn elsewhere(state: AppState) -> bool {
+    state.core.writing_besides(state.rules.saving.get())
 }
 
 /// The book's rules have come (`reviewed`, :62-72): the status line is
@@ -835,6 +885,9 @@ fn button_w(labels: &[&str]) -> f32 {
 /// is wrong, its amount, what that comes to a month and its end, and its
 /// "edit" and "end"; under them, its end chooser while it is open. A click
 /// on it above its chooser opens the editor, but while a chooser is open.
+/// While the rules shown are stale, or another panel's write is in flight
+/// ([`rows_open`]), "edit" and "end" are off, and neither they nor a click
+/// do anything.
 fn rule(state: AppState, this: Memo<Option<Item>>, key: String) -> Div {
     let r = state.rules;
     let Some(first) = row_of(this) else {
@@ -987,8 +1040,11 @@ fn rule(state: AppState, this: Memo<Option<Item>>, key: String) -> Div {
                 },
             ),
         );
-    let edit = buttons::tonal(state.keys, EDIT, || false).on_click(move |_| {
-        if let Some(row) = row_of(this) {
+    let held = move || !rows_open(state);
+    let edit = buttons::tonal(state.keys, EDIT, held).on_click(move |_| {
+        if !untrack(held)
+            && let Some(row) = row_of(this)
+        {
             open_editor(state, row.rule, None);
         }
     });
@@ -1022,7 +1078,7 @@ fn rule(state: AppState, this: Memo<Option<Item>>, key: String) -> Div {
             div()
                 .flex_none()
                 .dyn_style(shown_while(move || !ending()))
-                .child(buttons::toggle(state.keys, END, flip, || false).node_ref(end_ref)),
+                .child(buttons::toggle(state.keys, END, flip, held).node_ref(end_ref)),
         )
         .child(
             div().flex_none().dyn_style(shown_while(ending)).child(
@@ -1085,7 +1141,7 @@ fn rule(state: AppState, this: Memo<Option<Item>>, key: String) -> Div {
                 .items_center()
                 .gap(COLUMNS_GAP)
                 .dyn_style(move |s| {
-                    if r.ending.with(Option::is_some) {
+                    if r.ending.with(Option::is_some) || held() {
                         s
                     } else {
                         s.cursor(CursorIcon::Pointer)
@@ -1093,6 +1149,7 @@ fn rule(state: AppState, this: Memo<Option<Item>>, key: String) -> Div {
                 })
                 .on_click(move |_| {
                     if r.ending.get_untracked().is_none()
+                        && !untrack(held)
                         && let Some(row) = row_of(this)
                     {
                         open_editor(state, row.rule, None);
@@ -1137,7 +1194,9 @@ fn chooser_slot(state: AppState, this: Memo<Option<Item>>, lineage: i64) -> Div 
 /// The end chooser (:720-770): "before the next payment" while the day
 /// before it is in the rule's newest part, the last payment's day, "end on
 /// that date", which Enter in the day is too, "no end" while the rule has
-/// an end, and for a chain that all its legs end together.
+/// an end, and for a chain that all its legs end together. Its buttons are
+/// off while a write is in flight, another panel's included, and while the
+/// rules shown are stale ([`rows_open`]).
 fn chooser(
     state: AppState,
     this: Memo<Option<Item>>,
@@ -1145,7 +1204,7 @@ fn chooser(
 ) -> Div {
     let r = state.rules;
     let day = memo(move || r.end_on.with(|text| typed(text)));
-    let busy = move || r.saving.get();
+    let busy = move || r.saving.get() || !rows_open(state);
     let end_on_the_day = move || {
         if let Some(day) = untrack(|| day.get()) {
             end(state, this, Some(day));
@@ -1184,7 +1243,7 @@ fn chooser(
         .child(buttons::submit(
             state.keys,
             move || if r.saving.get() { SAVING } else { END_ON },
-            move || day.with(Option::is_none) || r.saving.get(),
+            move || day.with(Option::is_none) || busy(),
             end_on_the_day,
         ));
     let chooser = if has_an_end {
@@ -1205,9 +1264,14 @@ fn chooser(
 }
 
 /// "end": the chooser opens under the row of `this`, holding the day its
-/// rule ends, or today, and any other closes (:707-716).
+/// rule ends, or today, and any other closes (:707-716). Not while the
+/// rules shown are stale, nor while another panel's write is in flight
+/// ([`rows_open`]).
 fn open_chooser(state: AppState, this: Memo<Option<Item>>) {
     let r = state.rules;
+    if !untrack(|| rows_open(state)) {
+        return;
+    }
     let Some(row) = row_of(this) else {
         return;
     };
@@ -1240,9 +1304,14 @@ pub fn close_chooser(state: AppState) {
 /// closes, if it is still open, and a snackbar says so for 12 seconds
 /// (`ended`, :350-360); a refusal is said on the status line. Another
 /// rule's chooser, opened while the write was in flight, stays, where the
-/// QML closed whichever was open (:355).
+/// QML closed whichever was open (:355). Not while the rules shown are
+/// stale, nor while another panel's write is in flight ([`rows_open`]):
+/// the rule ended is the row's, by its id.
 fn end(state: AppState, this: Memo<Option<Item>>, until: Option<NaiveDate>) {
     let r = state.rules;
+    if !untrack(|| rows_open(state)) {
+        return;
+    }
     let Some(row) = row_of(this) else {
         return;
     };
