@@ -68,7 +68,7 @@
 //!   (:204-206, :846);
 //! - the card's lines wrap inside the panel where the QML's ran past its
 //!   edge (:783), and it is placed with the room it is given then
-//!   ([`card_at`]);
+//!   ([`CARD_HANG`], `kit::tip::card`);
 //! - "custom legs" has no "  ·  " before it when it is a rule's only badge
 //!   (:612);
 //! - the ended rules' header has md3e's chevron after it, where the QML
@@ -97,9 +97,9 @@ use crate::kit::chips::{chip_row, choice};
 use crate::kit::date::{DATE_W, date_field};
 use crate::kit::focus::{a_menu_is_open, has_the_keys, within};
 use crate::kit::messages::{RULES_NOTE, Said, Write, fault, faults, status_line, write_once};
-use crate::kit::rows::shown_while;
+use crate::kit::rows::{its_own, search_field, shown_while};
 use crate::kit::schedule::LAST_PAYMENT;
-use crate::kit::tip::{EDGE, tip_box};
+use crate::kit::tip::{self, Hang};
 use crate::model::Scales;
 use crate::model::dates::{dmy, typed};
 use crate::model::reply::{self, Direction, Review, Rule};
@@ -109,7 +109,7 @@ use crate::theme::*;
 use crate::today::iso;
 use anti_webui::core::reactive::effect_with;
 use anti_webui::prelude::*;
-use anti_webui_md3e::components::{TextFieldStyle, outlined_text_field, sized_icon};
+use anti_webui_md3e::components::{TextFieldStyle, sized_icon};
 use anti_webui_md3e::icons;
 use anti_webui_md3e::typography::TextStyle;
 use chrono::NaiveDate;
@@ -123,8 +123,6 @@ const PARTS_GAP: f32 = 6.0;
 const HEAD_GAP: f32 = 10.0;
 const TITLE_GAP: f32 = 10.0;
 const CHIPS_DOWN: f32 = 4.0;
-/// How wide the search is (:402).
-const SEARCH_W: f32 = 190.0;
 /// Between the list's lines (:473), and how high a header and a cancel are
 /// (:484-485); how big a header's arrow is, and how far from its words.
 const ROWS_GAP: f32 = 3.0;
@@ -157,15 +155,14 @@ const FIXED_TOP: f32 = 5.0;
 /// (:726).
 const CHOOSER_TOP: f32 = 6.0;
 const CHOOSER_GAP: f32 = 6.0;
-/// The card under the pointer (`kit::tip`): 4 inside the panel
-/// (:780-783), 8 and 6 around its lines (:791-792), its edge included, and
-/// between its lines (:793).
-const TIP_INSET: f32 = 4.0;
-const TIP_SIDE: f32 = 8.0;
-const TIP_TOP: f32 = 6.0;
-const TIP_GAP: f32 = 2.0;
-/// The panel's edge, which the card is placed inside.
-const PANEL_EDGE: f32 = 1.0;
+/// How the card under the pointer hangs from it (`kit::tip`, :780-781,
+/// :327-334): 14 right of the pointer and 18 under it; above it, 30 clear
+/// of it, when it would come within 4 of the panel's foot.
+pub const CARD_HANG: Hang = Hang {
+    right: 14.0,
+    down: 18.0,
+    up: 30.0,
+};
 
 /// The panel's boxes and inputs, to give the keys to.
 #[derive(Clone, Copy)]
@@ -605,29 +602,14 @@ fn head(state: AppState, review: Memo<Option<Review>>, scales: Memo<Scales>) -> 
                         ),
                 ),
         )
-        .child(
-            div().flex_none().w(SEARCH_W).child(
-                outlined_text_field(
-                    r.search,
-                    TextFieldStyle::new()
-                        .label(SEARCH_LABEL)
-                        .placeholder(SEARCH_HINT)
-                        .input_ref(r.inputs.search),
-                )
-                .w_full(),
-            ),
-        )
-        .child(div().flex_none().child(dyn_view(move || {
-            let filled = first.get();
-            untrack(|| {
-                let button = if filled {
-                    buttons::filled(state.keys, NEW, || false)
-                } else {
-                    buttons::outlined(state.keys, NEW, || false)
-                };
-                button.on_click(move |_| state.new_recurring())
-            })
-        })))
+        .child(search_field(r.search, SEARCH_HINT, r.inputs.search))
+        .child(buttons::filled_while(
+            state.keys,
+            move || first.get(),
+            NEW,
+            || false,
+            move || state.new_recurring(),
+        ))
 }
 
 /// The filters, each with its count (:422-440).
@@ -835,19 +817,6 @@ fn fixed(this: Memo<Option<Item>>) -> Div {
                         }),
                 ),
         )
-}
-
-/// What sits in a row and takes its own clicks: a click on it does not
-/// reach the row, which a click opens the editor from.
-fn its_own(view: Div) -> Div {
-    div()
-        .flex_none()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(BUTTONS_GAP)
-        .on_click(|click| click.stop_propagation())
-        .child(view)
 }
 
 /// The room a button takes for the widest of `labels`.
@@ -1068,6 +1037,7 @@ fn rule(state: AppState, this: Memo<Option<Item>>, key: String) -> Div {
             .flex_row()
             .child(edit),
     )
+    .gap(BUTTONS_GAP)
     .child(
         div()
             .flex_none()
@@ -1296,23 +1266,6 @@ fn end(state: AppState, this: Memo<Option<Item>>, until: Option<NaiveDate>) {
     );
 }
 
-/// Where the card's corner goes in a panel of `room`, for the pointer at
-/// `at` and a card of `size`, all from the panel's corner (:780-781,
-/// :327-334): 14 right of the pointer and 18 under it, but 4 inside the
-/// panel's right and left; above the pointer, 30 clear of it, when it
-/// would come within 4 of the panel's foot, and 4 inside its top.
-pub fn card_at(at: (f64, f64), size: (f64, f64), room: (f64, f64)) -> (f64, f64) {
-    let inset = f64::from(TIP_INSET);
-    let (x, y) = (at.0 + 14.0, at.1 + 18.0);
-    let left = x.min(room.0 - size.0 - inset).max(inset);
-    let top = if y + size.1 > room.1 - inset {
-        (y - size.1 - 30.0).max(inset)
-    } else {
-        y
-    };
-    (left, top)
-}
-
 /// The card under the pointer (:776-848): everything about the rule under
 /// it, a line each, in `surfaceRaised` with a line of `line` round it,
 /// while no chooser and no editor is open. It is no wider than the panel
@@ -1338,50 +1291,32 @@ fn card(state: AppState, items: Memo<Vec<Item>>, scales: Memo<Scales>) -> Div {
                 .unwrap_or_default()
         })
     });
-    // The card's own size, once laid out.
-    let own = signal((0.0_f32, 0.0_f32));
-    tip_box(TIP_GAP, own)
-        .left(TIP_INSET - PANEL_EDGE)
-        .px(TIP_SIDE - EDGE)
-        .py(TIP_TOP - EDGE)
-        .dyn_style(move |s| {
-            let Some(at) = r
-                .pointer
+    tip::card(
+        move || {
+            r.pointer
                 .get()
                 .filter(|_| lines.with(|lines| !lines.is_empty()))
-            else {
-                return s.hidden();
-            };
-            let (room, size) = (r.size.get(), own.get());
-            let (x, y) = card_at(
-                at,
-                (f64::from(size.0), f64::from(size.1)),
-                (f64::from(room.0), f64::from(room.1)),
-            );
-            // `left` and `top` are from inside the panel's edge; the card
-            // is placed across by moving it, so that where it is does not
-            // change how wide it is laid out.
-            s.max_w((room.0 - 2.0 * TIP_INSET).max(0.0))
-                .top(y as f32 - PANEL_EDGE)
-                .translate_x(x as f32 - TIP_INSET)
+        },
+        CARD_HANG,
+        move || r.size.get(),
+    )
+    .child(dyn_view(move || {
+        let lines = lines.get();
+        untrack(|| {
+            fragment(lines.into_iter().map(|line| {
+                let colour = match line.tone {
+                    Tone::Text => TEXT,
+                    Tone::Faint => TEXT_FAINT,
+                    Tone::Muted => TEXT_MUTED,
+                    Tone::Warning => WARN_AMBER,
+                    Tone::WhatIf => PURPLE,
+                };
+                if line.mono {
+                    mono_text(line.text, FONT_SIZE - 4.0, colour)
+                } else {
+                    ui_text(line.text, FONT_SIZE - 4.0, colour)
+                }
+            }))
         })
-        .child(dyn_view(move || {
-            let lines = lines.get();
-            untrack(|| {
-                fragment(lines.into_iter().map(|line| {
-                    let colour = match line.tone {
-                        Tone::Text => TEXT,
-                        Tone::Faint => TEXT_FAINT,
-                        Tone::Muted => TEXT_MUTED,
-                        Tone::Warning => WARN_AMBER,
-                        Tone::WhatIf => PURPLE,
-                    };
-                    if line.mono {
-                        mono_text(line.text, FONT_SIZE - 4.0, colour)
-                    } else {
-                        ui_text(line.text, FONT_SIZE - 4.0, colour)
-                    }
-                }))
-            })
-        }))
+    }))
 }

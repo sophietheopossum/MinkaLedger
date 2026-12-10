@@ -26,8 +26,8 @@ use serde_json::{Value, json};
 /// What ends a rule (:348).
 pub const END_METHOD: &str = "series.end";
 
-/// The head's search field (:400-406) and its other button (:407-413).
-pub const SEARCH_LABEL: &str = "search";
+/// What the head's search field hints at (:400-406), and its other button
+/// (:407-413).
 pub const SEARCH_HINT: &str = "name, account, schedule";
 pub const NEW: &str = "+ new";
 /// What the panel says while the book has no recurring payment (:460-466).

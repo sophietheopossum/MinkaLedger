@@ -13,6 +13,7 @@ use crate::frame::tests::{NONE, Open, Throwaway, token};
 use crate::frame::{HEIGHT, WIDTH, root};
 use crate::kit::focus::has_the_keys;
 use crate::kit::messages::Said;
+use crate::kit::tip::card_at;
 use crate::model::rank::Query;
 use crate::model::reply::{Group, Review};
 use crate::model::tests::scales as scales_of;
@@ -686,23 +687,15 @@ fn ending_sends_the_newest_parts_id_the_day_and_today_and_says_what_was_done() {
 fn the_card_is_placed_by_the_pointer_and_kept_inside_the_panel() {
     // :780-781, :327-334.
     let room = (800.0, 500.0);
-    assert_eq!(
-        card_at((100.0, 100.0), (300.0, 120.0), room),
-        (114.0, 118.0)
-    );
+    let card_at = |at, size| card_at(at, CARD_HANG, size, room);
+    assert_eq!(card_at((100.0, 100.0), (300.0, 120.0)), (114.0, 118.0));
     // Kept 4 inside the right, and 4 inside the left when it is wider than
     // the room.
-    assert_eq!(
-        card_at((700.0, 100.0), (300.0, 120.0), room),
-        (496.0, 118.0)
-    );
-    assert_eq!(card_at((10.0, 100.0), (900.0, 120.0), room), (4.0, 118.0));
+    assert_eq!(card_at((700.0, 100.0), (300.0, 120.0)), (496.0, 118.0));
+    assert_eq!(card_at((10.0, 100.0), (900.0, 120.0)), (4.0, 118.0));
     // Above the pointer near the foot, and 4 inside the top.
-    assert_eq!(
-        card_at((100.0, 400.0), (300.0, 120.0), room),
-        (114.0, 268.0)
-    );
-    assert_eq!(card_at((100.0, 400.0), (300.0, 600.0), room), (114.0, 4.0));
+    assert_eq!(card_at((100.0, 400.0), (300.0, 120.0)), (114.0, 268.0));
+    assert_eq!(card_at((100.0, 400.0), (300.0, 600.0)), (114.0, 4.0));
 }
 
 // ---- in a window, over a throwaway book ----
