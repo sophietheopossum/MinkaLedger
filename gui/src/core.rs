@@ -33,7 +33,9 @@
 //!   The QML had no such call, so an expected refusal showed in its header.
 //! - [`Core::write`] is a request that bumps [`Status::revision`] when it is
 //!   answered, before its caller hears, so what shows the book asks again
-//!   (Ledger.qml:57-65).
+//!   (Ledger.qml:57-65). From when it is sent until it is settled, whatever
+//!   it comes to, it is counted in [`Status::writing`]: the core answers in
+//!   the order it was asked, so a write sent meanwhile is done after it.
 //!
 //! When the core exits, nothing starts it again: for a core like this one
 //! an exit is an error to surface (CoreProcess.qml:29-31). Every call that
@@ -172,6 +174,10 @@ pub struct Status {
     /// Bumped by every write the core answered, so what shows the book asks
     /// again without polling (`Ledger.revision`, Ledger.qml:27-28).
     pub revision: Signal<u64>,
+    /// How many writes are in flight: counted as each is sent, and no
+    /// longer once it is settled, before its caller hears, whether it was
+    /// done, refused, answered by the core's exit or not sent at all.
+    pub writing: Signal<u64>,
     /// The last line the core wrote to its stderr.
     said: Signal<Option<String>>,
 }
@@ -184,8 +190,17 @@ impl Status {
             state: signal(State::None),
             error: signal(String::new()),
             revision: signal(0),
+            writing: signal(0),
             said: signal(None),
         }
+    }
+
+    /// Whether a write is in flight besides the caller's own, `own` being
+    /// whether one of the caller's is: a panel that sends one write at a
+    /// time. One sent now would be done after it, on a book the panel's
+    /// rows may no longer show (Sophie's answer, 10/12/2026). Tracked.
+    pub fn writing_besides(self, own: bool) -> bool {
+        self.writing.get() > u64::from(own)
     }
 
     /// The core has started: it runs, and whatever the header said is over
@@ -237,9 +252,9 @@ enum Kind {
     Write,
 }
 
-/// What an answer is to its caller, and what it does to the header and the
-/// revision before the caller hears, in the QML's order (Ledger.qml:40-47,
-/// :59-64).
+/// What an answer is to its caller, and what it does to the header, the
+/// revision and the writes in flight before the caller hears, in the QML's
+/// order (Ledger.qml:40-47, :59-64).
 ///
 /// Only the core's own word reaches the header: its refusal sets the error
 /// line and its result clears it. A call that was not sent, or that the
@@ -255,16 +270,23 @@ fn settled(status: Status, kind: Kind, answer: Answer) -> Reply {
     if kind == Kind::Quiet {
         return reply;
     }
-    match &reply {
-        Ok(_) => {
-            status.error.set_if_changed(String::new());
-            if kind == Kind::Write {
-                status.revision.update(|revision| *revision += 1);
-            }
+    batch(|| {
+        if kind == Kind::Write {
+            status
+                .writing
+                .update(|writing| *writing = writing.saturating_sub(1));
         }
-        Err(refused @ Failed::Refused { .. }) => status.error.set(refused.to_string()),
-        Err(Failed::NotRunning | Failed::Stopped) => {}
-    }
+        match &reply {
+            Ok(_) => {
+                status.error.set_if_changed(String::new());
+                if kind == Kind::Write {
+                    status.revision.update(|revision| *revision += 1);
+                }
+            }
+            Err(refused @ Failed::Refused { .. }) => status.error.set(refused.to_string()),
+            Err(Failed::NotRunning | Failed::Stopped) => {}
+        }
+    });
     reply
 }
 
@@ -423,6 +445,9 @@ impl Core {
         on_reply: impl FnOnce(Reply) + 'static,
     ) {
         let status = self.status;
+        if kind == Kind::Write {
+            status.writing.update(|writing| *writing += 1);
+        }
         let settle = move |answer| on_reply(settled(status, kind, answer));
         match &self.backend {
             Backend::Child(client) => client.request(method, params, settle),
@@ -794,6 +819,45 @@ done
     }
 
     #[test]
+    fn a_write_is_counted_in_flight_from_when_it_is_sent_until_it_is_settled_whatever_it_comes_to() {
+        let (_scratch, status, core) = started("writing");
+        let heard = Heard::default();
+        // Counted as it is sent; a load and a quiet call are not writes.
+        core.write("wait", json!({}), hear(&heard, "held"));
+        assert_eq!(status.writing.get_untracked(), 1);
+        core.request("wait", json!({}), hear(&heard, "load"));
+        core.quiet("wait", json!({}), hear(&heard, "quiet"));
+        assert_eq!(status.writing.get_untracked(), 1);
+        // Done, or refused: no longer counted, by the time its caller hears.
+        let seen = Rc::new(Cell::new(None));
+        let (at_reply, writing) = (seen.clone(), status.writing);
+        core.write("account.create", json!({ "name": "Savings" }), move |reply| {
+            assert!(reply.is_ok(), "{reply:?}");
+            at_reply.set(Some(writing.get_untracked()));
+        });
+        core.write("link.create", json!({}), hear(&heard, "refused"));
+        assert_eq!(status.writing.get_untracked(), 3);
+        until_heard(&heard, 1);
+        assert_eq!(seen.get(), Some(2), "the held one and the refused one, not its own");
+        assert!(heard.borrow()[0].1.is_err());
+        assert_eq!(status.writing.get_untracked(), 1);
+        // Besides a caller's own write, the held one is another; besides
+        // none, it is one.
+        assert!(status.writing_besides(false));
+        assert!(!status.writing_besides(true));
+        // The core exits before answering it: no longer counted.
+        core.request("die", json!({}), hear(&heard, "last"));
+        until_heard(&heard, 5);
+        assert_eq!(heard.borrow()[1], ("held", Err(Failed::Stopped)));
+        assert_eq!(status.writing.get_untracked(), 0);
+        assert!(!status.writing_besides(false));
+        // Not sent, after the exit: counted and settled before it returns.
+        core.write("account.create", json!({}), hear(&heard, "not sent"));
+        assert_eq!(heard.borrow()[5], ("not sent", Err(Failed::NotRunning)));
+        assert_eq!(status.writing.get_untracked(), 0);
+    }
+
+    #[test]
     fn an_exit_answers_what_waits_and_the_header_says_so_and_nothing_starts_a_core_again() {
         let (scratch, status, core) = started("exit");
         let heard = Heard::default();
@@ -961,6 +1025,7 @@ done
         assert_eq!(heard.borrow()[1], ("write", Ok(json!(1))));
         assert_eq!(status.error.get_untracked(), "");
         assert_eq!(status.revision.get_untracked(), 1);
+        assert_eq!(status.writing.get_untracked(), 0, "answered before it returned");
         // A caller may call again from its callback.
         let (again, inner) = (core.clone(), heard.clone());
         core.request("fine", Value::Null, move |_| {
@@ -988,6 +1053,7 @@ done
         assert_eq!(status.state.get_untracked(), State::None);
         assert_eq!(status.error.get_untracked(), "");
         assert_eq!(status.revision.get_untracked(), 0);
+        assert_eq!(status.writing.get_untracked(), 0, "the write was settled");
         assert_eq!(STARTED.with(Cell::get), 0);
     }
 
