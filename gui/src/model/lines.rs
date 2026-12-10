@@ -13,7 +13,7 @@
 //! chart's today can differ from the sidebar's.
 
 use super::dates::dmy;
-use super::reply::{Balance, BalancePoint, History, Point};
+use super::reply::{Balance, BalancePoint, History, Point, Scenario};
 use super::{Scales, total};
 use crate::theme::{RED, SERIES_PALETTE, TEXT, TEXT_FAINT};
 use crate::today::AsOf;
@@ -322,6 +322,16 @@ pub fn kept(selected: &[i64], balances: &[Balance]) -> Vec<i64> {
         .iter()
         .copied()
         .filter(|id| balances.iter().any(|account| account.account_id == *id))
+        .collect()
+}
+
+/// The scenarios on once `scenario.list` has been read again: one the
+/// book no longer has goes, as an account that went takes its selection
+/// with it ([`kept`]).
+pub fn still_on(on: &[i64], scenarios: &[Scenario]) -> Vec<i64> {
+    on.iter()
+        .copied()
+        .filter(|id| scenarios.iter().any(|scenario| scenario.id == *id))
         .collect()
 }
 

@@ -1351,6 +1351,35 @@ fn over_a_book_each_change_counts_only_while_its_scenario_is_on_and_goes_as_it_i
     assert_eq!(b.call("db.check", json!({}))["ok"], true);
 }
 
+#[test]
+fn once_the_book_is_emptied_a_scenario_made_after_is_not_on_by_itself() {
+    let mut b = Booked::new("scenarios-emptied");
+    let state = b.o.state;
+    let ids = |b: &Booked| -> Vec<i64> {
+        b.call("scenario.list", json!({}))
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["id"].as_i64().unwrap())
+            .collect()
+    };
+    let flat = ids(&b)[0];
+    b.switch("A cheaper flat");
+    assert_eq!(state.scenarios_on.get_untracked(), [flat]);
+    // "Empty the book" (`emptying`): every scenario goes, and the one that
+    // was on is on no longer.
+    state.write("book.reset", json!({ "confirm": "DELETE" }), |_| {});
+    b.o.sync();
+    assert!(ids(&b).is_empty());
+    assert_eq!(state.scenarios_on.get_untracked(), [0_i64; 0]);
+    // The scenario made next is given the id that was on, and is off.
+    state.write("scenario.create", json!({ "name": "Holiday" }), |_| {});
+    b.o.sync();
+    assert_eq!(ids(&b), [flat], "the id is given again");
+    assert_eq!(state.scenarios_on.get_untracked(), [0_i64; 0]);
+    assert!(!switch_of(&mut b.o, "Holiday").1, "its switch is off");
+}
+
 /// Where the panel's parts are at the window's first size, at scales 1 and
 /// 1.25, with a scenario chosen and the payments to cancel listed: nothing
 /// past its box's right edge. The numbers are printed for whoever runs this

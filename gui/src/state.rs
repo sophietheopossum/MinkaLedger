@@ -21,8 +21,11 @@ use crate::emptying::Emptying;
 use crate::entry::Payment;
 use crate::manager::Manager;
 use crate::model::Scales;
-use crate::model::lines::{kept, picked, toggled};
-use crate::model::reply::{Balance, balances as read_balances, currencies as read_currencies};
+use crate::model::lines::{kept, picked, still_on, toggled};
+use crate::model::reply::{
+    Balance, balances as read_balances, currencies as read_currencies,
+    scenarios as read_scenarios,
+};
 use crate::overview::new_account::NewAccount;
 use crate::overview::occurrence::Editing;
 use crate::rail::BookPath;
@@ -385,7 +388,9 @@ pub struct AppState {
     /// (`selectedAccounts`, shell.qml:88-91).
     pub selected: Signal<Vec<i64>>,
     /// The scenarios that are on, which the projection counts, in the order
-    /// they were switched on (`activeScenarios`, shell.qml:97).
+    /// they were switched on (`activeScenarios`, shell.qml:97). One the
+    /// book's `scenario.list` no longer has is let go as the list is
+    /// answered ([`AppState::refresh`]).
     pub scenarios_on: Signal<Vec<i64>>,
     /// The window's box, which has the keys while nothing in it does
     /// (`frame::root`). What took the focus for a while, as a menu does,
@@ -649,10 +654,16 @@ impl AppState {
     /// same day, so the two agree; it counts the scenarios that are on.
     /// An account the balances no longer have leaves the selection
     /// (shell.qml:140-143); an answer that does not read leaves it as it is.
+    /// A scenario the list no longer has is switched off the same way, which
+    /// the QML did not do: the book gives a deleted scenario's id to the
+    /// next one made (`scenario.id`, migrations/0001_init.sql:60-61), and
+    /// after "Empty the book" that one would be on without being switched
+    /// on. Its projection, asked with the ids that went, counts none of
+    /// them: the core leaves an id it does not have out.
     pub fn refresh(self) {
         let as_of = AsOf::of(self.today.get_untracked());
         let (today, horizon, from) = (iso(as_of.today), iso(as_of.horizon), iso(as_of.history_from));
-        let (loaded, selected) = (self.loaded, self.selected);
+        let (loaded, selected, on) = (self.loaded, self.selected, self.scenarios_on);
         let keep = move |slot: fn(&mut Loaded) -> &mut Option<Value>| {
             move |reply: Reply| {
                 if let Ok(answer) = reply {
@@ -680,7 +691,17 @@ impl AppState {
             json!({ "from": from, "to": today }),
             keep(|loaded| &mut loaded.history),
         );
-        self.request("scenario.list", json!({}), keep(|loaded| &mut loaded.scenarios));
+        self.request("scenario.list", json!({}), move |reply: Reply| {
+            if let Ok(answer) = reply {
+                batch(|| {
+                    if let Ok(scenarios) = read_scenarios(&answer) {
+                        let next = on.with_untracked(|on| still_on(on, &scenarios));
+                        on.set_if_changed(next);
+                    }
+                    loaded.update(|loaded| loaded.scenarios = Some(answer));
+                });
+            }
+        });
         self.request("account.list", json!({}), keep(|loaded| &mut loaded.accounts));
         self.request("currency.list", json!({}), keep(|loaded| &mut loaded.currencies));
         let scenarios = self.scenarios_on.get_untracked();
@@ -1230,8 +1251,22 @@ pub(crate) mod tests {
 
     #[test]
     fn a_scenario_switched_on_is_counted_in_the_projection_and_nothing_is_written() {
-        // shell.qml:111-121, :151-153.
-        let (state, asked) = over_a_stand_in();
+        // shell.qml:111-121, :151-153. The stand-in's book has scenarios 5
+        // and 2.
+        let state = AppState::new(Some(crate::core::tests::book()), day(2026, 12, 5));
+        let asked = Asked::default();
+        let kept = asked.clone();
+        state.attach(Core::local(state.core, move |method, params| {
+            kept.borrow_mut().push((method.to_owned(), params.clone()));
+            match method {
+                "forecast.project" => Ok(nothing_coming(&params)),
+                "scenario.list" => Ok(json!([5, 2].map(|id| json!({
+                    "id": id, "name": format!("What if {id}"), "note": null,
+                    "series_count": 0, "supersedes_count": 0,
+                })))),
+                _ => Ok(json!([])),
+            }
+        }));
         let revision = state.core.revision.get_untracked();
         state.toggle_scenario(5);
         state.toggle_scenario(2);
@@ -1254,5 +1289,29 @@ pub(crate) mod tests {
         state.today.set(day(2026, 12, 6));
         let last = asked.borrow().last().unwrap().1.clone();
         assert_eq!(last["scenarios"], json!([2]));
+    }
+
+    #[test]
+    fn a_scenario_the_book_no_longer_lists_is_switched_off_and_an_unreadable_list_changes_nothing() {
+        let lists = Rc::new(RefCell::new(json!([{
+            "id": 2, "name": "What if", "note": null, "series_count": 0, "supersedes_count": 0,
+        }])));
+        let listed = lists.clone();
+        let state = AppState::new(Some(crate::core::tests::book()), day(2026, 12, 5));
+        state.attach(Core::local(state.core, move |method, params| match method {
+            "forecast.project" => Ok(nothing_coming(&params)),
+            "scenario.list" => Ok(listed.borrow().clone()),
+            _ => Ok(json!([])),
+        }));
+        state.toggle_scenario(5);
+        assert_eq!(state.scenarios_on.get_untracked(), [0_i64; 0], "5 is not the book's");
+        state.toggle_scenario(2);
+        assert_eq!(state.scenarios_on.get_untracked(), [2]);
+        *lists.borrow_mut() = json!([{ "id": 2 }]);
+        state.refresh();
+        assert_eq!(state.scenarios_on.get_untracked(), [2], "a list that does not read");
+        *lists.borrow_mut() = json!([]);
+        state.refresh();
+        assert_eq!(state.scenarios_on.get_untracked(), [0_i64; 0]);
     }
 }
