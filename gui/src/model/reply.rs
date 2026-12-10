@@ -2,8 +2,10 @@
 //! (`AppState::refresh`, shell.qml:137-153), to `series.list`, which the
 //! scenarios panel asks for itself (`scenarios`), to `account.opening`,
 //! which the account manager asks for a row (`manager`), to
-//! `analysis.brief`, which the brief asks for (`brief`), and to
-//! `series.review`, which the rules panel asks for (`rules`), as types.
+//! `analysis.brief`, which the brief asks for (`brief`), to
+//! `series.review`, which the rules panel asks for (`rules`), and to
+//! `txn.browse`, `txn.context`, `txn.update` and `link.chain`, which the
+//! payments register asks and sends (`payments`), as types.
 //!
 //! A reply is read strictly. A field the core always writes has to be
 //! there, with its type. A field the core writes as null may be null or
@@ -45,6 +47,20 @@ pub const REVIEW: &str = "series.review";
 /// rule's latest change (modules/RuleEditor.qml:359, :445, :462, :473).
 pub const REVISE: &str = "series.revise";
 pub const UNDO: &str = "series.undo_change";
+/// What the payments register asks for: a page of payments, and what a
+/// payment did to each account it touched (modules/PaymentsPanel.qml:163,
+/// :488); and what its editor sends, whose answer is the payment as stored
+/// (:384, :389-390).
+pub const BROWSE: &str = "txn.browse";
+pub const CONTEXT: &str = "txn.context";
+pub const UPDATE: &str = "txn.update";
+/// What the register asks of a payment it holds open or ticked, as it
+/// shows again after another tab wrote to the book: the payment as it is
+/// stored now (`payments::look`).
+pub const GET: &str = "txn.get";
+/// What the register's thread asks for: every payment linked to one,
+/// however far (modules/PaymentsPanel.qml:449).
+pub const CHAIN: &str = "link.chain";
 
 /// A reply that could not be read: the method that was answered, and what
 /// in its answer is wrong, as a path into it (`occurrences[3].value_on`).
@@ -1651,6 +1667,230 @@ fn impact(r: &Fields<'_>) -> Result<Option<Impact>, Unreadable> {
         })?,
         before_error: i.opt_text("before_error")?,
     }))
+}
+
+/// A page of `txn.browse` (the core's `entry::browse`): the payments asked
+/// for, newest first, and how many match in all.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Browsed {
+    pub rows: Vec<Txn>,
+    pub total: i64,
+    pub offset: i64,
+    pub limit: i64,
+}
+
+/// A payment as the register lists it (the core's `entry::summarise`): its
+/// words, its legs, and how many links it has to other payments.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Txn {
+    pub id: i64,
+    pub occurred_on: NaiveDate,
+    pub description: String,
+    pub payee: Option<String>,
+    pub source: String,
+    pub links: i64,
+    pub postings: Vec<Posting>,
+}
+
+/// A leg of a payment: the account it is on, with the account's kind,
+/// which is `conversion` for a conversion's own legs, and the amount, below
+/// zero where the money left.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Posting {
+    pub account_id: i64,
+    pub account: String,
+    pub kind: String,
+    pub currency: String,
+    pub amount_minor: Minor,
+}
+
+/// What `txn.update` and `txn.get` answer: the payment as it is stored
+/// (the core's `entry::get`), as far as the register reads it. It has no
+/// count of links: an update does not change them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Stored {
+    pub id: i64,
+    pub occurred_on: NaiveDate,
+    pub description: String,
+    pub payee: Option<String>,
+    pub postings: Vec<Posting>,
+}
+
+/// What `txn.context` answers (the core's `entry::context`): each account
+/// a payment touched, but a conversion's own, with its balance just
+/// before the payment and just after it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TxnContext {
+    pub id: i64,
+    pub occurred_on: NaiveDate,
+    pub legs: Vec<Touched>,
+}
+
+/// One account of a [`TxnContext`]: what the payment moved on it, and its
+/// balance either side.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Touched {
+    pub account_id: i64,
+    pub account: String,
+    pub kind: String,
+    pub currency: String,
+    pub amount_minor: Minor,
+    pub before_minor: Minor,
+    pub after_minor: Minor,
+}
+
+/// Reads `txn.browse`.
+pub fn browse(reply: &Value) -> Result<Browsed, Unreadable> {
+    let answer = Fields::of(BROWSE, String::new(), reply)?;
+    Ok(Browsed {
+        rows: each(BROWSE, "rows", answer.list("rows")?, |row| txn(BROWSE, row))?,
+        total: answer.int("total")?,
+        offset: answer.int("offset")?,
+        limit: answer.int("limit")?,
+    })
+}
+
+/// A payment as the core summarises one for a list (`entry::summarise`),
+/// in `txn.browse`'s rows and `link.chain`'s nodes.
+fn txn(method: &'static str, row: &Fields<'_>) -> Result<Txn, Unreadable> {
+    Ok(Txn {
+        id: row.int("id")?,
+        occurred_on: row.date("occurred_on")?,
+        description: row.text("description")?,
+        payee: row.opt_text("payee")?,
+        source: row.text("source")?,
+        links: row.int("links")?,
+        postings: postings(method, row)?,
+    })
+}
+
+/// What `link.chain` answers (the core's `link::chain`): the payment asked
+/// for and every payment linked to it, however far, the links between
+/// them, and what the thread left on each account. `truncated` says that
+/// the core stopped at its most payments, 200, before the end of the
+/// thread.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Chain {
+    pub root: i64,
+    pub nodes: Vec<Member>,
+    pub edges: Vec<Edge>,
+    pub residual: Vec<Residual>,
+    pub truncated: bool,
+}
+
+/// A payment of a [`Chain`]: as the register lists it, how many links it
+/// is from the one asked for, and whether it is that one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Member {
+    pub txn: Txn,
+    pub depth: Option<i64>,
+    pub is_root: bool,
+}
+
+/// A link of a [`Chain`], from one payment to another as it was made,
+/// older to newer by "Link N", with what was noted of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Edge {
+    pub from: i64,
+    pub to: i64,
+    pub note: Option<String>,
+}
+
+/// What a [`Chain`] left on an account in a currency, all its payments
+/// counted, where that is not zero: an account the money passed straight
+/// through is not one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Residual {
+    pub account: String,
+    pub kind: String,
+    pub currency: String,
+    pub amount_minor: Minor,
+}
+
+/// Reads `link.chain`.
+pub fn chain(reply: &Value) -> Result<Chain, Unreadable> {
+    let answer = Fields::of(CHAIN, String::new(), reply)?;
+    Ok(Chain {
+        root: answer.int("root")?,
+        nodes: each(CHAIN, "nodes", answer.list("nodes")?, |node| {
+            Ok(Member {
+                txn: txn(CHAIN, node)?,
+                depth: node.opt_int("depth")?,
+                is_root: node.flag("is_root")?,
+            })
+        })?,
+        edges: each(CHAIN, "edges", answer.list("edges")?, |edge| {
+            Ok(Edge {
+                from: edge.int("from")?,
+                to: edge.int("to")?,
+                note: edge.opt_text("note")?,
+            })
+        })?,
+        residual: each(CHAIN, "residual", answer.list("residual")?, |left| {
+            Ok(Residual {
+                account: left.text("account")?,
+                kind: left.text("kind")?,
+                currency: left.text("currency")?,
+                amount_minor: left.int("amount_minor")?,
+            })
+        })?,
+        truncated: answer.flag("truncated")?,
+    })
+}
+
+/// Reads `txn.update`'s answer.
+pub fn stored(reply: &Value) -> Result<Stored, Unreadable> {
+    stored_by(UPDATE, reply)
+}
+
+/// Reads `txn.get`'s answer.
+pub fn got(reply: &Value) -> Result<Stored, Unreadable> {
+    stored_by(GET, reply)
+}
+
+/// The payment as `method` answered it, stored.
+fn stored_by(method: &'static str, reply: &Value) -> Result<Stored, Unreadable> {
+    let answer = Fields::of(method, String::new(), reply)?;
+    Ok(Stored {
+        id: answer.int("id")?,
+        occurred_on: answer.date("occurred_on")?,
+        description: answer.text("description")?,
+        payee: answer.opt_text("payee")?,
+        postings: postings(method, &answer)?,
+    })
+}
+
+/// The legs of a payment, in the order the core wrote them.
+fn postings(method: &'static str, row: &Fields<'_>) -> Result<Vec<Posting>, Unreadable> {
+    each(method, &row.path("postings"), row.list("postings")?, |leg| {
+        Ok(Posting {
+            account_id: leg.int("account_id")?,
+            account: leg.text("account")?,
+            kind: leg.text("kind")?,
+            currency: leg.text("currency")?,
+            amount_minor: leg.int("amount_minor")?,
+        })
+    })
+}
+
+/// Reads `txn.context`.
+pub fn context(reply: &Value) -> Result<TxnContext, Unreadable> {
+    let answer = Fields::of(CONTEXT, String::new(), reply)?;
+    Ok(TxnContext {
+        id: answer.int("id")?,
+        occurred_on: answer.date("occurred_on")?,
+        legs: each(CONTEXT, "legs", answer.list("legs")?, |leg| {
+            Ok(Touched {
+                account_id: leg.int("account_id")?,
+                account: leg.text("account")?,
+                kind: leg.text("kind")?,
+                currency: leg.text("currency")?,
+                amount_minor: leg.int("amount_minor")?,
+                before_minor: leg.int("before_minor")?,
+                after_minor: leg.int("after_minor")?,
+            })
+        })?,
+    })
 }
 
 /// A reply that is a list, as five of the six are.
