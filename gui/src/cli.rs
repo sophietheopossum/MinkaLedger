@@ -234,7 +234,47 @@ that variable is unset), never from the book --db, MINKA_LEDGER_DB or
                     editor-undo: the phone's, undo pressed once;
                     editor-refused: a change its recorded payments stand
                     in the way of;
-                    editor-upcoming: the editor opened from UPCOMING
+                    editor-upcoming: the editor opened from UPCOMING;
+                    payments: the window over the same book with more
+                    payments than a page, two linked and a conversion,
+                    on the payments register;
+                    payments-search: the same with shop searched for;
+                    payments-account: the same filtered to the travel
+                    card;
+                    payments-end: the same scrolled to the list's end;
+                    payments-ticked: the same with three payments
+                    ticked;
+                    payments-linked: the same with those three linked;
+                    payments-kept: the same with shop searched for and
+                    a payment renamed out of the search, kept;
+                    payments-refused: the same with a link the ledger
+                    core refused;
+                    payments-editor: the same with the editor's pane
+                    open;
+                    payments-thread: the same with the thread's pane
+                    open;
+                    payments-edit-typed: the same with the editor on
+                    a payment renamed and its amount typed over;
+                    payments-edit-fx: the same with the editor on the
+                    conversion, what arrived typed over;
+                    payments-edit-emptied: the same with the editor on
+                    a payment sent to an account in another currency,
+                    what arrived emptied;
+                    payments-edit-legs: the same with the editor on a
+                    payment of three legs;
+                    payments-edit-armed: the same with the editor on a
+                    linked payment, Delete pressed once;
+                    payments-edit-refused: the same with the editor's
+                    Save refused, the payment deleted behind its back;
+                    payments-thread-chain: the same with the thread of
+                    three payments open;
+                    payments-thread-armed: the same with its first
+                    link's unlink pressed once;
+                    payments-thread-alone: the same with the thread of
+                    a payment nothing is linked to open;
+                    payments-checked: the same with the editor closed
+                    on showing the tab again, its payment deleted from
+                    another tab and its id given to another
   <file.png>        where the picture goes. Its name has to end in .png. A
                     PNG file of that name is replaced; any other file of
                     that name is left as it is, and no picture is written
@@ -248,13 +288,13 @@ that variable is unset), never from the book --db, MINKA_LEDGER_DB or
                     for a new recurring payment, nor the scenario views,
                     which show the scenarios, nor the accounts and
                     emptying views, which show the account manager and
-                    emptying the book, nor the currencies, brief and
-                    rules views, which show those. The names:
+                    emptying the book, nor the currencies, brief, rules
+                    and payments views, which show those. The names:
                     @PANELS@
   --book <file>     for empty, seeded, the kit's, the payment, the account,
                     the occurrence, the series, the scenario, the accounts,
-                    the emptying, the currencies, the brief and the rules
-                    views: make
+                    the emptying, the currencies, the brief, the rules and
+                    the payments views: make
                     the picture's book here and keep it, to open the window
                     on afterwards with --db. The file has to be inside
                     $XDG_CACHE_HOME/minka-ledger, once the links in its
@@ -272,11 +312,11 @@ that variable is unset), never from the book --db, MINKA_LEDGER_DB or
   --copy <name>     for empty and seeded, on the overview: the account whose
                     copy menu is open in the picture, opened by a
                     right-click on it once any accounts are clicked
-  --pointer <x>,<y> for empty, seeded and the rules views: where the
-                    pointer is put before the picture is drawn, once any
-                    accounts are clicked and a menu opened, or what the
-                    rules view does is done, in the window's logical
-                    pixels, as 600,300
+  --pointer <x>,<y> for empty, seeded, the rules and the payments views:
+                    where the pointer is put before the picture is drawn,
+                    once any accounts are clicked and a menu opened, or
+                    what the rules or payments view does is done, in the
+                    window's logical pixels, as 600,300
 
 Exit status: 0 done, or a window was already open; 1 the window or the
 picture failed; 2 usage, or a --book that may not be used.";
@@ -521,18 +561,25 @@ pub fn parse(args: &[OsString]) -> Result<Request, String> {
     } else {
         None
     };
-    // The rules views put the pointer where they are told, for the card a
-    // rule shows under it, and take none of the other flags.
-    let own = own.or_else(|| {
-        view.listed()
-            .map(|_| ("the window as it opens", "the rules"))
-    });
+    // The rules and payments views put the pointer where they are told,
+    // for the card a rule or a payment shows under it, and take none of
+    // the other flags.
+    let own = own
+        .or_else(|| {
+            view.listed()
+                .map(|_| ("the window as it opens", "the rules"))
+        })
+        .or_else(|| {
+            view.register()
+                .map(|_| ("the window as it opens", "the payments"))
+        });
+    let points = view.listed().is_some() || view.register().is_some();
     if let Some((window, drawn)) = own {
         for (given, flag) in [
             (panel.is_some(), "--panel"),
             (select.is_some(), "--select"),
             (copy.is_some(), "--copy"),
-            (pointer.is_some() && view.listed().is_none(), "--pointer"),
+            (pointer.is_some() && !points, "--pointer"),
         ] {
             if given {
                 return Err(format!(
@@ -980,6 +1027,16 @@ mod tests {
             (rules.view.name(), rules.acts.pointer),
             ("rules", Some((300.0, 200.0)))
         );
+        // And the payments views.
+        let Ok(Request::Shot(payments)) =
+            parsed(&["--shot", "payments-search", "a.png", "--pointer", "300,200"])
+        else {
+            panic!("payments-search with --pointer was refused");
+        };
+        assert_eq!(
+            (payments.view.name(), payments.acts.pointer),
+            ("payments-search", Some((300.0, 200.0)))
+        );
         // The kit's pages are no window: no panel, no account, no pointer.
         for list in [
             &["--shot", "kit", "a.png", "--panel", "graph"][..],
@@ -1038,6 +1095,8 @@ mod tests {
             (&["--shot", "brief-reading", "a.png", "--select", "Current"][..], "the brief"),
             (&["--shot", "rules", "a.png", "--panel", "recurring"][..], "the rules"),
             (&["--shot", "rules-ending", "a.png", "--copy", "Current"][..], "the rules"),
+            (&["--shot", "payments", "a.png", "--panel", "payments"][..], "the payments"),
+            (&["--shot", "payments-kept", "a.png", "--select", "Current"][..], "the payments"),
         ] {
             let why = parsed(list).unwrap_err();
             assert!(why.ends_with(&format!("is of {drawn}")), "{list:?}: {why}");

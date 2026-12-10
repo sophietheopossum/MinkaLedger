@@ -178,6 +178,24 @@
 //! `editor-upcoming` the phone's editor opened from UPCOMING, with "Edit
 //! rule…" pressed in the occurrence editor of its next payment.
 //!
+//! The `payments` views are the window on the payments register, the
+//! "payments" tab, over the same small book with more payments
+//! ([`more_payments`]), with what is done in it once it is laid out, as
+//! someone at it would ([`Register`], [`payments_pixels`]): `payments` the
+//! list as the tab opens; `payments-search` with "shop" typed in the
+//! search; `payments-account` filtered to the travel card;
+//! `payments-end` scrolled to the list's end, where the next page is
+//! listed; `payments-ticked` with three payments ticked;
+//! `payments-linked` with those three linked by "Link 3";
+//! `payments-kept` with "shop" searched for and the cheese shop renamed
+//! as the editor saves, so the search no longer finds it and it is kept
+//! where it was; `payments-refused` with two ticked, one of them deleted
+//! behind the window's back and "Link 2" pressed, which the core refuses;
+//! `payments-editor` and `payments-thread` with the editor's pane open on
+//! the cheese shop or the thread's on the card paid off, which is linked.
+//! `--pointer` puts the pointer somewhere once that is
+//! done, over a payment for its card.
+//!
 //! `--select`, `--copy` and `--pointer` ([`Acts`]) do in the window what
 //! someone at it would before it is drawn, as the toolkit's own events:
 //! click accounts in ACCOUNTS, a shift-click after the first, open an
@@ -187,6 +205,7 @@
 use crate::core::{Core, Failed as CoreFailed, answered_by};
 use crate::emptying::model::{Counts, Emptied, FIELD_LABEL};
 use crate::frame;
+use crate::kit::focus::give_the_keys;
 use crate::kit::gallery::{Refs, gallery};
 use crate::kit::pickers::PAUSE;
 use crate::manager::{self, model::Editor};
@@ -196,6 +215,7 @@ use crate::model::rule::{Preset, Weekday, Weekend};
 use crate::model::upcoming::group_upcoming;
 use crate::overview::new_account::Kind;
 use crate::overview::occurrence;
+use crate::payments::{self, model::Pane};
 use crate::rail::{BookPath, World};
 use crate::scenarios::Armed;
 use crate::series::Ends;
@@ -273,6 +293,9 @@ pub enum View {
     /// The window over the book [`seed`] makes, with more recurring
     /// payments, on the rules, as [`Listed`] says.
     Rules(Listed),
+    /// The window over the book [`seed`] makes, with more payments, on the
+    /// payments register, as [`Register`] says.
+    Payments(Register),
 }
 
 /// What the rules show in a picture of them ([`rules_pixels`]), over the
@@ -319,6 +342,67 @@ pub enum Edited {
     Refused,
     /// The phone's editor opened from UPCOMING.
     Upcoming,
+}
+
+/// What the payments register shows in a picture of it
+/// ([`payments_pixels`]), over the seeded book with what [`more_payments`]
+/// adds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Register {
+    /// The list as the tab opens.
+    All,
+    /// "shop" typed in the search.
+    Search,
+    /// The list filtered to the travel card.
+    Account,
+    /// The list scrolled to its end, the next page listed.
+    End,
+    /// The market stall, the butcher and the cheese shop ticked: "Link 3".
+    Ticked,
+    /// Those three linked by "Link 3": the butcher's "⛓ 2".
+    Linked,
+    /// "shop" searched for and the cheese shop renamed by the editor: kept
+    /// where it was, with "+1 edited".
+    Kept,
+    /// The market stall and the butcher ticked, the butcher deleted behind
+    /// the window's back and "Link 2" pressed: refused.
+    Refused,
+    /// The editor's pane open on the cheese shop.
+    Editor,
+    /// The thread's pane open on the card paid off, which is linked.
+    Thread,
+    /// The editor on the cheese shop, renamed Fromagerie and its amount
+    /// typed over with 12.50.
+    EditTyped,
+    /// The editor on the payment to the travel card, what arrived typed
+    /// over with 120.00: the rate the two amounts make.
+    EditFx,
+    /// The editor on the cheese shop, sent to the travel card in euros
+    /// instead: what arrived emptied, to be typed (Sophie's answer,
+    /// 10/12/2026).
+    EditEmptied,
+    /// The editor on a payment of three legs ([`split_in`]), of which only
+    /// the date and the words may be changed.
+    EditLegs,
+    /// The editor on the card paid off, which is linked, Delete pressed
+    /// once: armed, and what deleting does.
+    EditArmed,
+    /// The editor on the cheese shop, renamed, deleted behind the window's
+    /// back and Save pressed: refused.
+    EditRefused,
+    /// The thread of three ([`rest_back_in`]), the card paid off followed
+    /// and its row scrolled into sight: where the money ended up.
+    ThreadChain,
+    /// The same with the first link's "unlink" pressed once: armed.
+    ThreadArmed,
+    /// The thread of the cheese shop, which nothing is linked to.
+    ThreadAlone,
+    /// Her scenario (10/12/2026): the editor on the cheese shop, the book's
+    /// newest payment, renamed; from the recurring tab the cheese shop
+    /// deleted and "Stamps" recorded, which the book gives its id; the
+    /// payments tab shown again, whose look at the book has closed the
+    /// editor and says so.
+    Checked,
 }
 
 /// What the currencies panel shows in a picture of it
@@ -505,7 +589,7 @@ pub enum Form {
 
 impl View {
     /// Every view, with the name `--shot` takes for it.
-    pub const ALL: [(&'static str, View); 81] = [
+    pub const ALL: [(&'static str, View); 101] = [
         ("refusal", View::Refusal),
         ("empty", View::Empty),
         ("seeded", View::Seeded),
@@ -599,6 +683,26 @@ impl View {
         ("editor-undo", View::Rules(Listed::Editor(Edited::Undo))),
         ("editor-refused", View::Rules(Listed::Editor(Edited::Refused))),
         ("editor-upcoming", View::Rules(Listed::Editor(Edited::Upcoming))),
+        ("payments", View::Payments(Register::All)),
+        ("payments-search", View::Payments(Register::Search)),
+        ("payments-account", View::Payments(Register::Account)),
+        ("payments-end", View::Payments(Register::End)),
+        ("payments-ticked", View::Payments(Register::Ticked)),
+        ("payments-linked", View::Payments(Register::Linked)),
+        ("payments-kept", View::Payments(Register::Kept)),
+        ("payments-refused", View::Payments(Register::Refused)),
+        ("payments-editor", View::Payments(Register::Editor)),
+        ("payments-thread", View::Payments(Register::Thread)),
+        ("payments-edit-typed", View::Payments(Register::EditTyped)),
+        ("payments-edit-fx", View::Payments(Register::EditFx)),
+        ("payments-edit-emptied", View::Payments(Register::EditEmptied)),
+        ("payments-edit-legs", View::Payments(Register::EditLegs)),
+        ("payments-edit-armed", View::Payments(Register::EditArmed)),
+        ("payments-edit-refused", View::Payments(Register::EditRefused)),
+        ("payments-thread-chain", View::Payments(Register::ThreadChain)),
+        ("payments-thread-armed", View::Payments(Register::ThreadArmed)),
+        ("payments-thread-alone", View::Payments(Register::ThreadAlone)),
+        ("payments-checked", View::Payments(Register::Checked)),
     ];
 
     pub fn named(name: &str) -> Option<View> {
@@ -632,12 +736,21 @@ impl View {
             || self.codes().is_some()
             || self.briefed().is_some()
             || self.listed().is_some()
+            || self.register().is_some()
     }
 
     /// What the rules show, for a picture of them.
     pub fn listed(self) -> Option<Listed> {
         match self {
             View::Rules(shown) => Some(shown),
+            _ => None,
+        }
+    }
+
+    /// What the payments register shows, for a picture of it.
+    pub fn register(self) -> Option<Register> {
+        match self {
+            View::Payments(shown) => Some(shown),
             _ => None,
         }
     }
@@ -732,6 +845,7 @@ impl View {
             || self.codes().is_some()
             || self.briefed().is_some()
             || self.listed().is_some()
+            || self.register().is_some()
     }
 }
 
@@ -2297,6 +2411,370 @@ fn asked(state: AppState, method: &str, params: Value) -> Result<Value, String> 
     answered(state, method, params, false)
 }
 
+/// The payments a picture of the register ticks, in the order it ticks
+/// them, which is not the order they are linked in.
+const TICKED: [&str; 3] = ["Cheese shop", "Market stall", "Butcher"];
+
+/// The pixels of a picture of the payments register, at rest, as
+/// [`pixels`] draws the window's, over the seeded book with what
+/// [`more_payments`] adds, once what `shown` says is done, as someone at it
+/// would: "shop" typed in the search, given the keys; the travel card
+/// chosen in the filter; the list scrolled to its end, and again once the
+/// next page has come; clicks on rows, which tick them, and on "Link N";
+/// for `Kept`, "shop" typed and the cheese shop renamed Fromagerie as the
+/// editor saves a payment ([`payments::keeping`], [`payments::saved`]); for
+/// `Refused`, the butcher deleted behind the window's back once it is
+/// ticked; a pane opened, and in the editor what is typed over typed,
+/// with all the field held chosen first, Delete or Save pressed, or in the
+/// thread an "unlink" pressed, as [`Register`] says. Then the pointer is
+/// put at `pointer`, in the window's logical pixels, or taken away after a
+/// press.
+fn payments_pixels(
+    drawn: Drawn,
+    shown: Register,
+    today: NaiveDate,
+    scale: f64,
+    pointer: Option<(f32, f32)>,
+) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let set_up = move |state| Ok((state, more_payments(state)?));
+    let drive = move |ui: &mut Ui, (state, made): (AppState, MorePayments)| {
+        let p = state.payments;
+        let tick = |ui: &mut Ui, name: &str| -> Result<(), String> {
+            let row = leftmost_text(name)
+                .ok_or_else(|| format!("no payment named {name:?} shows"))?;
+            press(ui, middle(row));
+            Ok(())
+        };
+        let link = |ui: &mut Ui, ticked: usize| -> Result<(), String> {
+            let label = payments::model::link_label(ticked);
+            let button =
+                leftmost_text(&label).ok_or_else(|| format!("no button says {label:?}"))?;
+            press(ui, middle(button));
+            Ok(())
+        };
+        let search = |ui: &mut Ui| {
+            p.inputs.search.focus();
+            ui.update();
+            type_in(ui, "shop");
+        };
+        let e = p.edit;
+        let retype = |ui: &mut Ui, input: NodeRef, held, text: &str| {
+            give_the_keys(input, held);
+            ui.update();
+            type_in(ui, text);
+        };
+        let press_on = |ui: &mut Ui, label: &str| -> Result<(), String> {
+            let at = leftmost_text(label).ok_or_else(|| format!("nothing says {label:?}"))?;
+            press(ui, middle(at));
+            Ok(())
+        };
+        let call = &mut |method: &str, params: Value| {
+            if method.ends_with(".list") {
+                asked(state, method, params)
+            } else {
+                written(state, method, params)
+            }
+        };
+        let open = |ui: &mut Ui, pane: Pane| {
+            payments::open_pane(state, pane);
+            ui.update();
+        };
+        let mut pressed = false;
+        match shown {
+            Register::All => {}
+            Register::Search => search(ui),
+            Register::Account => p.account.set(Some(made.travel)),
+            Register::End => {
+                for _ in 0..2 {
+                    p.inputs.list.scroll_to(0.0, 100_000.0);
+                    ui.update();
+                }
+            }
+            Register::Ticked | Register::Linked => {
+                for name in TICKED {
+                    tick(ui, name)?;
+                }
+                if shown == Register::Linked {
+                    link(ui, TICKED.len())?;
+                }
+                pressed = true;
+            }
+            Register::Kept => {
+                search(ui);
+                let keeping = payments::keeping(state, made.cheese);
+                let stored = written(
+                    state,
+                    "txn.update",
+                    json!({ "id": made.cheese, "description": "Fromagerie" }),
+                )?;
+                payments::saved(state, keeping, &stored);
+            }
+            Register::Refused => {
+                tick(ui, "Market stall")?;
+                tick(ui, "Butcher")?;
+                asked(state, "txn.delete", json!({ "id": made.butcher }))?;
+                link(ui, 2)?;
+                pressed = true;
+            }
+            Register::Editor => payments::open_pane(state, Pane::Edit(made.cheese)),
+            Register::Thread => payments::open_pane(state, Pane::Thread(made.paid_off)),
+            Register::EditTyped => {
+                open(ui, Pane::Edit(made.cheese));
+                e.description.set("Fromagerie".into());
+                retype(ui, e.inputs.amount, e.amount, "12.50");
+            }
+            Register::EditFx => {
+                let fx = p
+                    .rows
+                    .with_untracked(|rows| {
+                        rows.iter()
+                            .find(|row| row.description == "To the travel card")
+                            .map(|row| row.id)
+                    })
+                    .ok_or("the payment to the travel card is not listed")?;
+                open(ui, Pane::Edit(fx));
+                retype(ui, e.inputs.arrives, e.arrives, "120.00");
+            }
+            Register::EditEmptied => {
+                open(ui, Pane::Edit(made.cheese));
+                e.to.set(Some(made.travel));
+            }
+            Register::EditLegs => {
+                let split = split_in(call)?;
+                ui.update();
+                open(ui, Pane::Edit(split));
+            }
+            Register::EditArmed => {
+                open(ui, Pane::Edit(made.paid_off));
+                press_on(ui, payments::editor::model::DELETE)?;
+                pressed = true;
+            }
+            Register::EditRefused => {
+                open(ui, Pane::Edit(made.cheese));
+                e.description.set("Fromagerie".into());
+                asked(state, "txn.delete", json!({ "id": made.cheese }))?;
+                ui.update();
+                press_on(ui, "Save")?;
+                pressed = true;
+            }
+            Register::ThreadChain | Register::ThreadArmed => {
+                rest_back_in(call, &made)?;
+                ui.update();
+                open(ui, Pane::Thread(made.paid_off));
+                // The row followed, which the payment added takes under the
+                // list's foot, scrolled into sight.
+                let at = p
+                    .rows
+                    .with_untracked(|rows| rows.iter().position(|row| row.id == made.paid_off))
+                    .ok_or("the card paid off is not listed")?;
+                anti_webui::prelude::scroll_row_into_view(p.inputs.list, at, payments::ROW_H);
+                ui.update();
+                if shown == Register::ThreadArmed {
+                    press_on(ui, payments::thread::model::UNLINK)?;
+                    pressed = true;
+                }
+            }
+            Register::ThreadAlone => payments::open_pane(state, Pane::Thread(made.cheese)),
+            Register::Checked => {
+                open(ui, Pane::Edit(made.cheese));
+                e.description.set("Fromagerie".into());
+                state.open(Panel::Rules);
+                ui.update();
+                written(state, "txn.delete", json!({ "id": made.cheese }))?;
+                let current = account_in(call, "Current")?;
+                let groceries = account_in(call, "Groceries")?;
+                let again = written(
+                    state,
+                    "txn.create",
+                    payment("2026-12-04", "Stamps", current, groceries, 250),
+                )?;
+                if again["id"].as_i64() != Some(made.cheese) {
+                    return Err("the book did not give the cheese shop's id again".into());
+                }
+                state.open(Panel::Payments);
+                ui.update();
+            }
+        }
+        ui.update();
+        match pointer {
+            Some((x, y)) => point(
+                ui,
+                PointF::new((f64::from(x) * scale) as f32, (f64::from(y) * scale) as f32),
+            ),
+            None if pressed => point(ui, PointF::new(1.0, 1.0)),
+            None => {}
+        }
+        ui.update();
+        Ok(())
+    };
+    settled_pixels((drawn, Panel::Payments, today, scale), set_up, drive)
+}
+
+/// What [`more_payments_in`] made, by id.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct MorePayments {
+    /// The travel card, an account of the seeded book's.
+    pub(crate) travel: i64,
+    /// Two of the three bought at the market on 2/12/2026, the second and
+    /// the third made.
+    pub(crate) butcher: i64,
+    pub(crate) cheese: i64,
+    /// The second of the two payments linked.
+    pub(crate) paid_off: i64,
+}
+
+/// How many weekly shops [`more_payments_in`] adds: with the rest, more
+/// than a page.
+pub(crate) const WEEKLY_SHOPS: usize = 72;
+
+/// [`more_payments_in`] through `state`'s core, as the window writes.
+pub(crate) fn more_payments(state: AppState) -> Result<MorePayments, String> {
+    more_payments_in(&mut |method: &str, params: Value| {
+        if method.ends_with(".list") {
+            asked(state, method, params)
+        } else {
+            written(state, method, params)
+        }
+    })
+}
+
+/// Adds to the seeded book, through `call`, more payments than a page of
+/// the register holds:
+/// - a weekly shop from Current to Groceries every Saturday of the
+///   [`WEEKLY_SHOPS`] weeks to 21/11/2026, 35.00 to 54.99;
+/// - "From savings", 300.00 from Savings to Current on 25/11/2026, linked
+///   to "Card paid off", 120.00 from Current to the card the same day;
+/// - "To the travel card", 100.00 from Current converted to 117.12 on the
+///   travel card on 30/11/2026;
+/// - three bought at the market on 2/12/2026, from Current to Groceries:
+///   "Market stall" 8.20, "Butcher" 14.75 and "Cheese shop" 9.30.
+pub(crate) fn more_payments_in(call: Call<'_>) -> Result<MorePayments, String> {
+    let (current, groceries) = (account_in(call, "Current")?, account_in(call, "Groceries")?);
+    let savings = account_in(call, "Savings")?;
+    let (travel, card) = (account_in(call, "Travel card")?, account_in(call, "Card")?);
+    let made = |made: Value, what: &str| {
+        made["id"]
+            .as_i64()
+            .ok_or_else(|| format!("{what} has no id"))
+    };
+    let last = NaiveDate::from_ymd_opt(2026, 11, 21).ok_or("no 21/11/2026")?;
+    for week in 0..WEEKLY_SHOPS {
+        let on = last - chrono::Days::new(7 * week as u64);
+        let minor = 3_500 + (week as i64 * 211) % 2_000;
+        call(
+            "txn.create",
+            payment(&today::iso(on), "Weekly shop", current, groceries, minor),
+        )?;
+    }
+    let from_savings = call(
+        "txn.create",
+        payment("2026-11-25", "From savings", savings, current, 30_000),
+    )?;
+    let from_savings = made(from_savings, "From savings")?;
+    let paid_off = call(
+        "txn.create",
+        payment("2026-11-25", "Card paid off", current, card, 12_000),
+    )?;
+    let paid_off = made(paid_off, "Card paid off")?;
+    call(
+        payments::LINK_METHOD,
+        json!({ "from_txn": from_savings, "to_txn": paid_off, "on": "2026-11-25" }),
+    )?;
+    call(
+        "txn.convert",
+        json!({
+            "occurred_on": "2026-11-30", "description": "To the travel card",
+            "from_account": current, "from_minor": 10_000,
+            "to_account": travel, "to_minor": 11_712,
+        }),
+    )?;
+    let mut market = Vec::new();
+    for (description, minor) in [("Market stall", 820), ("Butcher", 1_475), ("Cheese shop", 930)] {
+        let bought = call(
+            "txn.create",
+            payment("2026-12-02", description, current, groceries, minor),
+        )?;
+        market.push(made(bought, description)?);
+    }
+    Ok(MorePayments {
+        travel,
+        butcher: market[1],
+        cheese: market[2],
+        paid_off,
+    })
+}
+
+/// What `txn.create` is sent for a payment of `minor` from account `from`
+/// to account `to` on `on`, ISO, described as `description`.
+pub(crate) fn payment(on: &str, description: &str, from: i64, to: i64, minor: i64) -> Value {
+    json!({
+        "occurred_on": on, "description": description,
+        "postings": [
+            { "account_id": from, "amount_minor": -minor },
+            { "account_id": to, "amount_minor": minor },
+        ],
+    })
+}
+
+/// The id of the account named `name`, through `call`.
+pub(crate) fn account_in(call: Call<'_>, name: &str) -> Result<i64, String> {
+    call("account.list", json!({}))?
+        .as_array()
+        .and_then(|accounts| {
+            accounts
+                .iter()
+                .find(|account| account["name"] == name)
+                .and_then(|account| account["id"].as_i64())
+        })
+        .ok_or_else(|| format!("the sample book has no account named {name:?}"))
+}
+
+/// Adds to what [`more_payments_in`] made, through `call`, "Rest back to
+/// savings", 180.00 from Current to Savings on 26/11/2026, linked from
+/// "Card paid off": a thread of three, through which Current nets to
+/// zero, Savings gives 120.00 and the card is paid 120.00. Its id.
+pub(crate) fn rest_back_in(call: Call<'_>, made: &MorePayments) -> Result<i64, String> {
+    let (current, savings) = (account_in(call, "Current")?, account_in(call, "Savings")?);
+    let rest = call(
+        "txn.create",
+        payment(
+            "2026-11-26",
+            "Rest back to savings",
+            current,
+            savings,
+            18_000,
+        ),
+    )?["id"]
+        .as_i64()
+        .ok_or("Rest back to savings has no id")?;
+    call(
+        payments::LINK_METHOD,
+        json!({ "from_txn": made.paid_off, "to_txn": rest, "on": "2026-11-26" }),
+    )?;
+    Ok(rest)
+}
+
+/// Adds to the seeded book, through `call`, "Market and savings", a
+/// payment of three legs on 3/12/2026: 45.00 from Current, 15.00 of it to
+/// Groceries and 30.00 to Savings. Its id.
+fn split_in(call: Call<'_>) -> Result<i64, String> {
+    let current = account_in(call, "Current")?;
+    let (groceries, savings) = (account_in(call, "Groceries")?, account_in(call, "Savings")?);
+    call(
+        "txn.create",
+        json!({
+            "occurred_on": "2026-12-03", "description": "Market and savings",
+            "postings": [
+                { "account_id": current, "amount_minor": -4_500 },
+                { "account_id": groceries, "amount_minor": 1_500 },
+                { "account_id": savings, "amount_minor": 3_000 },
+            ],
+        }),
+    )?["id"]
+        .as_i64()
+        .ok_or_else(|| "Market and savings has no id".to_owned())
+}
+
 /// What [`more_scenarios`] made, by id.
 struct MoreScenarios {
     flat: i64,
@@ -2763,6 +3241,8 @@ pub fn write(shot: &Shot, world: &World) -> Result<(), Failed> {
         brief_pixels(drawn, shown, today, shot.scale)
     } else if let Some(shown) = shot.view.listed() {
         rules_pixels(drawn, shown, today, shot.scale, shot.acts.pointer)
+    } else if let Some(shown) = shot.view.register() {
+        payments_pixels(drawn, shown, today, shot.scale, shot.acts.pointer)
     } else {
         pixels(drawn, shot.panel, today, shot.scale, shot.acts.clone())
     }
@@ -3549,6 +4029,26 @@ mod tests {
     }
 
     #[test]
+    fn the_payments_views_draw_and_leave_no_book() {
+        let scratch = Scratch::new("shot-payments");
+        let (world, place) = (world_in(&scratch), scratch.0.join("cache/minka-ledger"));
+        let mut drawn = 0;
+        for (name, view) in View::ALL {
+            if view.register().is_none() {
+                continue;
+            }
+            assert!(view.has_a_book() && view.is_seeded(), "{name}");
+            let png = scratch.0.join(format!("{name}.png"));
+            assert_eq!(write(&shot(view, png.clone()), &world), Ok(()), "{name}");
+            assert!(std::fs::read(&png).unwrap().starts_with(b"\x89PNG"));
+            assert_eq!(names_in(&place), [""; 0], "{name}");
+            drawn += 1;
+        }
+        assert_eq!(drawn, 20);
+        assert_eq!(STARTED.with(Cell::get), 0, "no core process");
+    }
+
+    #[test]
     fn the_currencies_brief_and_rules_views_draw_and_leave_no_book() {
         let scratch = Scratch::new("shot-codes");
         let (world, place) = (world_in(&scratch), scratch.0.join("cache/minka-ledger"));
@@ -3590,7 +4090,13 @@ mod tests {
              brief-usual, brief-reading, rules, rules-ended, rules-search, rules-search-rent, \
              rules-ending, rules-refused, rules-cards, editor-plain, editor-whole, editor-from, \
              editor-armed, editor-chain, editor-custom, editor-undo, editor-refused, \
-             editor-upcoming"
+             editor-upcoming, payments, payments-search, payments-account, payments-end, \
+             payments-ticked, payments-linked, payments-kept, payments-refused, \
+             payments-editor, payments-thread, payments-edit-typed, payments-edit-fx, \
+             payments-edit-emptied, payments-edit-legs, payments-edit-armed, \
+             payments-edit-refused, \
+             payments-thread-chain, payments-thread-armed, payments-thread-alone, \
+             payments-checked"
         );
         // The views of what `keep` keeps, in their order.
         let views = |keep: fn(&View) -> bool| -> Vec<View> {
