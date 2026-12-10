@@ -273,8 +273,9 @@ fn boxed(spacing: f32) -> Div {
 /// the rows are as wide as the QML's, whose lists showed none
 /// (shell.qml:722-727, :1052-1055). With room for less than one row it
 /// shows none, where it would show a sliver of the first: ACCOUNTS under
-/// the new account form, at the window's first size.
-fn list(
+/// the new account form, at the window's first size. The payments register
+/// lists its payments with it too (`payments`).
+pub(crate) fn list(
     count: impl Fn() -> usize + Copy + 'static,
     row_h: f32,
     row: impl Fn(usize) -> Div + 'static,

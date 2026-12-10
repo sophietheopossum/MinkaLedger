@@ -4,9 +4,9 @@
 //! scenarios are on, what is typed in the payment form, in the new account
 //! form and in the form for a new recurring payment, what the scenarios
 //! panel, the account manager, the panel that empties the book, the
-//! currencies panel, the brief and the rules panel hold, the occurrence
-//! open in its editor, and the rule that editor asked the rules panel to
-//! open.
+//! currencies panel, the brief, the rules panel and the payments register
+//! hold, the occurrence open in its editor, and the rule that editor asked
+//! the rules panel to open.
 //!
 //! The QML keeps which panel shows in eleven booleans (shell.qml:34-38,
 //! :98-108), switched on and off by hand in each button's handler
@@ -28,6 +28,7 @@ use crate::model::reply::{
 };
 use crate::overview::new_account::NewAccount;
 use crate::overview::occurrence::Editing;
+use crate::payments::Payments;
 use crate::rail::BookPath;
 use crate::rules::Rules;
 use crate::scenarios::WhatIf;
@@ -434,6 +435,10 @@ pub struct AppState {
     /// filter, the search, the end chooser and the editor open, which
     /// lasts while another panel shows, but for the chooser and the editor.
     pub rules: Rules,
+    /// What the payments register holds (`payments`): what is listed,
+    /// searched for and ticked, the payment kept and the pane open, which
+    /// last while another panel shows.
+    pub payments: Payments,
     /// The occurrence open in the overview's editor, if one is, and what
     /// is typed in it (`overview::occurrence`).
     pub editing: Editing,
@@ -472,6 +477,7 @@ impl AppState {
             currencies: Currencies::new(),
             brief: Briefing::new(),
             rules: Rules::new(),
+            payments: Payments::new(core),
             editing: Editing::new(),
             asked_rule: signal(None),
             book: signal(book),

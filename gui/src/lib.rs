@@ -10,7 +10,8 @@
 //!
 //! What is here so far is the window's skeleton, its overview, its first
 //! four forms, the scenarios, the account manager, the panel that empties
-//! the book, the currencies, the brief and the rules. It opens over the
+//! the book, the currencies, the brief, the rules and the payments
+//! register. It opens over the
 //! book that was named and no other (`rail.rs`), starts the core on it and
 //! talks to it over its stdio (`core.rs`), and shows which book is open and
 //! whether the core runs in its header (`frame.rs`). Under the header are
@@ -33,7 +34,13 @@
 //! The "recurring" tab is every recurring payment as one rule, to search,
 //! to end and to open in its editor, which changes a rule for good or from
 //! a date, says what the change will do as the core checks it, and undoes
-//! the latest change (`rules/`, `rules/editor/`).
+//! the latest change (`rules/`, `rules/editor/`). The "payments" tab is
+//! every payment, newest first, a page at a time, to search, to filter to
+//! an account, to tick and link, and to open beside the list in the editor,
+//! which corrects a payment's date, words, accounts and amounts or deletes
+//! it (`payments/editor/`), or along its thread, which says where the money
+//! of the payments linked ended up and takes a link away
+//! (`payments/thread/`).
 //! Every other panel is only its title yet. Everything shown is as
 //! of today, and moves when the date does (`today.rs`), and every date
 //! shows as 7/12/2026 (`model::dates`). The colours are Proustite's and
@@ -82,6 +89,7 @@ mod kit;
 mod manager;
 mod model;
 mod overview;
+mod payments;
 mod rail;
 mod rules;
 mod scenarios;

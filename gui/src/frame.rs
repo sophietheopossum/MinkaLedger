@@ -25,8 +25,9 @@
 //! The account manager, which "edit" in ACCOUNTS opens, is `manager`'s, and
 //! emptying the book, which its foot opens, `emptying`'s. The currencies,
 //! which the new account form's "+ currency…" opens, are `currencies`'s,
-//! and the brief, on "brief", is `brief`'s. Every other panel has nothing
-//! in it yet but its title.
+//! and the brief, on "brief", is `brief`'s. The payments register, on
+//! "payments", is `payments`'s. Every other panel has nothing in it yet
+//! but its title.
 //!
 //! Over everything, at the foot of the window, is where a short
 //! confirmation shows, md3e's snackbar (`AppState::confirm`).
@@ -48,6 +49,7 @@ use crate::emptying;
 use crate::entry;
 use crate::manager;
 use crate::overview;
+use crate::payments;
 use crate::rail::{BookPath, Rail};
 use crate::rules;
 use crate::scenarios;
@@ -461,8 +463,8 @@ fn boxed(title: &'static str) -> Div {
 /// (`rules`), the form for a new recurring payment (`series`),
 /// the scenarios (`scenarios`), the account manager (`manager`), emptying
 /// the book (`emptying`), the currencies (`currencies`), the brief
-/// (`brief`), or a box with the panel's title, which is all there is of it
-/// yet.
+/// (`brief`), the payments register (`payments`), or a box with the
+/// panel's title, which is all there is of it yet.
 fn panel(state: AppState, panel: Panel) -> Div {
     let built = match panel {
         Panel::Overview => overview::overview(state),
@@ -474,6 +476,7 @@ fn panel(state: AppState, panel: Panel) -> Div {
         Panel::Danger => emptying::panel(state),
         Panel::Currencies => currencies::panel(state),
         Panel::Brief => brief::panel(state),
+        Panel::Payments => payments::panel(state),
         _ => boxed(panel.title()),
     };
     built.dyn_style(move |s| {
@@ -1108,8 +1111,8 @@ pub(crate) mod tests {
         assert_eq!(file.x, directory.x + directory.width, "the name follows");
         // No error, so its line takes no room: the tabs start a gap under
         // the book's line, and a panel a gap under them.
-        o.state.open(Panel::Payments);
-        let title = o.text("PAYMENTS");
+        o.state.open(Panel::Graph);
+        let title = o.text("GRAPH");
         let book_end = label.y + label.height;
         assert_eq!(
             title.y,
@@ -1256,7 +1259,7 @@ pub(crate) mod tests {
         o.state.open(Panel::Overview);
         assert!(!o.says(Panel::Overview.title()));
         // The box: `surface` with a line of `line`, to the window's margin.
-        o.state.open(Panel::Payments);
+        o.state.open(Panel::Graph);
         let scene = o.settled();
         let boxes: Vec<Quad> = quads(&scene)
             .into_iter()
