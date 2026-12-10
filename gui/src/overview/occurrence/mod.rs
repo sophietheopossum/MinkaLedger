@@ -69,6 +69,7 @@ use crate::kit::date::{DATE_W, date_field};
 use crate::kit::focus::within;
 use crate::kit::messages::{Said, Write, status_line, write_once};
 use crate::kit::money::{Amount, labelled, labelled_money_field};
+use crate::kit::rows;
 use crate::model::dates::dmy;
 use crate::model::reply::Occurrence;
 use crate::state::{AppState, Loaded, Panel, RuleAsked};
@@ -158,9 +159,10 @@ impl Editing {
 }
 
 /// Whether UPCOMING's rows are of the book as it is: the projection they
-/// come from was asked for after the book's last write. Tracked.
+/// come from was asked for after the book's last write (`kit::rows::current`,
+/// which the payments' and the rules' lists keep too). Tracked.
 pub fn rows_are_current(state: AppState) -> bool {
-    state.loaded.with(|loaded| loaded.projection_at) == state.core.revision.get()
+    rows::current(state, state.loaded.with(|loaded| loaded.projection_at))
 }
 
 /// Opens the editor on `occurrence`, the leg that speaks for a row of

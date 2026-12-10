@@ -9,12 +9,19 @@
 //! to it, are md3e's filled and text buttons in the scheme's error colours,
 //! `warnAmber` (the fork's `ButtonStyle::error`): a warning is amber in her
 //! scheme, and red marks what is chosen ([`warning`], [`warning_link`]). A
-//! row's own buttons, the account manager's, are md3e's tonal buttons, and
-//! one that opens something under its row is a tonal toggle, `red` with
+//! row's own buttons, the account manager's but its delete, which is in
+//! the error colours too ([`outlined_warning`]), are md3e's tonal buttons,
+//! and one that opens something under its row is a tonal toggle, `red` with
 //! `ground` on it while what it opens is open ([`tonal`], [`toggle`]), as
 //! the kit's button pressed twice is (`arm`). A toggle whose words say
 //! what it opens has md3e's close icon in its place while that is open
 //! ([`close_toggle`]), in the same colours.
+//!
+//! A dense list's rows, the payments register's, have md3e's standard
+//! icon buttons at the compact size, an icon with no fill, `textMuted`
+//! ([`icon`], [`icon_toggle`], whose icon is `red` and filled while it is
+//! on), and md3e's checkbox, which a click anywhere on the row flips
+//! ([`row_tick`]).
 //!
 //! Each gives the keys back to the window when it is turned off while it
 //! has them ([`back_to_the_window`]).
@@ -22,10 +29,10 @@
 use super::focus::{back_to_the_window, within};
 use anti_webui::prelude::*;
 use anti_webui_md3e::components::{
-    ButtonSize, ButtonStyle, IconButtonStyle, icon_toggle_button, styled_button,
-    styled_toggle_button,
+    ButtonSize, ButtonStyle, CheckboxStyle, IconButtonStyle, icon_toggle_button, styled_button,
+    styled_checkbox, styled_icon_button, styled_toggle_button,
 };
-use anti_webui_md3e::icons;
+use anti_webui_md3e::icons::{self, Symbol};
 
 /// The button a form is for, off while `off` says so. `keys` is the
 /// window's box (`AppState::keys`).
@@ -63,6 +70,33 @@ pub fn submit(
         )
 }
 
+/// The button a panel is for while `primary` says so, [`filled`], and
+/// [`outlined`] otherwise, in a box of its own: the rules' "+ new" while
+/// the book has no rule, "Link N" while two or more payments are ticked.
+/// It is built again only as `primary` changes. A click does `act`. Off
+/// while `off` says so.
+pub fn filled_while(
+    keys: NodeRef,
+    primary: impl Fn() -> bool + 'static,
+    label: impl IntoTextSource + Clone + 'static,
+    off: impl Fn() -> bool + Clone + 'static,
+    act: impl Fn() + Clone + 'static,
+) -> Div {
+    let primary = memo(primary);
+    div().flex_none().child(dyn_view(move || {
+        let primary = primary.get();
+        let (label, off, act) = (label.clone(), off.clone(), act.clone());
+        untrack(|| {
+            let button = if primary {
+                filled(keys, label, off)
+            } else {
+                outlined(keys, label, off)
+            };
+            button.on_click(move |_| act())
+        })
+    }))
+}
+
 /// What Create says, and while its write is in flight, in every form that
 /// creates (shell.qml:663, modules/SeriesForm.qml:653-654,
 /// modules/ScenarioPanel.qml:178).
@@ -95,6 +129,17 @@ pub fn outlined(
 /// 8/12/2026).
 pub fn warning(keys: NodeRef, label: impl IntoTextSource, off: impl Fn() -> bool + 'static) -> Div {
     small(keys, label, ButtonStyle::filled().error(), off)
+}
+
+/// The same before it is armed, md3e's outlined button with its label in
+/// `warnAmber`, off while `off` says so: the payments' editor's Delete and
+/// the account manager's "delete" (`arm::Arming::warning`).
+pub fn outlined_warning(
+    keys: NodeRef,
+    label: impl IntoTextSource,
+    off: impl Fn() -> bool + 'static,
+) -> Div {
+    small(keys, label, ButtonStyle::outlined().error(), off)
 }
 
 /// The way to such a button, its label in `warnAmber` on nothing: "empty
@@ -147,6 +192,70 @@ pub fn close_toggle(
             .disabled_when(off),
     )
     .access(move |a| a.label(label))
+    .on_focus_change(back_to_the_window(keys))
+}
+
+/// A row's own action as an icon: md3e's standard icon button at the
+/// compact size, 28 high, `symbol` in `textMuted` on nothing, called `label`
+/// for assistive technology. Off while `off` says so.
+pub fn icon(
+    keys: NodeRef,
+    symbol: &'static Symbol,
+    label: &'static str,
+    off: impl Fn() -> bool + 'static,
+) -> Div {
+    styled_icon_button(
+        symbol,
+        IconButtonStyle::standard()
+            .size(ButtonSize::ExtraSmall)
+            .disabled_when(off),
+    )
+    .access(move |a| a.label(label))
+    .on_focus_change(back_to_the_window(keys))
+}
+
+/// The same that stays on or off: its icon `red` and filled while `on`
+/// says it is on, as what is on is. A click flips `on`.
+pub fn icon_toggle(
+    keys: NodeRef,
+    symbol: &'static Symbol,
+    label: &'static str,
+    on: impl Into<Binding<bool>>,
+    off: impl Fn() -> bool + 'static,
+) -> Div {
+    icon_toggle_button(
+        symbol,
+        on,
+        IconButtonStyle::standard()
+            .size(ButtonSize::ExtraSmall)
+            .disabled_when(off),
+    )
+    .access(move |a| a.label(label))
+    .on_focus_change(back_to_the_window(keys))
+}
+
+/// What a row of a dense list is ticked by: md3e's checkbox, at the compact
+/// size a 28 square round its 20 mark, filled `red` with a `ground` mark
+/// while `ticked` says so. A click on the row, the square included, is the
+/// row's, which flips it: the square lets the pointer through, so the row
+/// is one target with one hover, its own, as a Material list item with a
+/// checkbox is toggled by its row and its box only shows the state. The
+/// keys reach the square as Tab does, and Space flips it with `flip`; that
+/// click is the square's own and goes no further, or the row would flip it
+/// back. Off while `off` says so.
+pub fn row_tick(
+    keys: NodeRef,
+    ticked: impl Fn() -> bool + 'static,
+    flip: impl Fn() + 'static,
+    off: impl Fn() -> bool + 'static,
+) -> Div {
+    styled_checkbox(
+        Binding::new(ticked, move |_| flip()),
+        CheckboxStyle::new().disabled_when(off),
+    )
+    .flex_none()
+    .pointer_events_none()
+    .on_click(|click| click.stop_propagation())
     .on_focus_change(back_to_the_window(keys))
 }
 

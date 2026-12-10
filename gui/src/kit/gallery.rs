@@ -13,8 +13,9 @@
 //! nothing until it is entered), with an amount, and, as entered, with a
 //! comma that separates no thousands and with an amount below zero, under
 //! the entry form's rule; the arming button,
-//! before it is armed and armed, in the words of the accounts' "×" and of
-//! the rule editor's "Save"; a status line in each tone. And a snackbar,
+//! before it is armed and armed, in the words of the accounts' "×", and in
+//! the error colours, of the payments' editor's Delete; a status line in
+//! each tone. And a snackbar,
 //! the rules panel's note, when the page is asked for one.
 
 use super::arm::{Arming, arming_button};
@@ -233,19 +234,21 @@ fn money(state: AppState, refs: Refs) -> Div {
 
 fn buttons() -> Div {
     // Each as wide as its words, as md3e's buttons are.
-    let arming = |idle: &'static str, armed: &'static str, on: bool| {
+    let arming = |style: Arming, on: bool| {
         div()
             .flex()
             .flex_row()
-            .child(arming_button(Arming::new(idle, armed), signal(on), || {}))
+            .child(arming_button(style, signal(on), || {}))
     };
+    let removing = || Arming::new("×", "sure?");
+    let deleting = || Arming::new("Delete", "Delete permanently").warning(node_ref());
     row(
         "BUTTONS",
         vec![
-            cell("before", arming("×", "sure?", false)),
-            cell("armed", arming("×", "sure?", true)),
-            cell("before", arming("Save", "Confirm", false)),
-            cell("armed", arming("Save", "Confirm", true)),
+            cell("before", arming(removing(), false)),
+            cell("armed", arming(removing(), true)),
+            cell("before", arming(deleting(), false)),
+            cell("armed", arming(deleting(), true)),
         ],
     )
 }

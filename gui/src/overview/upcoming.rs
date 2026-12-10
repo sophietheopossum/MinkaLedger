@@ -19,7 +19,8 @@
 //! write (`occurrence::rows_are_current`).
 
 use super::{INSIDE, Read, Shown, UPCOMING_H, boxed, fault, faults, list, occurrence};
-use crate::model::dates::{WIDEST, dmy};
+use crate::kit::date::column_w;
+use crate::model::dates::dmy;
 use crate::state::AppState;
 use crate::theme::*;
 use anti_webui::prelude::*;
@@ -89,15 +90,9 @@ fn name_height() -> f32 {
     svg::measure_text("UPCOMING", &style).1.ceil()
 }
 
-/// How wide the column of dates is: the widest date, "00/00/0000", in
-/// 12 px monospace, to the whole pixel above. A date is set at its right,
-/// so a day or a month of one digit does not move the year.
+/// How wide the column of dates is, in 12 px monospace (`kit::date`).
 pub fn date_width() -> f32 {
-    let style = Style::default()
-        .font_family(MONO_FAMILY)
-        .text_size(FONT_SIZE - 1.0)
-        .line_height(LineHeight::Normal);
-    svg::measure_text(WIDEST, &style).0.ceil()
+    column_w(FONT_SIZE - 1.0)
 }
 
 /// The `i`th row.

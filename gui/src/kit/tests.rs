@@ -2,6 +2,7 @@
 //! the clock do to them, and what they say.
 
 use super::arm::{Arming, arming_button};
+use super::buttons::{filled_while, row_tick};
 use super::date::{NOT_A_DATE, date_field, for_core};
 use super::gallery::{Refs, gallery};
 use super::messages::{RULES_NOTE, Said, Write, status_line};
@@ -1500,6 +1501,89 @@ fn the_arming_button_a_form_is_for_is_filled_armed_or_not() {
     assert_eq!(acted.get(), 1);
 }
 
+#[test]
+fn the_arming_button_in_the_error_colours_is_outlined_then_filled_amber_and_the_keys_follow_it() {
+    // The payments' editor's Delete (PaymentsPanel.qml:912-924).
+    type Made = (Signal<bool>, Rc<Cell<u32>>);
+    let made: Rc<RefCell<Option<Made>>> = Rc::default();
+    let out = made.clone();
+    let mut w = Window::new(move || {
+        let armed = signal(false);
+        let acted = Rc::new(Cell::new(0));
+        *out.borrow_mut() = Some((armed, acted.clone()));
+        div().flex().flex_row().child(arming_button(
+            Arming::new("Delete", "Delete permanently").warning(node_ref()),
+            armed,
+            move || acted.set(acted.get() + 1),
+        ))
+    });
+    let (armed, acted) = made.borrow_mut().take().expect("built");
+    let at = text_middle;
+    // At rest md3e's outlined button, filled with nothing; armed its filled
+    // one, `warnAmber`, its words saying which.
+    assert!(w.says("Delete") && !w.says("Delete permanently"));
+    assert_eq!(filled_with(&mut w, WARN_AMBER), 0);
+    let (x, y) = at(&mut w, "Delete");
+    w.click(x, y);
+    assert!(armed.get_untracked());
+    assert!(w.says("Delete permanently") && !w.says("Delete"));
+    assert_eq!(acted.get(), 0, "armed, not done");
+    assert_eq!(filled_with(&mut w, WARN_AMBER), 1);
+    let (x, y) = at(&mut w, "Delete permanently");
+    w.click(x, y);
+    assert_eq!(acted.get(), 1);
+    assert!(!armed.get_untracked() && w.says("Delete"));
+    // Its panel disarms it.
+    let (x, y) = at(&mut w, "Delete");
+    w.click(x, y);
+    armed.set(false);
+    assert!(w.says("Delete"));
+    assert_eq!(filled_with(&mut w, WARN_AMBER), 0);
+    // By the keys: the first Space arms it and gives the keys to the armed
+    // button, so the second acts.
+    w.click_away();
+    w.key(NamedKey::Tab);
+    w.key(NamedKey::Space);
+    assert!(armed.get_untracked() && w.says("Delete permanently"));
+    assert_eq!(acted.get(), 1);
+    w.key(NamedKey::Space);
+    assert_eq!(acted.get(), 2);
+    assert!(!armed.get_untracked());
+}
+
+#[test]
+fn the_button_a_panel_is_for_is_filled_while_it_is_and_outlined_otherwise() {
+    // The payments' "Link N" (PaymentsPanel.qml:551-557) and the rules'
+    // "+ new" (RulesPanel.qml:407-413).
+    type Made = (Signal<bool>, Rc<Cell<u32>>);
+    let made: Rc<RefCell<Option<Made>>> = Rc::default();
+    let out = made.clone();
+    let mut w = Window::new(move || {
+        let primary = signal(false);
+        let acted = Rc::new(Cell::new(0));
+        *out.borrow_mut() = Some((primary, acted.clone()));
+        div().flex().flex_row().child(filled_while(
+            node_ref(),
+            move || primary.get(),
+            "Link 2",
+            || false,
+            move || acted.set(acted.get() + 1),
+        ))
+    });
+    let (primary, acted) = made.borrow_mut().take().expect("built");
+    assert_eq!(filled_with(&mut w, RED), 0, "outlined");
+    let (x, y) = text_middle(&mut w, "Link 2");
+    w.click(x, y);
+    assert_eq!(acted.get(), 1);
+    primary.set(true);
+    assert_eq!(filled_with(&mut w, RED), 1, "filled");
+    let (x, y) = text_middle(&mut w, "Link 2");
+    w.click(x, y);
+    assert_eq!(acted.get(), 2);
+    primary.set(false);
+    assert_eq!(filled_with(&mut w, RED), 0, "outlined again");
+}
+
 /// How many boxes of the window at rest are filled with `hex`.
 fn filled_with(w: &mut Window, hex: u32) -> usize {
     let scene = w.scene();
@@ -1624,8 +1708,8 @@ fn the_kits_page_shows_each_input_in_its_states() {
         "from and to must differ",
         "×",
         "sure?",
-        "Save",
-        "Confirm",
+        "Delete",
+        "Delete permanently",
         "Rent: corrected (amount)",
     ] {
         assert!(o.says(said), "{said:?}: {:?}", o.texts());
@@ -1690,6 +1774,103 @@ fn the_kits_page_shows_each_input_in_its_states() {
         .count();
     assert_eq!(commas, 1);
     book.borrow_mut().take();
+}
+
+/// Three rows of a dense list, 34 high as the payments register's are,
+/// each flipped by a click on it and ticked by the kit's tick: md3e's
+/// compact checkbox, a 28 square in the middle of its row, so no part of
+/// it is over the rows above and under it, its focus ring included. Space
+/// on a tick, which Tab reaches, flips its row once, and so does a click
+/// anywhere on a row, its tick included.
+#[test]
+fn a_rows_tick_is_a_28_square_inside_its_row_and_flips_it_once() {
+    type Made = ([Signal<bool>; 3], [NodeRef; 3], [NodeRef; 3]);
+    let made: Rc<RefCell<Option<Made>>> = Rc::default();
+    let out = made.clone();
+    let mut w = Window::new(move || {
+        let ticked = [signal(false), signal(false), signal(false)];
+        let rows = [node_ref(), node_ref(), node_ref()];
+        let ticks = [node_ref(), node_ref(), node_ref()];
+        *out.borrow_mut() = Some((ticked, rows, ticks));
+        let keys = node_ref();
+        div()
+            .w(300.0_f32)
+            .flex()
+            .flex_col()
+            .node_ref(keys)
+            .children((0..3).map(move |i| {
+                let flip = move || ticked[i].update(|on| *on = !*on);
+                div()
+                    .h(34.0_f32)
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(8.0_f32)
+                    .px(6.0_f32)
+                    .node_ref(rows[i])
+                    .on_click(move |_| flip())
+                    .child(
+                        row_tick(keys, move || ticked[i].get(), flip, || false).node_ref(ticks[i]),
+                    )
+                    .child(ui_text(format!("Row {i}"), FONT_SIZE, TEXT))
+            }))
+    });
+    let (ticked, rows, ticks) = made.borrow_mut().take().expect("built");
+    let flipped = || ticked.map(|on| on.get_untracked());
+    let rect = |node: NodeRef| node.rect().expect("laid out");
+    // By the keys.
+    w.click_away();
+    for _ in 0..3 {
+        if !has_the_keys(ticks[0]) {
+            w.key(NamedKey::Tab);
+        }
+    }
+    assert!(has_the_keys(ticks[0]));
+    w.key(NamedKey::Space);
+    assert_eq!(flipped(), [true, false, false]);
+    let ring = quads(&w.scene())
+        .into_iter()
+        .find(|q| q.border_color == color(TEXT).snapped() && q.border_widths[0] > 0)
+        .expect("the focus ring")
+        .rect;
+    assert_eq!(ring, rect(ticks[0]), "the ring is the square's edge");
+    w.key(NamedKey::Space);
+    assert_eq!(flipped(), [false, false, false]);
+    // By the pointer: on a row's words, in the middle of a tick, and at the
+    // foot of a row by its tick.
+    let (x, y) = text_middle(&mut w, "Row 0");
+    w.click(x, y);
+    assert_eq!(flipped(), [true, false, false]);
+    let tick = rect(ticks[1]);
+    w.click(tick.x as f32 + 14.0, tick.y as f32 + 14.0);
+    assert_eq!(flipped(), [true, true, false]);
+    w.click(tick.x as f32 + 14.0, rect(rows[1]).bottom() as f32 - 1.0);
+    assert_eq!(flipped(), [true, false, false]);
+    // The row is the one target: the pointer on a tick lights no state
+    // layer of the tick's own.
+    w.pointer_at(5.0, 600.0);
+    let away = state_layers(&w.scene());
+    let tick = rect(ticks[2]);
+    w.pointer_at(tick.x as f32 + 14.0, tick.y as f32 + 14.0);
+    assert_eq!(state_layers(&w.scene()), away);
+    // Where they are: each square where its row's padding ends, 6 in, and
+    // 3 in from its top and foot, its mark, md3e's 20 box, 4 in from the
+    // square's edges.
+    let marks: Vec<RectI> = quads(&w.scene())
+        .into_iter()
+        .filter(|q| q.rect.width == 20 && q.rect.height == 20 && q.border_widths[0] > 0)
+        .map(|q| q.rect)
+        .collect();
+    assert_eq!(marks.len(), 3, "{marks:?}");
+    for i in 0..3 {
+        let (row, tick) = (rect(rows[i]), rect(ticks[i]));
+        assert_eq!((tick.width, tick.height), (28, 28));
+        assert_eq!(
+            (tick.x - row.x, tick.y - row.y, row.bottom() - tick.bottom()),
+            (6, 3, 3)
+        );
+        assert_eq!((marks[i].x - tick.x, marks[i].y - tick.y), (4, 4));
+    }
 }
 
 /// The window's today on md3e's calendar, for the date field.

@@ -33,7 +33,7 @@
 //! would read "   : recorded".
 
 use crate::kit::date::for_core;
-use crate::kit::money::{ARRIVING, Amount, LEG, PAYMENT, amount};
+use crate::kit::money::{ARRIVING, Amount, Ends, LEG, PAYMENT, amount};
 use crate::kit::route::Route;
 use crate::model::Scales;
 use crate::model::reply::Balance;
@@ -57,11 +57,9 @@ pub const ONE_CURRENCY: &str =
     "a chain stays in one currency — record the conversion as its own payment";
 pub const STOP_DATE: &str = "a stop's date needs d/M/yyyy";
 
-/// What the cross-currency row says before both amounts are in
-/// (EntryForm.qml:517-519). The QML went on ", or fetch a starting point",
-/// for its "use today's rate" button, which is not here (Sophie's pick,
-/// 7/12/2026): what arrived is typed.
-pub const ENTER_ARRIVED: &str = "enter what arrived";
+/// What the cross-currency row says before both amounts are in: the kit's
+/// (`kit::money::ENTER_ARRIVED`).
+pub use crate::kit::money::ENTER_ARRIVED;
 /// And under it, always (EntryForm.qml:525).
 pub const TWO_AMOUNTS: &str = "recorded as two real amounts, not a stored rate";
 
@@ -148,18 +146,19 @@ pub fn check(typed: &Typed, accounts: &[Balance], scales: &Scales) -> Checked {
     );
     let from_currency = route.currency(typed.from);
     let to_currency = route.currency(typed.to);
-    // A currency not chosen yet is read at 2 places, as the QML's
-    // `Money.digits("")` did (services/Money.qml:44-47).
-    let digits = |code: &Option<String>| scales.digits(code.as_deref().unwrap_or_default());
+    let ends = Ends {
+        from: &from_currency,
+        to: &to_currency,
+        scales,
+    };
     let chain = !typed.stops.is_empty();
-    let cross =
-        !chain && from_currency.is_some() && to_currency.is_some() && from_currency != to_currency;
-    let headline = amount(&typed.amount, digits(&from_currency), PAYMENT);
-    let arrives = amount(&typed.arrives, digits(&to_currency), ARRIVING);
+    let cross = !chain && ends.differ();
+    let headline = amount(&typed.amount, ends.leaving_digits(), PAYMENT);
+    let arrives = amount(&typed.arrives, ends.arriving_digits(), ARRIVING);
     let stops: Vec<Amount> = typed
         .stops
         .iter()
-        .map(|stop| amount(&stop.amount, digits(&from_currency), LEG))
+        .map(|stop| amount(&stop.amount, ends.leaving_digits(), LEG))
         .collect();
 
     let (first, last) = (route.first(), route.last());
@@ -175,14 +174,10 @@ pub fn check(typed: &Typed, accounts: &[Balance], scales: &Scales) -> Checked {
             .iter()
             .all(|stop| matches!(stop, Amount::Blank | Amount::Ready(_)));
     let on = for_core(&typed.date);
-    let scaled = [&from_currency, &to_currency]
-        .into_iter()
-        .flatten()
-        .all(|code| scales.known(code).is_some());
     // A picker whose field holds a search no row was taken for leaves its
     // account not chosen, until a row is taken or the name is back in it.
     let searching = route.searching;
-    let complete = scaled
+    let complete = ends.scaled()
         && headline.ready().is_some()
         && chosen
         && !searching
@@ -202,15 +197,7 @@ pub fn check(typed: &Typed, accounts: &[Balance], scales: &Scales) -> Checked {
     let hint = route.hint().or(own);
     let (route_text, round_trip) = (route.text(), route.round_trip());
     let implied_rate = match (cross, headline.ready(), arrives.ready()) {
-        (true, Some(from), Some(to)) => {
-            rate((from, digits(&from_currency)), (to, digits(&to_currency))).map(|rate| {
-                format!(
-                    "1 {} = {rate} {}",
-                    from_currency.as_deref().unwrap_or_default(),
-                    to_currency.as_deref().unwrap_or_default()
-                )
-            })
-        }
+        (true, Some(from), Some(to)) => ends.rate(from, to),
         _ => None,
     };
     let request = match (complete, on, headline.ready(), first, last) {
@@ -302,31 +289,6 @@ fn chain_request(
             "hops": hops,
         }),
     }
-}
-
-/// How many of the second currency one of the first is, to four places,
-/// from the two amounts in their minor units and their scales: shown, and
-/// never stored (EntryForm.qml:263-273). None when nothing left.
-fn rate((from, from_digits): (Minor, u32), (to, to_digits): (Minor, u32)) -> Option<String> {
-    let whole = |minor: Minor, digits: u32| minor.unsigned_abs() as f64 / 10f64.powi(digits as i32);
-    let (from, to) = (whole(from, from_digits), whole(to, to_digits));
-    (from != 0.0).then(|| four_places(to / from))
-}
-
-/// `x`, at or above zero, to four places as JavaScript's `toFixed(4)`
-/// writes it (EntryForm.qml:272): the nearest, and of two as near the one
-/// above, where Rust's `{:.4}` takes the even one. The two differ only for
-/// a double exactly half way, which is an odd number of 32nds: 33/32,
-/// 1.03125, is 1.0313 there and would be 1.0312 here.
-fn four_places(x: f64) -> String {
-    let in_32nds = x * 32.0;
-    if in_32nds.fract() == 0.0 && in_32nds % 2.0 == 1.0 {
-        // An odd number n of 32nds below 2^53, so exact: x·10⁴ is n·312.5,
-        // a half, and the whole number above it is 625·n / 2 rounded up.
-        let above = (in_32nds as u64 * 625).div_ceil(2);
-        return format!("{}.{:04}", above / 10_000, above % 10_000);
-    }
-    format!("{x:.4}")
 }
 
 /// What the second line beside "+ stop" says of a chain of `stops` stops

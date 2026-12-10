@@ -49,6 +49,11 @@ pub enum Tone {
     /// What is under way, such as [`READING`]: `text`
     /// (modules/AnalysisPanel.qml:345-351).
     Plain,
+    /// What is under way and asks nothing of her, in a panel's faint
+    /// words: `textFaint`. The payments register says so while it checks
+    /// what another tab changed (`payments::look`), and it and the rules
+    /// list while a write another panel sent holds them ([`WAITING`]).
+    Faint,
 }
 
 impl Tone {
@@ -58,6 +63,7 @@ impl Tone {
             Tone::Done => OK_GREEN,
             Tone::Hint => WARN_AMBER,
             Tone::Plain => TEXT,
+            Tone::Faint => TEXT_FAINT,
         }
     }
 }
@@ -97,11 +103,25 @@ impl Said {
             tone: Tone::Plain,
         }
     }
+
+    pub fn faint(text: impl Into<String>) -> Said {
+        Said {
+            text: text.into(),
+            tone: Tone::Faint,
+        }
+    }
 }
 
 /// What a panel says while the book is asked what it shows
 /// (modules/AnalysisPanel.qml:51, modules/DangerZone.qml:122).
 pub const READING: &str = "reading the book…";
+
+/// What the payments register and the rules list say, in faint words,
+/// while a write another panel sent is in flight, which the core does
+/// before one sent now, and so holds their writes and their rows
+/// (`payments::Payments::elsewhere`, `rules::elsewhere`): their buttons are
+/// off meanwhile, and this says why.
+pub const WAITING: &str = "waiting for the book…";
 
 /// `count` of a thing, in its one form or its many: "1 transactions" on a
 /// screen whose only job is to be read carefully is the kind of sloppiness

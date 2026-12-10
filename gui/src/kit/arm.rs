@@ -17,7 +17,15 @@
 //! md3e's filled button at all times instead, `red` with `ground` on it
 //! armed or not, its words saying which ([`Arming::filled`]): the rules'
 //! editor's Save, which the QML kept its primary one while it asked
-//! (modules/RuleEditor.qml:891-898; Sophie's pick, 9/12/2026).
+//! (modules/RuleEditor.qml:891-898; Sophie's pick, 9/12/2026). A button
+//! that takes away what cannot be put back is in the scheme's error
+//! colours, `warnAmber`, instead ([`Arming::warning`]): md3e's outlined
+//! button with its words in `warnAmber` at rest, and its filled button,
+//! `warnAmber` with `ground` on it, while armed. The payments' editor's
+//! Delete is, whose QML was a plain button that only its words changed
+//! (modules/PaymentsPanel.qml:912-924), and the account manager's "delete"
+//! (Sophie's pick, 10/12/2026), whose QML's "sure?" was its primary button
+//! (modules/AccountAdmin.qml:303-317).
 //!
 //! What disarms it, besides acting: its panel, which in the QML disarmed
 //! every armed button when anything else in it was done (AccountAdmin.qml:147,
@@ -26,7 +34,9 @@
 //! no time limit; [`Arming::disarm_after`] gives one, and none is given
 //! unless a panel asks.
 
-use super::buttons::submit;
+use super::buttons::{outlined_warning, submit, warning};
+use super::focus::within;
+use super::rows::shown_while;
 use anti_webui::prelude::*;
 use anti_webui_md3e::components::{ButtonSize, ButtonStyle, styled_toggle_button};
 use std::cell::Cell;
@@ -42,6 +52,9 @@ pub struct Arming {
     disabled: Option<Rc<dyn Fn() -> bool>>,
     /// The window's box, for the button a form is for ([`Arming::filled`]).
     main: Option<NodeRef>,
+    /// The window's box, for a button in the error colours
+    /// ([`Arming::warning`]).
+    warning: Option<NodeRef>,
 }
 
 impl Arming {
@@ -53,7 +66,21 @@ impl Arming {
             lasts: None,
             disabled: None,
             main: None,
+            warning: None,
         }
+    }
+
+    /// For what cannot be taken back: md3e's outlined button with its
+    /// words in the scheme's error colour, `warnAmber`, at rest, and its
+    /// filled button in the error colours, `warnAmber` with `ground` on it,
+    /// while armed (the fork's `ButtonStyle::error`), where another arming
+    /// button is tonal and `red` while armed. They are two buttons, one
+    /// shown at a time: the keys go from the one at rest to the armed one
+    /// when they arm it, so a second Space acts. `keys` is the window's box
+    /// (`AppState::keys`).
+    pub fn warning(mut self, keys: NodeRef) -> Arming {
+        self.warning = Some(keys);
+        self
     }
 
     /// The button a form is for: filled at all times, armed or not, where
@@ -94,11 +121,13 @@ pub fn arming_button(
         lasts,
         disabled,
         main,
+        warning,
     } = style;
     let armed: Binding<bool> = armed.into();
     // The disarming that waits, if there is one: a click that acts or arms
     // again starts over.
     let waiting: Rc<Cell<Option<Timeout>>> = Rc::default();
+    let both = (idle.clone(), armed_words.clone());
     let words = move || {
         if armed.get() {
             armed_words.clone()
@@ -127,9 +156,50 @@ pub fn arming_button(
         let off = move || disabled.as_ref().is_some_and(|off| off());
         return submit(keys, words, off, move || flip.set(!flip.get_untracked()));
     }
+    if let Some(keys) = warning {
+        return in_error_colours(keys, both, armed, disabled, flip);
+    }
     let mut look = ButtonStyle::tonal().size(ButtonSize::ExtraSmall);
     if let Some(off) = disabled {
         look = look.disabled_when(move || off());
     }
     styled_toggle_button(words, flip, look)
+}
+
+/// The arming button in the error colours ([`Arming::warning`]): the
+/// outlined one says `idle` and arms, the filled one says `armed_words`
+/// and acts, and `armed` says which shows. `flip` arms or acts, as the
+/// toggle's binding does.
+fn in_error_colours(
+    keys: NodeRef,
+    (idle, armed_words): (String, String),
+    armed: Binding<bool>,
+    disabled: Option<Rc<dyn Fn() -> bool>>,
+    flip: Binding<bool>,
+) -> Div {
+    let off: Rc<dyn Fn() -> bool> = disabled.unwrap_or_else(|| Rc::new(|| false));
+    let (off_at_rest, off_ready) = (off.clone(), off);
+    let (at_rest, ready) = (node_ref(), node_ref());
+    div()
+        .flex_none()
+        .flex()
+        .flex_row()
+        .child(
+            outlined_warning(keys, idle, move || off_at_rest())
+                .node_ref(at_rest)
+                .dyn_style(shown_while(move || !armed.get()))
+                .on_click(move |_| {
+                    let keyed = within(at_rest);
+                    flip.set(true);
+                    if keyed {
+                        ready.focus();
+                    }
+                }),
+        )
+        .child(
+            warning(keys, armed_words, move || off_ready())
+                .node_ref(ready)
+                .dyn_style(shown_while(move || armed.get()))
+                .on_click(move |_| flip.set(false)),
+        )
 }

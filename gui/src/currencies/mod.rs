@@ -62,6 +62,7 @@ use crate::kit::focus::{
     to_the_window_if_lost,
 };
 use crate::kit::messages::{Said, Write, fault, faults, status_line, write_once};
+use crate::kit::rows::FLOATED_LABEL;
 use crate::model::reply::{self, Currency};
 use crate::overview::SCROLLBAR_ZONE;
 use crate::state::{AppState, Panel};
@@ -192,11 +193,6 @@ pub fn panel(state: AppState) -> Div {
 
 /// Between what the panel holds, as in every QML panel (:124).
 const PANEL_GAP: f32 = 8.0;
-/// How far above its field the label of the code stands once it has
-/// floated, half its line (anti-webui-md3e's components/text_field.rs,
-/// `-small_line / 2.0`): room the body keeps over the field, which it
-/// would clip as it scrolls.
-const FLOATED_LABEL: f32 = 8.0;
 
 /// The head: CURRENCIES, and Close, which goes back to the overview
 /// (:126-138).

@@ -37,6 +37,7 @@
 //! all the while, so a form's button that reads it stays off, and what the
 //! field holds before anything is typed in it is said at once.
 
+use crate::model::Scales;
 use crate::theme::{FIELD_W, MONO_FAMILY};
 use anti_webui::prelude::*;
 use anti_webui_md3e::components::{TextFieldStyle, outlined_text_field};
@@ -298,6 +299,95 @@ pub fn labelled(word: &str, currency: Option<&str>) -> String {
         Some(code) => format!("{word} ({code})"),
         None => word.to_owned(),
     }
+}
+
+/// What is said across two currencies before both amounts are in
+/// (modules/EntryForm.qml:517-519, modules/PaymentsPanel.qml:861). The
+/// payment form's QML went on ", or fetch a starting point", for its "use
+/// today's rate" button, which is not here (Sophie's pick, 7/12/2026):
+/// what arrived is typed.
+pub const ENTER_ARRIVED: &str = "enter what arrived";
+
+/// The currencies a payment leaves and reaches, FROM's and TO's while each
+/// is chosen, with the currencies' scales: what the payment form and the
+/// payments' editor read their amounts at (`entry`, `payments::editor`).
+#[derive(Clone, Copy)]
+pub struct Ends<'a> {
+    pub from: &'a Option<String>,
+    pub to: &'a Option<String>,
+    pub scales: &'a Scales,
+}
+
+impl Ends<'_> {
+    /// The places an amount leaving is read at, and one arriving: a
+    /// currency not chosen yet at 2, as the QML's `Money.digits("")` did
+    /// (services/Money.qml:44-47).
+    pub fn leaving_digits(&self) -> u32 {
+        self.digits(self.from)
+    }
+
+    pub fn arriving_digits(&self) -> u32 {
+        self.digits(self.to)
+    }
+
+    fn digits(&self, code: &Option<String>) -> u32 {
+        self.scales.digits(code.as_deref().unwrap_or_default())
+    }
+
+    /// Both are chosen and they differ: what arrives is asked for.
+    pub fn differ(&self) -> bool {
+        self.from.is_some() && self.to.is_some() && self.from != self.to
+    }
+
+    /// currency.list has said the scale of each that is chosen: an amount
+    /// is sent only at a scale said (`Scales::known`).
+    pub fn scaled(&self) -> bool {
+        [self.from, self.to]
+            .into_iter()
+            .flatten()
+            .all(|code| self.scales.known(code).is_some())
+    }
+
+    /// The rate `from` leaving and `to` arriving, in minor units, make
+    /// ([`implied_rate`]).
+    pub fn rate(&self, from: Minor, to: Minor) -> Option<String> {
+        let code = |code: &Option<String>| code.clone().unwrap_or_default();
+        implied_rate(
+            (from, self.leaving_digits(), &code(self.from)),
+            (to, self.arriving_digits(), &code(self.to)),
+        )
+    }
+}
+
+/// "1 GBP = 1.1712 EUR": how many of the second currency one of the first
+/// is, to four places, from what left and what arrived, each in its minor
+/// units with its scale and its code. Shown, and never stored
+/// (`impliedRate`, EntryForm.qml:263-273; `editRate`,
+/// PaymentsPanel.qml:246-253). None when nothing left.
+pub fn implied_rate(
+    (from, from_digits, from_code): (Minor, u32, &str),
+    (to, to_digits, to_code): (Minor, u32, &str),
+) -> Option<String> {
+    let whole = |minor: Minor, digits: u32| minor.unsigned_abs() as f64 / 10f64.powi(digits as i32);
+    let (from, to) = (whole(from, from_digits), whole(to, to_digits));
+    (from != 0.0).then(|| format!("1 {from_code} = {} {to_code}", four_places(to / from)))
+}
+
+/// `x`, at or above zero, to four places as JavaScript's `toFixed(4)`
+/// writes it (EntryForm.qml:272, PaymentsPanel.qml:252): the nearest, and
+/// of two as near the one above, where Rust's `{:.4}` takes the even one.
+/// The two differ only for a double exactly half way, which is an odd
+/// number of 32nds: 33/32, 1.03125, is 1.0313 there and would be 1.0312
+/// here.
+fn four_places(x: f64) -> String {
+    let in_32nds = x * 32.0;
+    if in_32nds.fract() == 0.0 && in_32nds % 2.0 == 1.0 {
+        // An odd number n of 32nds below 2^53, so exact: x·10⁴ is n·312.5,
+        // a half, and the whole number above it is 625·n / 2 rounded up.
+        let above = (in_32nds as u64 * 625).div_ceil(2);
+        return format!("{}.{:04}", above / 10_000, above % 10_000);
+    }
+    format!("{x:.4}")
 }
 
 #[cfg(test)]

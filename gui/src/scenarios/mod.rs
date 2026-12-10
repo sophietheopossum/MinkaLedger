@@ -80,6 +80,7 @@ use crate::frame::panel_box_headed;
 use crate::kit::arm::{Arming, arming_button};
 use crate::kit::buttons;
 use crate::kit::focus::{to_the_window_if_lost, within};
+use crate::kit::rows::its_own;
 use crate::kit::messages::{
     Said, Write, fault, faults, status_line, write_once, write_once_or,
 };
@@ -371,19 +372,6 @@ fn list(state: AppState, rows: Memo<Vec<Row>>) -> Div {
         }))
 }
 
-/// What sits in a row and takes its own clicks: a click on it does not
-/// reach the row, which a click chooses.
-fn its_own(view: Div) -> Div {
-    div()
-        .flex_none()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(CONTROLS_GAP)
-        .on_click(|click| click.stop_propagation())
-        .child(view)
-}
-
 /// A scenario's row (:191-302): its name, how many changes it makes, or in
 /// `warnAmber` that it makes none, its switch and its ×, and under them its
 /// changes. Outlined in `line`; the chosen one is filled `surfaceRaised`
@@ -456,7 +444,7 @@ fn scenario(state: AppState, row: Row) -> Div {
                 )
                 .child(count)
                 .child(div().flex_1())
-                .child(its_own(switch).child(delete_it)),
+                .child(its_own(switch).gap(CONTROLS_GAP).child(delete_it)),
         )
         .children(row.changes.into_iter().enumerate().map(|(at, change)| {
             let line = change_line(state, id, name.clone(), change);

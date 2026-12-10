@@ -13,7 +13,7 @@
 //! window shows one then, and a picked day is written the same way. What a
 //! form hands the core is the ISO date ([`for_core`]).
 
-use crate::model::dates::{date_of, dmy, typed};
+use crate::model::dates::{WIDEST, date_of, dmy, typed};
 use crate::theme::{FIELD_W, MONO_FAMILY};
 use crate::today::iso;
 use anti_webui::prelude::*;
@@ -33,6 +33,18 @@ pub const NOT_A_DATE: &str = "not a date";
 /// for 10/12/2026 and md3e's calendar button, wider than the QML's plain
 /// fields of typed text.
 pub const DATE_W: f32 = 160.0;
+
+/// How wide a list's column of dates is, of `size` in monospace: the
+/// widest date, "00/00/0000", to the whole pixel above. A date is set at
+/// its right, so a day or a month of one digit does not move the year
+/// (UPCOMING's, the payments register's).
+pub fn column_w(size: f32) -> f32 {
+    let style = Style::default()
+        .font_family(MONO_FAMILY)
+        .text_size(size)
+        .line_height(LineHeight::Normal);
+    svg::measure_text(WIDEST, &style).0.ceil()
+}
 
 /// Monday, as md3e counts the days of the week from Sunday.
 const MONDAY: u32 = 1;
