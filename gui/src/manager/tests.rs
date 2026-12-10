@@ -666,6 +666,46 @@ fn delete_arms_first_and_only_an_unused_account_can_be_deleted() {
 }
 
 #[test]
+fn delete_is_outlined_with_warn_amber_words_and_filled_warn_amber_once_armed() {
+    // As the payments' editor's Delete and "Empty the book" (Sophie's pick,
+    // 10/12/2026): `Arming::warning`.
+    let mut s = Shown::on(Panel::Accounts);
+    let m = s.m();
+    let rename = |o: &mut Open, name: &str| o.on_the_line_of(name, RENAME).x;
+    let at_rest = s.o.on_the_line_of("Holiday fund", DELETE);
+    assert_eq!(s.o.drawn_in(at_rest), token(WARN_AMBER));
+    for hex in [WARN_AMBER, RED, LINE] {
+        assert!(!filled_under(&mut s.o, at_rest, hex), "{hex:06x}");
+    }
+    let outlined = box_round(&mut s.o, at_rest, None);
+    // Pressed once: armed, "sure?" in `ground` on `warnAmber`, nothing sent.
+    s.o.click_beside("Holiday fund", DELETE);
+    assert_eq!(m.armed.get_untracked(), Some(4));
+    let armed = s.o.on_the_line_of("Holiday fund", SURE);
+    assert!(filled_under(&mut s.o, armed, WARN_AMBER));
+    assert!(!filled_under(&mut s.o, armed, RED));
+    assert_eq!(s.o.drawn_in(armed), token(GROUND));
+    assert!(s.writes().is_empty());
+    // Its column holds it outlined and filled: the row's buttons stay in
+    // line with the others', and the fill, narrower, is centred in the
+    // outlined one's place, as far in on either side but for the odd pixel.
+    assert_eq!(rename(&mut s.o, "Holiday fund"), rename(&mut s.o, "Current"));
+    let filled = box_round(&mut s.o, armed, Some(WARN_AMBER));
+    let (left, right) = (
+        filled.x - outlined.x,
+        outlined.x + outlined.width - (filled.x + filled.width),
+    );
+    assert!(left >= 0 && right >= 0 && (left - right).abs() <= 1, "{outlined:?} {filled:?}");
+    // An account in use: off, and never filled.
+    let in_use = s.o.on_the_line_of("Current", DELETE);
+    assert!(!filled_under(&mut s.o, in_use, WARN_AMBER));
+    // Pressed again: deleted.
+    s.o.click_beside("Holiday fund", SURE);
+    assert_eq!(s.writes(), [("account.delete".to_owned(), json!({ "id": 4 }))]);
+    assert_eq!(m.armed.get_untracked(), None);
+}
+
+#[test]
 fn hide_and_show_act_at_once() {
     let mut s = Shown::on(Panel::Accounts);
     s.o.click_beside("Current", HIDE);
@@ -735,6 +775,27 @@ fn struck(scene: &Scene, rect: RectI) -> bool {
             && q.rect.y > rect.y
             && q.rect.y + q.rect.height < rect.y + rect.height
     })
+}
+
+/// The smallest box drawn round `rect` in a frame at rest: filled `hex`,
+/// or with no fill given, with a line round it.
+fn box_round(o: &mut Open, rect: RectI, filled: Option<u32>) -> RectI {
+    let scene = o.settled();
+    quads(&scene)
+        .into_iter()
+        .filter(|q| match filled {
+            Some(hex) => q.background == token(hex),
+            None => q.border_widths != [0; 4],
+        })
+        .filter(|q| {
+            q.rect.x <= rect.x
+                && q.rect.y <= rect.y
+                && q.rect.x + q.rect.width >= rect.x + rect.width
+                && q.rect.y + q.rect.height >= rect.y + rect.height
+        })
+        .map(|q| q.rect)
+        .min_by_key(|r| r.width * r.height)
+        .unwrap_or_else(|| panic!("no box round {rect:?}"))
 }
 
 /// Whether a box filled `hex` lies under the text at `rect`, as a filled

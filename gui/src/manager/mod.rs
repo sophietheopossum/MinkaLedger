@@ -12,10 +12,11 @@
 //! "rename" and "opening" open an editor under the row, one at a time in
 //! one row at a time (:41-44, :102-116), "opening" for an asset or a
 //! liability only (:280-285); "hide" or "show" acts at once (:296-302); and
-//! "delete" is the kit's button pressed twice, "sure?" once armed, on only
-//! while nothing refers to the account, which the row's uses then say
-//! (:303-317). The accounts are the window's `account.list`, which is asked
-//! again after every write (`AppState::refresh`, shell.qml:149).
+//! "delete" is the kit's button pressed twice, "sure?" once armed, in the
+//! error colours, on only while nothing refers to the account, which the
+//! row's uses then say (:303-317). The accounts are the window's
+//! `account.list`, which is asked again after every write
+//! (`AppState::refresh`, shell.qml:149).
 //!
 //! What differs from the QML, each Sophie's pick or a default told to her
 //! (8/12/2026):
@@ -32,6 +33,11 @@
 //!   `red` with `ground` on them while their editor is open, where the
 //!   QML's was its primary button then (:271, :287); the row's buttons sit
 //!   in columns of one width, so that they line up from row to row;
+//! - "delete" is in the error colours, `warnAmber`, as the payments'
+//!   editor's Delete and "Empty the book" are: md3e's outlined button with
+//!   its words in `warnAmber`, and its filled button, `warnAmber` with
+//!   `ground` on it, once armed (`Arming::warning`; Sophie's pick,
+//!   10/12/2026), where the QML's "sure?" was its primary button (:309-310);
 //! - Enter saves the name, and the opening balance from either of its
 //!   fields (the QML's opening had no Enter); Escape drops the editor;
 //!   "rename" gives the name the keys, all of it chosen, and "opening" its
@@ -120,6 +126,9 @@ const USES_W: f32 = 200.0;
 /// What md3e keeps either side of the label of its smallest compact
 /// button (anti-webui-md3e's components/button.rs:115-118).
 const BUTTON_SIDE: f32 = 12.0;
+/// The line round md3e's outlined button, "delete" before it is armed,
+/// which it adds either side (anti-webui-md3e's components/button.rs:120).
+const OUTLINE: f32 = 1.0;
 /// An editor under its row: 6 in from the row's left (:329), and 3 under
 /// it (:332), 2 over it.
 const EDITOR_SIDE: f32 = 6.0;
@@ -279,9 +288,9 @@ fn refusal_goes_when_typed(state: AppState) {
 }
 
 /// The widths of a row's buttons' columns: each as wide as md3e draws the
-/// button with the longer of its words, so that the buttons line up from
-/// row to row whatever they say, and a row with no "opening" keeps its
-/// place.
+/// button with the longer of its words, "delete" with its outline, so that
+/// the buttons line up from row to row whatever they say, one armed
+/// included, and a row with no "opening" keeps its place.
 #[derive(Clone, Copy)]
 struct Slots {
     rename: f32,
@@ -304,7 +313,7 @@ impl Slots {
             rename: width(&[RENAME]),
             opening: width(&[OPENING]),
             hide: width(&[HIDE, SHOW]),
-            delete: width(&[DELETE, SURE]),
+            delete: width(&[DELETE, SURE]) + 2.0 * OUTLINE,
         }
     }
 }
@@ -463,7 +472,9 @@ fn row_buttons(
     )
     .on_click(move |_| hide_or_show(state, this));
     let delete = arming_button(
-        Arming::new(DELETE, SURE).disabled_when(move || busy() || !removable()),
+        Arming::new(DELETE, SURE)
+            .warning(state.keys)
+            .disabled_when(move || busy() || !removable()),
         Binding::new(
             move || m.armed.get() == Some(id),
             move |arm: bool| m.armed.set(arm.then_some(id)),
@@ -479,7 +490,9 @@ fn row_buttons(
         .child(slot(slots.rename, Some(rename)))
         .child(slot(slots.opening, opening))
         .child(slot(slots.hide, Some(hide)))
-        .child(slot(slots.delete, Some(delete)))
+        // Armed, the filled "sure?" has no outline: centred, it stands in
+        // from the outlined one's edges by as much on either side.
+        .child(slot(slots.delete, Some(delete)).justify_center())
 }
 
 /// Under the row of `id`, the editor open there, if one is. As it is
