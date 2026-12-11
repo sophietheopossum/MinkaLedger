@@ -5,7 +5,9 @@
 //! `analysis.brief`, which the brief asks for (`brief`), to
 //! `series.review`, which the rules panel asks for (`rules`), and to
 //! `txn.browse`, `txn.context`, `txn.update` and `link.chain`, which the
-//! payments register asks and sends (`payments`), as types.
+//! payments register asks and sends (`payments`), as types; and what the
+//! core says of a file it wrote, for the backups (`backup`) and the
+//! brief's Save.
 //!
 //! A reply is read strictly. A field the core always writes has to be
 //! there, with its type. A field the core writes as null may be null or
@@ -61,6 +63,11 @@ pub const GET: &str = "txn.get";
 /// What the register's thread asks for: every payment linked to one,
 /// however far (modules/PaymentsPanel.qml:449).
 pub const CHAIN: &str = "link.chain";
+/// What the back up tab sends (`backup`): the backup, the JSON archive and
+/// the CSV (modules/ExportPanel.qml:222, :293).
+pub const SNAPSHOT: &str = "export.snapshot";
+pub const BUNDLE: &str = "export.bundle";
+pub const EXPORT_CSV: &str = "export.csv";
 
 /// A reply that could not be read: the method that was answered, and what
 /// in its answer is wrong, as a path into it (`occurrences[3].value_on`).
@@ -1891,6 +1898,26 @@ pub fn context(reply: &Value) -> Result<TxnContext, Unreadable> {
             })
         })?,
     })
+}
+
+/// Reads what the core answers once it has written a file: where it went,
+/// as it wrote it (`written`). `export.snapshot` answers so, and
+/// `analysis.brief` given a path (modules/ExportPanel.qml:230,
+/// modules/AnalysisPanel.qml:99).
+pub fn written(method: &'static str, reply: &Value) -> Result<String, Unreadable> {
+    Fields::of(method, String::new(), reply)?.text("written")
+}
+
+/// Reads what `export.bundle` and `export.csv` answer given a path: where
+/// the copy went, and how many ledger lines (`lines`) or rows (`rows`) are
+/// in it, `count` (modules/ExportPanel.qml:301-306).
+pub fn copied(
+    method: &'static str,
+    count: &str,
+    reply: &Value,
+) -> Result<(String, i64), Unreadable> {
+    let answer = Fields::of(method, String::new(), reply)?;
+    Ok((answer.text("written")?, answer.int(count)?))
 }
 
 /// A reply that is a list, as five of the six are.

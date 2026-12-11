@@ -26,8 +26,8 @@
 //! emptying the book, which its foot opens, `emptying`'s. The currencies,
 //! which the new account form's "+ currency…" opens, are `currencies`'s,
 //! and the brief, on "brief", is `brief`'s. The payments register, on
-//! "payments", is `payments`'s. Every other panel has nothing in it yet
-//! but its title.
+//! "payments", is `payments`'s, and the backups, on "back up",
+//! `backup`'s. Every other panel has nothing in it yet but its title.
 //!
 //! The window gives the panels the desktop's file chooser, through its
 //! portal (`kit::choose::portal`), and the session's folders
@@ -47,6 +47,7 @@
 //! Sizes are logical pixels. One that is the QML's has its line in
 //! `shell.qml`.
 
+use crate::backup;
 use crate::brief;
 use crate::core::{Core, State, Status};
 use crate::currencies;
@@ -500,8 +501,8 @@ fn boxed(title: &'static str) -> Div {
 /// (`rules`), the form for a new recurring payment (`series`),
 /// the scenarios (`scenarios`), the account manager (`manager`), emptying
 /// the book (`emptying`), the currencies (`currencies`), the brief
-/// (`brief`), the payments register (`payments`), or a box with the
-/// panel's title, which is all there is of it yet.
+/// (`brief`), the payments register (`payments`), the backups (`backup`),
+/// or a box with the panel's title, which is all there is of it yet.
 fn panel(state: AppState, panel: Panel) -> Div {
     let built = match panel {
         Panel::Overview => overview::overview(state),
@@ -514,6 +515,7 @@ fn panel(state: AppState, panel: Panel) -> Div {
         Panel::Currencies => currencies::panel(state),
         Panel::Brief => brief::panel(state),
         Panel::Payments => payments::panel(state),
+        Panel::Export => backup::panel(state),
         _ => boxed(panel.title()),
     };
     built.dyn_style(move |s| {

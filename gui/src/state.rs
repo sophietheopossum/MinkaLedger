@@ -4,9 +4,10 @@
 //! scenarios are on, what is typed in the payment form, in the new account
 //! form and in the form for a new recurring payment, what the scenarios
 //! panel, the account manager, the panel that empties the book, the
-//! currencies panel, the brief, the rules panel and the payments register
-//! hold, the occurrence open in its editor, the rule that editor asked
-//! the rules panel to open, and the file chooser while it shows.
+//! currencies panel, the brief, the rules panel, the payments register
+//! and the backups hold, the occurrence open in its editor, the rule that
+//! editor asked the rules panel to open, and the file chooser while it
+//! shows.
 //!
 //! The QML keeps which panel shows in eleven booleans (shell.qml:34-38,
 //! :98-108), switched on and off by hand in each button's handler
@@ -14,6 +15,7 @@
 //! at a time, and the rule for what a panel goes back to when it closes is
 //! written once ([`Panel::closes_to`]).
 
+use crate::backup::Backup;
 use crate::brief::Briefing;
 use crate::core::{Core, Reply, Status};
 use crate::currencies::Currencies;
@@ -446,6 +448,10 @@ pub struct AppState {
     /// The rule "Edit rule…" asked the rules panel to open, which that
     /// panel takes while it stands ([`AppState::take_rule_to_open`]).
     pub asked_rule: Signal<Option<RuleAsked>>,
+    /// What the backups panel holds (`backup`): where each file goes, what
+    /// is in flight and what the last of each came to, which last while
+    /// another panel shows.
+    pub backup: Backup,
     /// The desktop's file chooser, one at a time, and which button's
     /// shows (`kit::choose`): none is attached until the window gives the
     /// portal's, or a test its stand-in.
@@ -489,6 +495,7 @@ impl AppState {
             payments: Payments::new(core),
             editing: Editing::new(),
             asked_rule: signal(None),
+            backup: Backup::new(),
             chooser: Chooser::new(),
             places: signal(Places::default()),
             book: signal(book),
