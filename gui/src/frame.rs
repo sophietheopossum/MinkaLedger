@@ -27,8 +27,8 @@
 //! which the new account form's "+ currency…" opens, are `currencies`'s,
 //! and the brief, on "brief", is `brief`'s. The payments register, on
 //! "payments", is `payments`'s, the backups, on "back up", `backup`'s,
-//! and importing a statement, on "import", `import`'s. The graph has
-//! nothing in it yet but its title.
+//! and importing a statement, on "import", `import`'s. The graph, on
+//! "graph", is `graph`'s.
 //!
 //! The window gives the panels the desktop's file chooser, through its
 //! portal (`kit::choose::portal`), and the session's folders
@@ -42,8 +42,8 @@
 //! the window's box takes it from whatever has the focus, and can itself be
 //! focused, so a click on what takes no focus of its own leaves the keys
 //! with the window and not with nothing (`overview::escape`,
-//! `rules::escape`). A menu takes the focus while it is open and gives it
-//! to the window's box as it goes (`AppState::keys`).
+//! `rules::escape`, `graph::escape`). A menu takes the focus while it is
+//! open and gives it to the window's box as it goes (`AppState::keys`).
 //!
 //! Sizes are logical pixels. One that is the QML's has its line in
 //! `shell.qml`.
@@ -54,6 +54,7 @@ use crate::core::{Core, State, Status};
 use crate::currencies;
 use crate::emptying;
 use crate::entry;
+use crate::graph;
 use crate::import;
 use crate::kit::choose;
 use crate::manager;
@@ -172,6 +173,7 @@ pub fn root(state: AppState) -> Div {
     let frame = window_box(state).gap(GAP).on_key_down(move |key| {
         overview::escape(state, key);
         rules::escape(state, key);
+        graph::escape(state, key);
     });
     if state.book().is_none() {
         return frame.child(header(state)).child(refusal());
@@ -504,8 +506,7 @@ fn boxed(title: &'static str) -> Div {
 /// the scenarios (`scenarios`), the account manager (`manager`), emptying
 /// the book (`emptying`), the currencies (`currencies`), the brief
 /// (`brief`), the payments register (`payments`), the backups (`backup`),
-/// the import tab (`import`), or a box with the panel's title, which is
-/// all there is of it yet.
+/// the import tab (`import`) or the graph (`graph`).
 fn panel(state: AppState, panel: Panel) -> Div {
     let built = match panel {
         Panel::Overview => overview::overview(state),
@@ -520,7 +521,7 @@ fn panel(state: AppState, panel: Panel) -> Div {
         Panel::Payments => payments::panel(state),
         Panel::Export => backup::panel(state),
         Panel::Import => import::panel(state),
-        _ => boxed(panel.title()),
+        Panel::Graph => graph::panel(state),
     };
     built.dyn_style(move |s| {
         if page(state.panel.get()) == panel {
@@ -1186,12 +1187,13 @@ pub(crate) mod tests {
         // No error, so its line takes no room: the tabs start a gap under
         // the book's line, and a panel a gap under them.
         o.state.open(Panel::Graph);
-        let title = o.text("GRAPH");
         let book_end = label.y + label.height;
-        assert_eq!(
-            title.y,
-            book_end + GAP as i32 + TABS_H + GAP as i32 + 1 + PANEL_MARGIN as i32
-        );
+        let panel_top = quads(&o.settled())
+            .into_iter()
+            .filter(|q| q.background == token(SURFACE) && q.rect.width > 500)
+            .map(|q| q.rect.y)
+            .min();
+        assert_eq!(panel_top, Some(book_end + GAP as i32 + TABS_H + GAP as i32));
         // In the tokens: the name `text`, the state `textFaint`, the path
         // `textMuted`.
         assert_eq!(o.drawn_in(name), token(TEXT));

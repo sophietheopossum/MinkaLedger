@@ -48,10 +48,14 @@
 //! write to or to read is chosen in the desktop's own file chooser
 //! (`kit::choose`), or a statement dropped on the import tab, and the core
 //! writes it or reads it: the window reads and writes no file of hers.
-//! The graph tab is only its title yet. Everything shown is as
-//! of today, and moves when the date does (`today.rs`), and every date
-//! shows as 7/12/2026 (`model::dates`). The colours are Proustite's and
-//! the controls md3e's compact ones (`theme.rs`).
+//! The "graph" tab draws the payments of the last year as a graph of
+//! visits to accounts, pulled into shape by a spring simulation, where a
+//! visit dropped on another links the two payments that make them one
+//! stop, and a link holding a visit together is taken away (`graph/`).
+//! Everything shown is as of today, and moves when the date does
+//! (`today.rs`), and every date shows as 7/12/2026 (`model::dates`). The
+//! colours are Proustite's and the controls md3e's compact ones
+//! (`theme.rs`).
 //!
 //! The inputs the forms are made of are in `kit/`: the money field, the
 //! date field, the account and description pickers, the button pressed

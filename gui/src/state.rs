@@ -465,6 +465,10 @@ pub struct AppState {
     /// core read of it, the mapping, the batch under review and its ticks
     /// on their way, which last while another panel shows.
     pub import: Import,
+    /// What the graph tab holds (`graph`): the core's answer drawn, the
+    /// visits split, where each is, the pan and zoom, what is chosen and
+    /// what its line says, which last while another panel shows.
+    pub graph: crate::graph::Tab,
     /// The book that is open, or none: the header shows it, and with none
     /// the window is the page that says no book was named.
     book: Signal<Option<BookPath>>,
@@ -504,6 +508,7 @@ impl AppState {
             chooser: Chooser::new(),
             places: signal(Places::default()),
             import: Import::new(),
+            graph: crate::graph::Tab::new(core),
             book: signal(book),
             calls: signal(Core::none(core)),
         }

@@ -18,11 +18,21 @@
 //! What is drawn, and why, is worked out in [`model`]; where the nodes
 //! are, in [`layout`]; where the arrows run and what the pointer is over,
 //! in [`shape`]; and everything the tab holds of the picture, with what the
-//! pointer does to it, in [`picture`].
+//! pointer does to it, in [`picture`]. The canvas draws it in [`paint`],
+//! the tab around it is `tab`'s, and the box of what is chosen `side`'s.
 
 pub mod layout;
 pub mod model;
+pub mod paint;
 pub mod picture;
 pub mod shape;
+mod side;
+mod tab;
+#[cfg(test)]
+mod bench;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tab_tests;
+
+pub use tab::{Tab, escape, panel};

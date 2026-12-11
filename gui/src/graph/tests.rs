@@ -1217,6 +1217,25 @@ fn a_visit_held_over_another_holds_it_still_under_the_pointer_until_the_pointer_
     );
     assert_eq!(picture.on_screen(leaves), onto);
     assert_eq!(picture.target(), Some((leaves, true)));
+    // The held visit is drawn over the target's own rim there, so the
+    // ring is drawn again, last, just outside the two.
+    match super::paint::sketch(&picture, 0.0, false).marks.last() {
+        Some(&super::paint::Mark::Disc {
+            x,
+            y,
+            r,
+            stroke,
+            fill: (_, alpha),
+            ..
+        }) => {
+            assert!((x - onto.0).abs() < 1e-9 && (y - onto.1).abs() < 1e-9, "{x} {y}");
+            let at = &picture.sim().at;
+            let inside = at.r[leaves].max(at.r[arrived]) * picture.view().zoom;
+            assert!(r > inside + 2.0, "a ring of {r} round {inside}");
+            assert_eq!((stroke, alpha), (crate::theme::OK_GREEN, 0.0));
+        }
+        other => panic!("the last mark is not the ring: {other:?}"),
+    }
     assert_eq!(
         picture.released(onto.0, onto.1),
         Dropped::Link(Pair {
