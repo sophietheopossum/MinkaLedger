@@ -205,7 +205,11 @@ that variable is unset), never from the book --db, MINKA_LEDGER_DB or
                     months of payments, on the brief, two accounts moved
                     against their usual month;
                     brief-reading: the same book's brief while it is
-                    asked for, as that is set by hand. The brief of the
+                    asked for, as that is set by hand;
+                    brief-choosing: brief-usual with the file chooser
+                    for Save… showing, as that is set by hand;
+                    brief-written: brief-usual once the brief was saved
+                    to a file, as that is set by hand. The brief of the
                     same book is seeded with --panel brief;
                     rules: the window over the same book with more
                     recurring payments, a card's interest and its
@@ -274,7 +278,42 @@ that variable is unset), never from the book --db, MINKA_LEDGER_DB or
                     a payment nothing is linked to open;
                     payments-checked: the same with the editor closed
                     on showing the tab again, its payment deleted from
-                    another tab and its id given to another
+                    another tab and its id given to another;
+                    backup-done: the window over the seeded book on the
+                    backups, once a backup was written, as that is set
+                    by hand: no picture writes a file. The backups as
+                    they open are seeded with --panel back-up;
+                    backup-there: the same once a backup to a chosen
+                    file was refused, for the file is there;
+                    backup-choosing: the same with the file chooser for
+                    Back up as… showing;
+                    backup-copies: the same with from and to set and
+                    both toggles on;
+                    backup-csv: the same once a CSV was written;
+                    backup-no-chooser: the same once no file chooser
+                    could be shown;
+                    import-choosing: the window over the seeded book on
+                    the import tab, with the file chooser for Choose
+                    file… showing. The tab as it opens is seeded with
+                    --panel import;
+                    import-unmatched: the same with a statement no
+                    profile fits, its columns and its account chosen;
+                    import-matched: the same with a profile, two import
+                    rules and October's statement committed, and
+                    November's statement, which the profile fits;
+                    import-which: the same with a second profile that
+                    fits it, into Savings, and neither picked;
+                    import-which-picked: the same with Savings' picked;
+                    import-staged: import-matched with it read and a row
+                    unticked;
+                    import-pending: the same with two ticks on their way;
+                    import-committed: the same once it is committed;
+                    import-armed: the same with Revert pressed once;
+                    import-refused: import-staged committed behind the
+                    window's back and Commit pressed, which the core
+                    refuses;
+                    import-one-file: import-matched with two files
+                    dropped on the tab
   <file.png>        where the picture goes. Its name has to end in .png. A
                     PNG file of that name is replaced; any other file of
                     that name is left as it is, and no picture is written
@@ -288,13 +327,14 @@ that variable is unset), never from the book --db, MINKA_LEDGER_DB or
                     for a new recurring payment, nor the scenario views,
                     which show the scenarios, nor the accounts and
                     emptying views, which show the account manager and
-                    emptying the book, nor the currencies, brief, rules
-                    and payments views, which show those. The names:
+                    emptying the book, nor the currencies, brief, rules,
+                    payments, backup and import views, which show those.
+                    The names:
                     @PANELS@
   --book <file>     for empty, seeded, the kit's, the payment, the account,
                     the occurrence, the series, the scenario, the accounts,
-                    the emptying, the currencies, the brief, the rules and
-                    the payments views: make
+                    the emptying, the currencies, the brief, the rules,
+                    the payments, the backup and the import views: make
                     the picture's book here and keep it, to open the window
                     on afterwards with --db. The file has to be inside
                     $XDG_CACHE_HOME/minka-ledger, once the links in its
@@ -558,6 +598,10 @@ pub fn parse(args: &[OsString]) -> Result<Request, String> {
         Some(("the window as it opens", "the currencies"))
     } else if view.briefed().is_some() {
         Some(("the window as it opens", "the brief"))
+    } else if view.backed().is_some() {
+        Some(("the window as it opens", "the backups"))
+    } else if view.imported().is_some() {
+        Some(("the window as it opens", "the import tab"))
     } else {
         None
     };
@@ -1097,6 +1141,10 @@ mod tests {
             (&["--shot", "rules-ending", "a.png", "--copy", "Current"][..], "the rules"),
             (&["--shot", "payments", "a.png", "--panel", "payments"][..], "the payments"),
             (&["--shot", "payments-kept", "a.png", "--select", "Current"][..], "the payments"),
+            (&["--shot", "backup-done", "a.png", "--panel", "back-up"][..], "the backups"),
+            (&["--shot", "backup-csv", "a.png", "--pointer", "1,1"][..], "the backups"),
+            (&["--shot", "import-staged", "a.png", "--panel", "import"][..], "the import tab"),
+            (&["--shot", "import-one-file", "a.png", "--select", "Current"][..], "the import tab"),
         ] {
             let why = parsed(list).unwrap_err();
             assert!(why.ends_with(&format!("is of {drawn}")), "{list:?}: {why}");

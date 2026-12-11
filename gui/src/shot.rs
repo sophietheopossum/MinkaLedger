@@ -143,9 +143,49 @@
 //! months of shopping, two of cafés, a monthly salary and no card payment
 //! to come ([`more_months`]), so that two accounts moved against their
 //! usual month and no balance goes below zero; `brief-reading` while the
-//! brief is asked for, set by hand, for a picture's book answers at once.
+//! brief is asked for, set by hand, for a picture's book answers at once;
+//! `brief-choosing` with the chooser for "Save…" showing and
+//! `brief-written` once the brief was written to a file, both set by hand,
+//! for a picture never reaches a chooser and writes no file.
 //! The brief of the small book is `seeded --panel brief`, and of a new one
 //! `empty --panel brief`.
+//!
+//! The `backup-` views are the window on the backups, the "back up" tab,
+//! over the same small book, with her home at /home/someone and its
+//! Documents as the folder ([`PICTURE_PLACES`]), and what the panel says
+//! set by hand through the panel's own handlers, from answers made up for
+//! it, for a picture writes no file and never reaches a chooser
+//! ([`Backed`], [`backup_pixels`]): `backup-done` once a backup was
+//! written; `backup-there` once a backup to a file she chose was refused
+//! for it is there; `backup-choosing` with the chooser for "Back up as…"
+//! showing; `backup-copies` with from and to set and both toggles on;
+//! `backup-csv` once a CSV was written, as many rows in it as the book
+//! makes; `backup-no-chooser` once no chooser could be shown. The panel as
+//! it opens is `seeded --panel back-up`.
+//!
+//! The `import-` views are the window on the import tab, over the same
+//! small book, with her home at /home/someone, the statements in its
+//! Downloads as the window has them, and what is done set through the
+//! panel's own handlers, as clicks would ([`Imported`], [`import_pixels`]).
+//! The picture writes the statements it reads into a folder of its own
+//! beside its book, which the picture's core reads them from and which
+//! goes once it is drawn; nothing reaches a chooser. `import-choosing`
+//! with the chooser for "Choose file…" showing; `import-unmatched` with a
+//! Starling statement no profile fits, its columns and the account
+//! chosen; and over the book with a profile for Monzo's statements, two
+//! import rules and October's statement committed behind the window's
+//! back ([`more_imports`]): `import-matched` with November's statement,
+//! which the profile fits; `import-which` the same over the book with a
+//! second profile that reads the same columns into Savings
+//! ([`second_profile`]), so that both fit and one is to be picked, and
+//! `import-which-picked` with Savings' picked; `import-staged` with it
+//! read, the café's row unticked; `import-pending` the same with two ticks
+//! on their way, set by hand, for a picture's book answers at once;
+//! `import-committed` once it is committed; `import-armed` the same with
+//! Revert pressed once; `import-refused` with the batch committed behind
+//! the window's back and Commit pressed, which the core refuses;
+//! `import-one-file` with November's statement and two files dropped on
+//! the tab. The tab as it opens is `seeded --panel import`.
 //!
 //! The `rules` views are the window on the rules, the "recurring" tab,
 //! over the same small book with more recurring payments, a card's
@@ -202,10 +242,14 @@
 //! account's copy menu, then put the pointer somewhere, over the chart for
 //! its crosshair and readout.
 
+use crate::backup::{self, model::Naming, model::Readable};
+use crate::brief;
 use crate::core::{Core, Failed as CoreFailed, answered_by};
 use crate::emptying::model::{Counts, Emptied, FIELD_LABEL};
 use crate::frame;
+use crate::import::{self, model::Field};
 use crate::kit::focus::give_the_keys;
+use crate::kit::choose::{Asker, NO_PORTAL, Places};
 use crate::kit::gallery::{Refs, gallery};
 use crate::kit::pickers::PAUSE;
 use crate::manager::{self, model::Editor};
@@ -296,6 +340,12 @@ pub enum View {
     /// The window over the book [`seed`] makes, with more payments, on the
     /// payments register, as [`Register`] says.
     Payments(Register),
+    /// The window over the book [`seed`] makes, on the backups, as
+    /// [`Backed`] says.
+    Backup(Backed),
+    /// The window over the book [`seed`] makes, on the import tab, as
+    /// [`Imported`] says.
+    Import(Imported),
 }
 
 /// What the rules show in a picture of them ([`rules_pixels`]), over the
@@ -431,6 +481,75 @@ pub enum Briefed {
     Usual,
     /// Over the seeded book while the brief is asked for, set by hand.
     Reading,
+    /// Over the seeded book with [`more_months`], the chooser for "Save…"
+    /// showing, set by hand.
+    Choosing,
+    /// The same, once the brief was written to a file, set by hand.
+    Written,
+}
+
+/// What the backups show in a picture of them ([`backup_pixels`]), over
+/// the seeded book, set by hand through the panel's own handlers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Backed {
+    /// Once a backup was written to its own name.
+    Done,
+    /// Once a backup to a file she chose was refused, for it is there.
+    There,
+    /// With the chooser for "Back up as…" showing.
+    Choosing,
+    /// With from and to set and both toggles on.
+    Copies,
+    /// Once a CSV was written into the folder.
+    Csv,
+    /// Once no chooser could be shown.
+    NoChooser,
+}
+
+/// What the import tab shows in a picture of it ([`import_pixels`]), over
+/// the seeded book, with what [`more_imports`] adds where it says so.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Imported {
+    /// With the chooser for "Choose file…" showing, set by hand.
+    Choosing,
+    /// A Starling statement no profile fits, its date, amount and
+    /// description columns chosen, and Current.
+    Unmatched,
+    /// With what [`more_imports`] adds: Monzo's November statement, which
+    /// the profile fits.
+    Matched,
+    /// The same, with what [`second_profile`] adds too: both profiles fit,
+    /// and neither is picked.
+    Which,
+    /// The same, with the second picked, as a click on its chip picks it.
+    WhichPicked,
+    /// The same, read, and the café's row unticked.
+    Staged,
+    /// The same, with Netflix's tick taken off on its way and Pret's
+    /// queued behind it, set by hand.
+    Pending,
+    /// The same as `Staged`, committed.
+    Committed,
+    /// The same, with Revert pressed once.
+    Armed,
+    /// The same as `Staged`, committed behind the window's back, with
+    /// Commit pressed, which the core refuses.
+    Refused,
+    /// The same as `Matched`, with two files dropped on the tab.
+    OneFile,
+}
+
+/// Where a picture's backups go: a home that is no one's, and its
+/// Documents.
+pub const PICTURE_HOME: &str = "/home/someone";
+pub const PICTURE_DOCUMENTS: &str = "/home/someone/Documents";
+
+/// Them as the window takes them (`AppState::places`).
+pub fn picture_places() -> Places {
+    Places {
+        home: PICTURE_HOME.into(),
+        documents: PICTURE_DOCUMENTS.into(),
+    }
 }
 
 /// What the account manager shows in a picture of it ([`admin_pixels`]),
@@ -589,7 +708,7 @@ pub enum Form {
 
 impl View {
     /// Every view, with the name `--shot` takes for it.
-    pub const ALL: [(&'static str, View); 101] = [
+    pub const ALL: [(&'static str, View); 120] = [
         ("refusal", View::Refusal),
         ("empty", View::Empty),
         ("seeded", View::Seeded),
@@ -667,6 +786,8 @@ impl View {
         ("currencies-refused", View::Codes(Codes::Refused)),
         ("brief-usual", View::Briefed(Briefed::Usual)),
         ("brief-reading", View::Briefed(Briefed::Reading)),
+        ("brief-choosing", View::Briefed(Briefed::Choosing)),
+        ("brief-written", View::Briefed(Briefed::Written)),
         ("rules", View::Rules(Listed::All)),
         ("rules-ended", View::Rules(Listed::Ended)),
         ("rules-search", View::Rules(Listed::Search("groceries"))),
@@ -703,6 +824,23 @@ impl View {
         ("payments-thread-armed", View::Payments(Register::ThreadArmed)),
         ("payments-thread-alone", View::Payments(Register::ThreadAlone)),
         ("payments-checked", View::Payments(Register::Checked)),
+        ("backup-done", View::Backup(Backed::Done)),
+        ("backup-there", View::Backup(Backed::There)),
+        ("backup-choosing", View::Backup(Backed::Choosing)),
+        ("backup-copies", View::Backup(Backed::Copies)),
+        ("backup-csv", View::Backup(Backed::Csv)),
+        ("backup-no-chooser", View::Backup(Backed::NoChooser)),
+        ("import-choosing", View::Import(Imported::Choosing)),
+        ("import-unmatched", View::Import(Imported::Unmatched)),
+        ("import-matched", View::Import(Imported::Matched)),
+        ("import-which", View::Import(Imported::Which)),
+        ("import-which-picked", View::Import(Imported::WhichPicked)),
+        ("import-staged", View::Import(Imported::Staged)),
+        ("import-pending", View::Import(Imported::Pending)),
+        ("import-committed", View::Import(Imported::Committed)),
+        ("import-armed", View::Import(Imported::Armed)),
+        ("import-refused", View::Import(Imported::Refused)),
+        ("import-one-file", View::Import(Imported::OneFile)),
     ];
 
     pub fn named(name: &str) -> Option<View> {
@@ -737,6 +875,24 @@ impl View {
             || self.briefed().is_some()
             || self.listed().is_some()
             || self.register().is_some()
+            || self.backed().is_some()
+            || self.imported().is_some()
+    }
+
+    /// What the import tab shows, for a picture of it.
+    pub fn imported(self) -> Option<Imported> {
+        match self {
+            View::Import(shown) => Some(shown),
+            _ => None,
+        }
+    }
+
+    /// What the backups show, for a picture of them.
+    pub fn backed(self) -> Option<Backed> {
+        match self {
+            View::Backup(shown) => Some(shown),
+            _ => None,
+        }
     }
 
     /// What the rules show, for a picture of them.
@@ -846,6 +1002,8 @@ impl View {
             || self.briefed().is_some()
             || self.listed().is_some()
             || self.register().is_some()
+            || self.backed().is_some()
+            || self.imported().is_some()
     }
 }
 
@@ -1889,18 +2047,28 @@ pub(crate) fn trailing_icon(label: RectI, scale: f64) -> PointF {
 }
 
 /// The pixels of a picture of the brief, at rest, as [`pixels`] draws the
-/// window's: for `Usual`, over the seeded book with [`more_months`]; for
-/// `Reading`, over the seeded book, with the brief it was given let go and
-/// "reading the book…" said, set by hand once it is laid out.
+/// window's: for `Usual`, `Choosing` and `Written`, over the seeded book
+/// with [`more_months`], the chooser showing or the brief written as set
+/// by hand; for `Reading`, over the seeded book, with the brief it was
+/// given let go and "reading the book…" said, set by hand once it is laid
+/// out.
 fn brief_pixels(
     drawn: Drawn,
     shown: Briefed,
     today: NaiveDate,
     scale: f64,
 ) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
-    let set_up = move |state| {
-        if shown == Briefed::Usual {
+    let set_up = move |state: AppState| {
+        if shown != Briefed::Reading {
             more_months(state)?;
+        }
+        match shown {
+            Briefed::Choosing => state.chooser.shows.set(Some(Asker::Brief)),
+            Briefed::Written => {
+                let path = format!("{PICTURE_DOCUMENTS}/{}", brief::model::save_name(today));
+                brief::saved(state, Ok(json!({ "written": path })));
+            }
+            Briefed::Usual | Briefed::Reading => {}
         }
         Ok(state)
     };
@@ -1914,6 +2082,345 @@ fn brief_pixels(
         Ok(())
     };
     settled_pixels((drawn, Panel::Brief, today, scale), set_up, drive)
+}
+
+/// The pixels of a picture of the backups, at rest, as [`pixels`] draws the
+/// window's, over the seeded book, with what `shown` says set by hand
+/// through the panel's own handlers once the panel has its folder and
+/// today's name: the answers they are given are made up here, for a
+/// picture writes no file, but for a CSV's rows, which the book counts as
+/// it would for the file. Nothing reaches a chooser.
+fn backup_pixels(
+    drawn: Drawn,
+    shown: Backed,
+    today: NaiveDate,
+    scale: f64,
+) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let set_up = move |state: AppState| {
+        backup::shows(state, today);
+        let b = state.backup;
+        match shown {
+            Backed::Done => {
+                let target = b.naming.with_untracked(Naming::target);
+                let answer = json!({ "written": target });
+                backup::backed_up(state, target, Ok(answer));
+            }
+            Backed::There => {
+                let chosen = format!("{PICTURE_HOME}/Backups/before the move.db");
+                b.naming.update(|naming| naming.adopt(&chosen));
+                let refused = CoreFailed::Refused {
+                    code: "io".into(),
+                    message: format!("{chosen} already exists"),
+                };
+                backup::backed_up(state, chosen, Err(refused));
+            }
+            Backed::Choosing => state.chooser.shows.set(Some(Asker::Backup)),
+            Backed::Copies => {
+                b.from.set("1/11/2026".into());
+                b.to.set("30/11/2026".into());
+                b.redact.set(true);
+                b.forecast.set(true);
+            }
+            Backed::Csv => {
+                let made = asked(state, reply::EXPORT_CSV, json!({}))?;
+                let csv = made["csv"]
+                    .as_str()
+                    .ok_or_else(|| format!("{} gave no csv", reply::EXPORT_CSV))?;
+                let rows = csv.lines().count().saturating_sub(1);
+                let written = format!("{PICTURE_DOCUMENTS}/{}", Readable::Csv.name(today));
+                let answer = json!({ "written": written, "rows": rows });
+                backup::copied(state, Readable::Csv, Ok(answer));
+            }
+            Backed::NoChooser => state.chooser.failed.set(Some(NO_PORTAL.into())),
+        }
+        Ok(())
+    };
+    settled_pixels((drawn, Panel::Export, today, scale), set_up, |_, ()| Ok(()))
+}
+
+/// Where a picture's statements are, as the window has them: her
+/// Downloads.
+pub const PICTURE_DOWNLOADS: &str = "/home/someone/Downloads";
+
+/// The statements a picture of the import tab reads, by their names and
+/// as a bank writes them: Monzo's for November, which overlaps October's
+/// by two lines and has an amount that is not one, and Starling's, whose
+/// columns no profile has.
+const MONZO_NOVEMBER: (&str, &str) = (
+    "monzo-2026-11.csv",
+    "Date,Description,Amount,Balance
+28/10/2026,SALARY ACME LTD,2500.00,3112.40
+30/10/2026,TESCO STORES 3345,-42.15,3070.25
+02/11/2026,NETFLIX.COM,-10.99,3059.26
+04/11/2026,TESCO STORES 3345,-61.30,2997.96
+09/11/2026,CAFE NERO 0112,-3.45,2994.51
+11/11/2026,AMAZON MARKETPLACE,refund pending,2994.51
+14/11/2026,PRET A MANGER,-6.20,2988.31
+28/11/2026,SALARY ACME LTD,2500.00,5488.31
+",
+);
+const STARLING: (&str, &str) = (
+    "starling-statement-2026-11.csv",
+    "Date,Counter Party,Reference,Type,Amount (GBP),Balance (GBP),Spending Category,Notes
+03/11/2026,Octopus Energy,OCTOPUS-1182,DIRECT DEBIT,-84.20,1415.80,BILLS,
+06/11/2026,Waitrose,WAITROSE 0442,CARD,-27.35,1388.45,GROCERIES,
+12/11/2026,J Smith,RENT NOV,FASTER PAYMENT,-650.00,738.45,GENERAL,
+",
+);
+/// October's, which [`more_imports`] commits behind the window's back.
+const MONZO_OCTOBER: (&str, &str) = (
+    "monzo-2026-10.csv",
+    "Date,Description,Amount,Balance
+27/10/2026,TESCO STORES 3345,-38.60,612.40
+28/10/2026,SALARY ACME LTD,2500.00,3112.40
+30/10/2026,TESCO STORES 3345,-42.15,3070.25
+",
+);
+
+/// The folder beside a picture's book that its statements are written
+/// to, made for the picture, which takes the statements and itself away
+/// when it goes.
+struct Statements {
+    dir: PathBuf,
+    written: Vec<PathBuf>,
+}
+
+impl Statements {
+    /// The folder `<book>.statements`, which must not be there yet, with
+    /// November's and Starling's statements in it.
+    fn beside(book: &BookPath) -> Result<Statements, String> {
+        let dir = PathBuf::from(format!("{}.statements", book.as_str()));
+        std::fs::create_dir(&dir)
+            .map_err(|e| format!("{} could not be made: {e}", dir.display()))?;
+        let mut made = Statements {
+            dir,
+            written: Vec::new(),
+        };
+        for (name, text) in [MONZO_NOVEMBER, STARLING] {
+            let path = made.dir.join(name);
+            let mut file = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+                .map_err(|e| format!("{} could not be made: {e}", path.display()))?;
+            made.written.push(path.clone());
+            file.write_all(text.as_bytes())
+                .map_err(|e| format!("{} could not be written: {e}", path.display()))?;
+        }
+        Ok(made)
+    }
+}
+
+impl Drop for Statements {
+    fn drop(&mut self) {
+        for path in &self.written {
+            let _ = std::fs::remove_file(path);
+        }
+        let _ = std::fs::remove_dir(&self.dir);
+    }
+}
+
+/// `params` with a path the window has in [`PICTURE_DOWNLOADS`] made the
+/// statement's of that name in `dir`, as the picture's core reads it.
+fn read_from(dir: &Path, mut params: Value) -> Value {
+    let name = params
+        .get("path")
+        .and_then(Value::as_str)
+        .and_then(|path| path.strip_prefix(PICTURE_DOWNLOADS))
+        .and_then(|rest| rest.strip_prefix('/'))
+        .map(str::to_owned);
+    if let Some(name) = name {
+        params["path"] = json!(dir.join(name).to_string_lossy());
+    }
+    params
+}
+
+/// The pixels of a picture of the import tab, at rest, as [`pixels`] draws
+/// the window's, over the seeded book, for all but `Choosing` and
+/// `Unmatched` with what [`more_imports`] adds, once what `shown` says is
+/// done through the panel's own handlers, as clicks would: a statement
+/// chosen; its columns and its account chosen; a profile picked; "Read the
+/// file" and a click on the café's row; Commit; two files dropped. The
+/// chooser showing, Revert pressed once and the ticks on their way are set
+/// by hand, and the commit the core refuses is made behind the window's
+/// back first. The statements are written beside the picture's book
+/// ([`Statements`]), and the picture's core reads one from there where the
+/// window has it in [`PICTURE_DOWNLOADS`]. Nothing reaches a chooser.
+fn import_pixels(
+    drawn: Drawn,
+    shown: Imported,
+    today: NaiveDate,
+    scale: f64,
+) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let (path, book) = match &drawn {
+        Drawn::Book(path, book) => (path.clone(), book.clone()),
+        _ => return Err("the import views are of a book".into()),
+    };
+    let statements = Statements::beside(&path)?;
+    let dir = statements.dir.clone();
+    let set_up = move |state: AppState| {
+        state.attach(Core::local(state.core, move |method, params| {
+            let params = read_from(&dir, params);
+            match book.borrow_mut().as_mut() {
+                Some(book) => answered_by(book, method, params),
+                None => Err(json!({
+                    "code": "closed",
+                    "message": CoreFailed::NotRunning.to_string(),
+                })),
+            }
+        }));
+        match shown {
+            Imported::Choosing => state.chooser.shows.set(Some(Asker::Import)),
+            Imported::Unmatched => {}
+            Imported::Which | Imported::WhichPicked => {
+                more_imports(state)?;
+                second_profile(state)?;
+            }
+            _ => more_imports(state)?,
+        }
+        Ok(state)
+    };
+    let drive = move |ui: &mut Ui, state: AppState| {
+        let i = state.import;
+        let downloaded = |(name, _): (&str, &str)| format!("{PICTURE_DOWNLOADS}/{name}");
+        let row = |description: &str| {
+            i.rows
+                .with_untracked(|rows| {
+                    rows.iter()
+                        .find(|row| row.description == description)
+                        .map(|row| row.id)
+                })
+                .ok_or_else(|| format!("the review shows no row {description:?}"))
+        };
+        match shown {
+            Imported::Choosing => {}
+            Imported::Unmatched => {
+                import::chosen(state, downloaded(STARLING));
+                i.map.update(|map| {
+                    map.set(Field::Date, "Date");
+                    map.set(Field::Amount, "Amount (GBP)");
+                    map.set(Field::Description, "Counter Party");
+                });
+                i.into.set(Some(account_named(state, "Current")?));
+            }
+            Imported::Matched | Imported::Which => {
+                import::chosen(state, downloaded(MONZO_NOVEMBER))
+            }
+            Imported::WhichPicked => {
+                import::chosen(state, downloaded(MONZO_NOVEMBER));
+                ui.update();
+                let savings = i
+                    .fits
+                    .with_untracked(|fits| fits.get(1).copied())
+                    .ok_or("the statement fits no second profile")?;
+                i.profile.set(Some(savings));
+            }
+            Imported::OneFile => {
+                import::chosen(state, downloaded(MONZO_NOVEMBER));
+                ui.update();
+                let two = [downloaded(MONZO_NOVEMBER), downloaded(MONZO_OCTOBER)];
+                import::dropped(state, &two.map(PathBuf::from));
+            }
+            Imported::Staged
+            | Imported::Pending
+            | Imported::Committed
+            | Imported::Armed
+            | Imported::Refused => {
+                import::chosen(state, downloaded(MONZO_NOVEMBER));
+                ui.update();
+                import::read_file(state);
+                ui.update();
+                import::tick(state, row("CAFE NERO 0112")?);
+                ui.update();
+                match shown {
+                    Imported::Pending => {
+                        // The first on its way first, so that the queue
+                        // waits behind it: a core in this process answers
+                        // at once.
+                        let (netflix, pret) = (row("NETFLIX.COM")?, row("PRET A MANGER")?);
+                        i.sending.set(true);
+                        i.queue.set(vec![(netflix, false), (pret, false)]);
+                    }
+                    Imported::Committed => import::commit(state),
+                    Imported::Armed => {
+                        import::commit(state);
+                        i.armed.set(true);
+                    }
+                    Imported::Refused => {
+                        let batch = i.batch.get_untracked().ok_or("November was not read")?;
+                        written(state, reply::IMPORT_COMMIT, json!({ "batch_id": batch }))?;
+                        ui.update();
+                        import::commit(state);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        ui.update();
+        Ok(())
+    };
+    let rgba = settled_pixels((drawn, Panel::Import, today, scale), set_up, drive);
+    drop(statements);
+    rgba
+}
+
+/// Adds to the seeded book, through `state`'s core as the window writes:
+/// the profile Monzo, which reads a statement of Current by its Date,
+/// Amount and Description; two import rules, TESCO to Groceries for money
+/// going out and SALARY to Salary for money coming in; and October's
+/// statement, staged with the profile, filed by the rules and committed.
+fn more_imports(state: AppState) -> Result<(), String> {
+    let id = |name: &str| account_named(state, name);
+    let current = id("Current")?;
+    let profile = written(
+        state,
+        reply::CREATE_PROFILE,
+        json!({
+            "name": "Monzo", "date_format": "%d/%m/%Y", "account_id": current,
+            "mapping": { "date": "Date", "amount": "Amount", "description": "Description" },
+        }),
+    )?;
+    let profile = profile["id"]
+        .as_i64()
+        .ok_or("the profile was made with no id")?;
+    for (name, pattern, sign, far) in [
+        ("Tesco", "TESCO", -1, id("Groceries")?),
+        ("Salary", "SALARY", 1, id("Salary")?),
+    ] {
+        written(
+            state,
+            "import.create_rule",
+            json!({ "name": name, "pattern": pattern, "sign": sign, "set_far_account_id": far }),
+        )?;
+    }
+    let (name, text) = MONZO_OCTOBER;
+    let staged = written(
+        state,
+        reply::STAGE,
+        json!({ "profile_id": profile, "csv": text, "source_name": name }),
+    )?;
+    let batch = staged["batch_id"]
+        .as_i64()
+        .ok_or("October was staged with no batch")?;
+    written(state, reply::CATEGORISE, json!({ "batch_id": batch }))?;
+    written(state, reply::IMPORT_COMMIT, json!({ "batch_id": batch }))?;
+    Ok(())
+}
+
+/// Adds to what [`more_imports`] adds, through `state`'s core as the
+/// window writes: the profile "Monzo savings", which reads the same
+/// columns as Monzo into Savings, as a second account at one bank would.
+fn second_profile(state: AppState) -> Result<(), String> {
+    let savings = account_named(state, "Savings")?;
+    written(
+        state,
+        reply::CREATE_PROFILE,
+        json!({
+            "name": "Monzo savings", "date_format": "%d/%m/%Y", "account_id": savings,
+            "mapping": { "date": "Date", "amount": "Amount", "description": "Description" },
+        }),
+    )?;
+    Ok(())
 }
 
 /// Adds to the seeded book, through `state`'s core as the window writes:
@@ -3140,6 +3647,7 @@ fn state_for(drawn: Drawn, panel: Panel, today: NaiveDate) -> AppState {
                     })),
                 }
             }));
+            state.places.set(picture_places());
             state.follow_book();
             state
         }
@@ -3247,6 +3755,10 @@ pub fn write(shot: &Shot, world: &World) -> Result<(), Failed> {
         rules_pixels(drawn, shown, today, shot.scale, shot.acts.pointer)
     } else if let Some(shown) = shot.view.register() {
         payments_pixels(drawn, shown, today, shot.scale, shot.acts.pointer)
+    } else if let Some(shown) = shot.view.backed() {
+        backup_pixels(drawn, shown, today, shot.scale)
+    } else if let Some(shown) = shot.view.imported() {
+        import_pixels(drawn, shown, today, shot.scale)
     } else {
         pixels(drawn, shot.panel, today, shot.scale, shot.acts.clone())
     }
@@ -4053,11 +4565,15 @@ mod tests {
     }
 
     #[test]
-    fn the_currencies_brief_and_rules_views_draw_and_leave_no_book() {
+    fn the_currencies_brief_rules_and_backup_views_draw_and_leave_no_book() {
         let scratch = Scratch::new("shot-codes");
         let (world, place) = (world_in(&scratch), scratch.0.join("cache/minka-ledger"));
         for (name, view) in View::ALL {
-            if view.codes().is_none() && view.briefed().is_none() && view.listed().is_none() {
+            if view.codes().is_none()
+                && view.briefed().is_none()
+                && view.listed().is_none()
+                && view.backed().is_none()
+            {
                 continue;
             }
             let png = scratch.0.join(format!("{name}.png"));
@@ -4066,6 +4582,47 @@ mod tests {
             assert_eq!(names_in(&place), [""; 0], "{name}");
         }
         assert_eq!(STARTED.with(Cell::get), 0, "no core process");
+    }
+
+    #[test]
+    fn the_import_views_draw_and_leave_no_book_and_no_statement() {
+        let scratch = Scratch::new("shot-import");
+        let (world, place) = (world_in(&scratch), scratch.0.join("cache/minka-ledger"));
+        let mut drawn = 0;
+        for (name, view) in View::ALL {
+            if view.imported().is_none() {
+                continue;
+            }
+            assert!(view.has_a_book() && view.is_seeded(), "{name}");
+            let png = scratch.0.join(format!("{name}.png"));
+            assert_eq!(write(&shot(view, png.clone()), &world), Ok(()), "{name}");
+            assert!(std::fs::read(&png).unwrap().starts_with(b"\x89PNG"));
+            // The book, and the statements written beside it, are gone.
+            assert_eq!(names_in(&place), [""; 0], "{name}");
+            drawn += 1;
+        }
+        assert_eq!(drawn, 11);
+        assert_eq!(STARTED.with(Cell::get), 0, "no core process");
+    }
+
+    #[test]
+    fn a_pictures_core_reads_a_statement_from_where_the_picture_wrote_it() {
+        let dir = Path::new("/cache/minka-ledger/picture.db.statements");
+        assert_eq!(
+            read_from(
+                dir,
+                json!({ "path": "/home/someone/Downloads/monzo-2026-11.csv" })
+            ),
+            json!({ "path": "/cache/minka-ledger/picture.db.statements/monzo-2026-11.csv" })
+        );
+        // Anything else is as it was asked.
+        for params in [
+            json!({ "path": "/home/someone/Documents/x.csv" }),
+            json!({ "path": "/home/someone/Downloads" }),
+            json!({ "batch_id": 2 }),
+        ] {
+            assert_eq!(read_from(dir, params.clone()), params);
+        }
     }
 
     #[test]
@@ -4091,7 +4648,7 @@ mod tests {
              accounts-rename, accounts-owed, accounts-overdrawn, accounts-delete, \
              accounts-refused, emptying-typed, emptying-done, currencies-known, \
              currencies-unknown, currencies-existing, currencies-added, currencies-refused, \
-             brief-usual, brief-reading, rules, rules-ended, rules-search, rules-search-rent, \
+             brief-usual, brief-reading, brief-choosing, brief-written, rules, rules-ended, rules-search, rules-search-rent, \
              rules-ending, rules-refused, rules-cards, editor-plain, editor-whole, editor-from, \
              editor-armed, editor-chain, editor-custom, editor-undo, editor-refused, \
              editor-upcoming, payments, payments-search, payments-account, payments-end, \
@@ -4100,7 +4657,10 @@ mod tests {
              payments-edit-emptied, payments-edit-legs, payments-edit-armed, \
              payments-edit-refused, \
              payments-thread-chain, payments-thread-armed, payments-thread-alone, \
-             payments-checked"
+             payments-checked, backup-done, backup-there, backup-choosing, backup-copies, \
+             backup-csv, backup-no-chooser, import-choosing, import-unmatched, \
+             import-matched, import-which, import-which-picked, import-staged, import-pending, \
+             import-committed, import-armed, import-refused, import-one-file"
         );
         // The views of what `keep` keeps, in their order.
         let views = |keep: fn(&View) -> bool| -> Vec<View> {
@@ -4114,7 +4674,7 @@ mod tests {
         // nothing else.
         let codes = views(|view| view.codes().is_some());
         let briefed = views(|view| view.briefed().is_some());
-        assert_eq!((codes.len(), briefed.len()), (5, 2));
+        assert_eq!((codes.len(), briefed.len()), (5, 4));
         assert!(codes.iter().chain(&briefed).all(|view| {
             view.has_a_book()
                 && view.is_seeded()
