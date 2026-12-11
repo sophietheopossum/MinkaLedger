@@ -26,8 +26,9 @@
 //! emptying the book, which its foot opens, `emptying`'s. The currencies,
 //! which the new account form's "+ currency…" opens, are `currencies`'s,
 //! and the brief, on "brief", is `brief`'s. The payments register, on
-//! "payments", is `payments`'s, and the backups, on "back up",
-//! `backup`'s. Every other panel has nothing in it yet but its title.
+//! "payments", is `payments`'s, the backups, on "back up", `backup`'s,
+//! and importing a statement, on "import", `import`'s. The graph has
+//! nothing in it yet but its title.
 //!
 //! The window gives the panels the desktop's file chooser, through its
 //! portal (`kit::choose::portal`), and the session's folders
@@ -53,6 +54,7 @@ use crate::core::{Core, State, Status};
 use crate::currencies;
 use crate::emptying;
 use crate::entry;
+use crate::import;
 use crate::kit::choose;
 use crate::manager;
 use crate::overview;
@@ -502,7 +504,8 @@ fn boxed(title: &'static str) -> Div {
 /// the scenarios (`scenarios`), the account manager (`manager`), emptying
 /// the book (`emptying`), the currencies (`currencies`), the brief
 /// (`brief`), the payments register (`payments`), the backups (`backup`),
-/// or a box with the panel's title, which is all there is of it yet.
+/// the import tab (`import`), or a box with the panel's title, which is
+/// all there is of it yet.
 fn panel(state: AppState, panel: Panel) -> Div {
     let built = match panel {
         Panel::Overview => overview::overview(state),
@@ -516,6 +519,7 @@ fn panel(state: AppState, panel: Panel) -> Div {
         Panel::Brief => brief::panel(state),
         Panel::Payments => payments::panel(state),
         Panel::Export => backup::panel(state),
+        Panel::Import => import::panel(state),
         _ => boxed(panel.title()),
     };
     built.dyn_style(move |s| {

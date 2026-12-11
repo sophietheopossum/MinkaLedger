@@ -11,7 +11,7 @@
 //! What is here so far is the window's skeleton, its overview, its first
 //! four forms, the scenarios, the account manager, the panel that empties
 //! the book, the currencies, the brief, the rules, the payments
-//! register and the backups. It opens over the
+//! register, the backups and the import tab. It opens over the
 //! book that was named and no other (`rail.rs`), starts the core on it and
 //! talks to it over its stdio (`core.rs`), and shows which book is open and
 //! whether the core runs in its header (`frame.rs`). Under the header are
@@ -42,10 +42,13 @@
 //! of the payments linked ended up and takes a link away
 //! (`payments/thread/`).
 //! The "back up" tab writes a copy of the book that can be restored, and
-//! the two readable copies that cannot (`backup/`). A file to write to is
-//! chosen in the desktop's own file chooser (`kit::choose`), and the core
-//! writes it: the window writes no file of hers.
-//! Every other panel is only its title yet. Everything shown is as
+//! the two readable copies that cannot (`backup/`). The "import" tab reads
+//! a bank's CSV statement into a batch to review, row by row, before it is
+//! committed to the book, and reverts one committed (`import/`). A file to
+//! write to or to read is chosen in the desktop's own file chooser
+//! (`kit::choose`), or a statement dropped on the import tab, and the core
+//! writes it or reads it: the window reads and writes no file of hers.
+//! The graph tab is only its title yet. Everything shown is as
 //! of today, and moves when the date does (`today.rs`), and every date
 //! shows as 7/12/2026 (`model::dates`). The colours are Proustite's and
 //! the controls md3e's compact ones (`theme.rs`).
@@ -89,6 +92,7 @@ mod currencies;
 mod emptying;
 mod entry;
 mod frame;
+mod import;
 mod instance;
 mod kit;
 mod manager;

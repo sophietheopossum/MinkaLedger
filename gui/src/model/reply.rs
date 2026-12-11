@@ -5,8 +5,9 @@
 //! `analysis.brief`, which the brief asks for (`brief`), to
 //! `series.review`, which the rules panel asks for (`rules`), and to
 //! `txn.browse`, `txn.context`, `txn.update` and `link.chain`, which the
-//! payments register asks and sends (`payments`), as types; and what the
-//! core says of a file it wrote, for the backups (`backup`) and the
+//! payments register asks and sends (`payments`), and to the `import.*`
+//! methods the import tab asks and sends (`import`), as types; and what
+//! the core says of a file it wrote, for the backups (`backup`) and the
 //! brief's Save.
 //!
 //! A reply is read strictly. A field the core always writes has to be
@@ -63,6 +64,20 @@ pub const GET: &str = "txn.get";
 /// What the register's thread asks for: every payment linked to one,
 /// however far (modules/PaymentsPanel.qml:449).
 pub const CHAIN: &str = "link.chain";
+/// What the import tab asks and sends (`import`): the book's profiles, a
+/// file's headers, a profile made, a file staged and filed by the import
+/// rules, a batch's rows, one row ticked or unticked, and a batch
+/// committed or reverted (modules/ImportPanel.qml:49, :56, :80, :97, :107,
+/// :117, :371, :126, :137).
+pub const IMPORT_PROFILES: &str = "import.profiles";
+pub const PEEK: &str = "import.peek";
+pub const CREATE_PROFILE: &str = "import.create_profile";
+pub const STAGE: &str = "import.stage";
+pub const CATEGORISE: &str = "import.categorise";
+pub const IMPORT_ROWS: &str = "import.rows";
+pub const SET_ROW: &str = "import.set_row";
+pub const IMPORT_COMMIT: &str = "import.commit";
+pub const IMPORT_REVERT: &str = "import.revert";
 /// What the back up tab sends (`backup`): the backup, the JSON archive and
 /// the CSV (modules/ExportPanel.qml:222, :293).
 pub const SNAPSHOT: &str = "export.snapshot";
@@ -1918,6 +1933,204 @@ pub fn copied(
 ) -> Result<(String, i64), Unreadable> {
     let answer = Fields::of(method, String::new(), reply)?;
     Ok((answer.text("written")?, answer.int(count)?))
+}
+
+/// One of the book's import profiles (`import.profiles`, the core's
+/// lib.rs): how one bank's file is read, which the import tab matches a
+/// file to by its headers (modules/ImportPanel.qml:62-71).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImportProfile {
+    pub id: i64,
+    pub name: String,
+    pub date_format: String,
+    /// Which column is read as what; none when the profile's stored
+    /// mapping is not JSON (the core answers null then).
+    pub mapping: Option<ColumnMap>,
+    /// The account a file read by it is a statement of.
+    pub account_id: Option<i64>,
+    /// The currency its amounts are read in, at that currency's scale
+    /// (the core's `importer::stage`): the account's, unless it was made
+    /// with another.
+    pub currency: String,
+}
+
+/// The columns of a profile's mapping that the import tab sets or matches
+/// a file by, each a column's header (the core's `importer::Mapping`):
+/// the date, a signed amount or money coming in, and the description. The
+/// others are passed over.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ColumnMap {
+    pub date: Option<String>,
+    pub amount: Option<String>,
+    pub money_in: Option<String>,
+    pub description: Option<String>,
+}
+
+/// What `import.peek` answers: a file's headers, trimmed, its first rows
+/// (three at most) as they are written, and how many lines follow the
+/// headers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Peeked {
+    pub headers: Vec<String>,
+    pub sample: Vec<Vec<String>>,
+    pub total_lines: i64,
+}
+
+/// What `import.stage` answers: the batch the file was read into, and how
+/// many of its rows were read, are new, are in the book already and could
+/// not be read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Staged {
+    pub batch_id: i64,
+    pub rows: i64,
+    pub new: i64,
+    pub duplicates: i64,
+    pub errors: i64,
+}
+
+/// One row of a batch (`import.rows`, the core's `importer::rows`), in the
+/// file's order. `state` is the core's: "new", "duplicate", "error",
+/// "matched" or "committed" here. It has no currency: its amount is at the
+/// scale of its profile's ([`ImportProfile::currency`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImportRow {
+    pub id: i64,
+    pub line_no: i64,
+    pub occurred_on: Option<NaiveDate>,
+    pub description: String,
+    pub amount_minor: Option<Minor>,
+    pub state: String,
+    pub accepted: bool,
+    pub far_account_id: Option<i64>,
+    pub far_account: Option<String>,
+    pub error: Option<String>,
+}
+
+/// What `import.commit` answers: the payments it made, and the rows it
+/// found in the book already as it wrote, which it left out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ImportCommitted {
+    pub created: i64,
+    pub duplicates: i64,
+}
+
+/// Reads `import.profiles`.
+pub fn import_profiles(reply: &Value) -> Result<Vec<ImportProfile>, Unreadable> {
+    each(
+        IMPORT_PROFILES,
+        "",
+        list(IMPORT_PROFILES, reply)?,
+        |profile| {
+            Ok(ImportProfile {
+                id: profile.int("id")?,
+                name: profile.text("name")?,
+                date_format: profile.text("date_format")?,
+                mapping: profile
+                    .opt_object("mapping")?
+                    .map(|mapping| {
+                        Ok(ColumnMap {
+                            date: mapping.opt_text("date")?,
+                            amount: mapping.opt_text("amount")?,
+                            money_in: mapping.opt_text("money_in")?,
+                            description: mapping.opt_text("description")?,
+                        })
+                    })
+                    .transpose()?,
+                account_id: profile.opt_int("account_id")?,
+                currency: profile.text("currency")?,
+            })
+        },
+    )
+}
+
+/// Reads `import.peek`.
+pub fn peeked(reply: &Value) -> Result<Peeked, Unreadable> {
+    let answer = Fields::of(PEEK, String::new(), reply)?;
+    let sample = answer
+        .list("sample")?
+        .iter()
+        .enumerate()
+        .map(|(i, row)| {
+            let at = format!("sample[{i}]");
+            let cells = row
+                .as_array()
+                .ok_or_else(|| answer.wrong(&at, "is not a list"))?;
+            cells
+                .iter()
+                .enumerate()
+                .map(|(j, cell)| {
+                    cell.as_str()
+                        .map(str::to_owned)
+                        .ok_or_else(|| answer.wrong(&format!("{at}[{j}]"), "is not text"))
+                })
+                .collect()
+        })
+        .collect::<Result<_, _>>()?;
+    Ok(Peeked {
+        headers: answer.texts("headers")?,
+        sample,
+        total_lines: answer.int("total_lines")?,
+    })
+}
+
+/// Reads what `import.create_profile` answers: the new profile's id.
+pub fn profile_made(reply: &Value) -> Result<i64, Unreadable> {
+    Fields::of(CREATE_PROFILE, String::new(), reply)?.int("id")
+}
+
+/// Reads `import.stage`.
+pub fn staged(reply: &Value) -> Result<Staged, Unreadable> {
+    let answer = Fields::of(STAGE, String::new(), reply)?;
+    Ok(Staged {
+        batch_id: answer.int("batch_id")?,
+        rows: answer.int("rows")?,
+        new: answer.int("new")?,
+        duplicates: answer.int("duplicates")?,
+        errors: answer.int("errors")?,
+    })
+}
+
+/// Reads what `import.categorise` answers: how many rows the import rules
+/// filed.
+pub fn categorised(reply: &Value) -> Result<i64, Unreadable> {
+    Fields::of(CATEGORISE, String::new(), reply)?.int("matched")
+}
+
+/// Reads `import.rows`.
+pub fn import_rows(reply: &Value) -> Result<Vec<ImportRow>, Unreadable> {
+    each(IMPORT_ROWS, "", list(IMPORT_ROWS, reply)?, |row| {
+        Ok(ImportRow {
+            id: row.int("id")?,
+            line_no: row.int("line_no")?,
+            occurred_on: row.opt_date("occurred_on")?,
+            description: row.text("description")?,
+            amount_minor: row.opt_int("amount_minor")?,
+            state: row.text("state")?,
+            accepted: row.flag("accepted")?,
+            far_account_id: row.opt_int("far_account_id")?,
+            far_account: row.opt_text("far_account")?,
+            error: row.opt_text("error")?,
+        })
+    })
+}
+
+/// Reads what `import.set_row` answers: the row's id.
+pub fn row_set(reply: &Value) -> Result<i64, Unreadable> {
+    Fields::of(SET_ROW, String::new(), reply)?.int("id")
+}
+
+/// Reads `import.commit`.
+pub fn import_committed(reply: &Value) -> Result<ImportCommitted, Unreadable> {
+    let answer = Fields::of(IMPORT_COMMIT, String::new(), reply)?;
+    Ok(ImportCommitted {
+        created: answer.int("created")?,
+        duplicates: answer.int("duplicates")?,
+    })
+}
+
+/// Reads what `import.revert` answers: how many payments it removed.
+pub fn import_reverted(reply: &Value) -> Result<i64, Unreadable> {
+    Fields::of(IMPORT_REVERT, String::new(), reply)?.int("removed")
 }
 
 /// A reply that is a list, as five of the six are.

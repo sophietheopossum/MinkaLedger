@@ -4,10 +4,10 @@
 //! scenarios are on, what is typed in the payment form, in the new account
 //! form and in the form for a new recurring payment, what the scenarios
 //! panel, the account manager, the panel that empties the book, the
-//! currencies panel, the brief, the rules panel, the payments register
-//! and the backups hold, the occurrence open in its editor, the rule that
-//! editor asked the rules panel to open, and the file chooser while it
-//! shows.
+//! currencies panel, the brief, the rules panel, the payments register,
+//! the backups and the import tab hold, the occurrence open in its editor,
+//! the rule that editor asked the rules panel to open, and the file
+//! chooser while it shows.
 //!
 //! The QML keeps which panel shows in eleven booleans (shell.qml:34-38,
 //! :98-108), switched on and off by hand in each button's handler
@@ -21,6 +21,7 @@ use crate::core::{Core, Reply, Status};
 use crate::currencies::Currencies;
 use crate::emptying::Emptying;
 use crate::entry::Payment;
+use crate::import::Import;
 use crate::kit::choose::{Chooser, Places};
 use crate::manager::Manager;
 use crate::model::Scales;
@@ -460,6 +461,10 @@ pub struct AppState {
     /// where the backups go first (`kit::choose::Places`): none until the
     /// window gives the session's, or a test or a picture its own.
     pub places: Signal<Places>,
+    /// What the import tab holds (`import`): the file chosen, what the
+    /// core read of it, the mapping, the batch under review and its ticks
+    /// on their way, which last while another panel shows.
+    pub import: Import,
     /// The book that is open, or none: the header shows it, and with none
     /// the window is the page that says no book was named.
     book: Signal<Option<BookPath>>,
@@ -498,6 +503,7 @@ impl AppState {
             backup: Backup::new(),
             chooser: Chooser::new(),
             places: signal(Places::default()),
+            import: Import::new(),
             book: signal(book),
             calls: signal(Core::none(core)),
         }
