@@ -26,7 +26,9 @@
 //! - [`messages`]: a form's writes, one at a time, a panel's status line,
 //!   what each says when the core stops mid-write, and the window's
 //!   snackbars (`AppState::confirm`);
-//! - [`focus`]: where the keys are, and giving them to an input.
+//! - [`focus`]: where the keys are, and giving them to an input;
+//! - [`register`]: a dense register's list, its box, and its rows' date
+//!   and amount, the payments register's and the import tab's.
 //!
 //! Nothing here decides what is written to the book: `messages` sends a
 //! form's write as the form made it. The kit's own call to the core is the
@@ -49,6 +51,7 @@ pub mod messages;
 #[allow(dead_code)]
 pub mod money;
 pub mod pickers;
+pub mod register;
 pub mod route;
 pub mod rows;
 pub mod schedule;

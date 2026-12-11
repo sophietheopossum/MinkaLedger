@@ -130,10 +130,12 @@ pub mod thread;
 use crate::core::{Failed, Reply, Status};
 use crate::frame::panel_box_headed;
 use crate::kit::buttons::{self, SAVING};
-use crate::kit::date::column_w;
 use crate::kit::focus::within;
 use crate::kit::messages::{Said, WAITING, Write, faults, status_line, write_once};
 use crate::kit::pickers::{account_picker, offered};
+use crate::kit::register::{
+    LIST_INSIDE, ROW_H, ROW_RADIUS, ROW_SIDE, amount_cell, boxed, date_cell,
+};
 use crate::kit::rows::{current, its_own, search_field, shown_while};
 use crate::kit::tip;
 use crate::model::Scales;
@@ -162,21 +164,13 @@ const ACCOUNT_W: f32 = 170.0;
 const PANES_GAP: f32 = 10.0;
 const LIST_SHARE: f32 = 56.0;
 pub const PANE_SHARE: f32 = 44.0;
-/// The corners of the list's box and the pane's (:593, :756), and how far
-/// in from the list's edge the rows are (:600).
-const BOX_RADIUS: f32 = 5.0;
-const LIST_INSIDE: f32 = 4.0;
-/// A row: its height (:619), corners (:620), sides (:644-645), between its
-/// parts (:646), the note a kept row has (:676, :687), its amount's column
-/// (:698), and the room the link and its count take, 34 in the QML, whose
-/// "⛓" was a glyph (:722).
-pub const ROW_H: f32 = 34.0;
-const ROW_RADIUS: f32 = 3.0;
-const ROW_SIDE: f32 = 6.0;
+/// A row (its box, height, corners and sides, and its date's and amount's
+/// columns, are the kit's register's, `kit::register`): between its parts
+/// (:646), the note a kept row has (:676, :687), and the room the link and
+/// its count take, 34 in the QML, whose "⛓" was a glyph (:722).
 const ROW_GAP: f32 = 8.0;
 const NOTE_GAP: f32 = 6.0;
 const NOTE_W: f32 = 140.0;
-const AMOUNT_W: f32 = 84.0;
 const THREAD_W: f32 = 44.0;
 const COUNT_GAP: f32 = 2.0;
 /// How near the list's end it is scrolled when the next page is asked.
@@ -1121,16 +1115,6 @@ fn head(state: AppState, shown: Memo<Vec<Line>>) -> Div {
         .child(link_button)
 }
 
-/// The box of the list and of the pane beside it (:588-600, :748-763):
-/// `ground`, with a line of `line` round it and corners of 5.
-fn boxed() -> Div {
-    div()
-        .bg(color(GROUND))
-        .border(1.0_f32)
-        .border_color(color(LINE))
-        .rounded(BOX_RADIUS)
-}
-
 /// The list's box (:588-746), the rows 4 in from its edge, as wide as the
 /// panel, or 56 in a hundred of it while a pane is open beside it. The rows
 /// are 34 high, and only those that show are built.
@@ -1311,25 +1295,13 @@ fn row(state: AppState, shown: Memo<Vec<Line>>, i: usize) -> Div {
             }
         })
         .child(buttons::row_tick(state.keys, ticked, flip, busy))
-        .child(
-            div()
-                .flex_none()
-                .w(column_w(FONT_SIZE - 3.0))
-                .flex()
-                .flex_row()
-                .justify_end()
-                .child(mono_text(of(|line| line.date.clone()), FONT_SIZE - 3.0, TEXT_FAINT)),
-        )
+        .child(date_cell(of(|line| line.date.clone())))
         .child(words)
-        .child(
-            div()
-                .flex_none()
-                .w(AMOUNT_W)
-                .flex()
-                .flex_row()
-                .justify_end()
-                .child(mono_text(of(|line| line.amount.clone()), FONT_SIZE - 2.0, TEXT)),
-        )
+        .child(amount_cell(mono_text(
+            of(|line| line.amount.clone()),
+            FONT_SIZE - 2.0,
+            TEXT,
+        )))
         .child(its_own(edit))
         .child(
             its_own(thread)

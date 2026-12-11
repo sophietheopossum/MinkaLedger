@@ -578,6 +578,27 @@ pub(crate) mod tests {
     use std::path::Path;
     use std::time::{Duration, Instant};
 
+    /// Whether the button that says `label`, the one text that does in the
+    /// window, is off.
+    pub(crate) fn is_off(label: &str) -> bool {
+        with_doc(|d| {
+            let found: Vec<bool> = d
+                .nodes
+                .iter()
+                .filter(|(_, node)| {
+                    node.visible && matches!(&node.kind, NodeKind::Text(text) if text.text == label)
+                })
+                .map(|(id, _)| {
+                    d.ancestors(id)
+                        .into_iter()
+                        .any(|a| d.get(a).is_some_and(|n| n.is_disabled()))
+                })
+                .collect();
+            assert_eq!(found.len(), 1, "{label:?} shows {} times", found.len());
+            found[0]
+        })
+    }
+
     /// The window on a `Ui` with no window and no GPU.
     pub(crate) struct Open {
         pub(crate) ui: Ui,

@@ -813,8 +813,9 @@ pub(crate) fn filled_under(o: &mut Open, rect: RectI, hex: u32) -> bool {
 
 #[test]
 fn the_rows_buttons_have_md3es_sides_which_their_columns_are_measured_with() {
-    // `Slots` adds BUTTON_SIDE either side of a label's width: were md3e's
-    // to change, the columns would no longer hold their buttons.
+    // `Slots` adds the kit's `buttons::SIDE` either side of a label's width
+    // (`buttons::wide_enough`): were md3e's to change, the columns would no
+    // longer hold their buttons, nor a chooser's button keep its width.
     let mut s = Shown::on(Panel::Accounts);
     let label = s.o.on_the_line_of("Rent", HIDE);
     let scene = s.o.settled();
@@ -830,7 +831,7 @@ fn the_rows_buttons_have_md3es_sides_which_their_columns_are_measured_with() {
         .map(|q| q.rect)
         .min_by_key(|rect| rect.width)
         .expect("hide is a tonal button");
-    let side = BUTTON_SIDE as i32;
+    let side = crate::kit::buttons::SIDE as i32;
     assert!((label.x - button.x - side).abs() <= 1, "{button:?} {label:?}");
     assert!(
         (button.x + button.width - (label.x + label.width) - side).abs() <= 1,

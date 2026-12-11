@@ -7,7 +7,7 @@ use super::model::*;
 use super::*;
 use crate::core::Core;
 use crate::core::tests::{Scratch, book as named_book, fake_program, holding};
-use crate::frame::tests::{CTRL, NONE, Open, Throwaway};
+use crate::frame::tests::{CTRL, NONE, Open, Throwaway, is_off};
 use crate::frame::HEIGHT;
 use crate::kit::date::NOT_A_DATE;
 use crate::kit::money::{COMMA, POSITIVE, SWAP};
@@ -1030,26 +1030,6 @@ fn ctrl_enter_on_a_button_of_the_form_records_and_presses_no_button() {
     assert_eq!(f.writes().len(), 1);
     assert_eq!(f.writes()[0].0, "txn.create");
     assert!(p.stops.get_untracked().is_empty(), "\"+ stop\" was pressed");
-}
-
-/// Whether the button that says `label` is off.
-fn is_off(label: &str) -> bool {
-    with_doc(|d| {
-        let found: Vec<bool> = d
-            .nodes
-            .iter()
-            .filter(|(_, node)| {
-                node.visible && matches!(&node.kind, NodeKind::Text(text) if text.text == label)
-            })
-            .map(|(id, _)| {
-                d.ancestors(id)
-                    .into_iter()
-                    .any(|a| d.get(a).is_some_and(|n| n.is_disabled()))
-            })
-            .collect();
-        assert_eq!(found.len(), 1, "{label:?} shows {} times", found.len());
-        found[0]
-    })
 }
 
 /// The account of the payment's `leg`, 0 for FROM's posting and 1 for

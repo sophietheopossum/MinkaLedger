@@ -127,7 +127,6 @@ use anti_webui::core::reactive::effect_with;
 use anti_webui::prelude::*;
 use anti_webui_md3e::components::{TextFieldStyle, sized_icon};
 use anti_webui_md3e::icons;
-use anti_webui_md3e::typography::TextStyle;
 use chrono::NaiveDate;
 use model::Tone;
 use model::*;
@@ -161,10 +160,6 @@ const LINK_GAP: f32 = 2.0;
 const COLUMNS_GAP: f32 = 10.0;
 const AMOUNT_W: f32 = 150.0;
 const BUTTONS_GAP: f32 = 4.0;
-/// Each side of an extra small button's label (anti-webui-md3e's
-/// button.rs), for the room "end" takes, which the close icon, 28 wide,
-/// takes in turn.
-const BUTTON_SIDE: f32 = 12.0;
 /// A card's or a loan's rule: 5 above and under its lines (:487).
 const FIXED_TOP: f32 = 5.0;
 /// The end chooser: under the row's lines (:725), and between its parts
@@ -869,16 +864,6 @@ fn fixed(this: Memo<Option<Item>>) -> Div {
         )
 }
 
-/// The room a button takes for the widest of `labels`.
-fn button_w(labels: &[&str]) -> f32 {
-    let style = TextStyle::LABEL_MEDIUM.apply(Style::default());
-    let widest = labels
-        .iter()
-        .map(|label| svg::measure_text(label, &style).0.ceil())
-        .fold(0.0, f32::max);
-    widest + 2.0 * BUTTON_SIDE
-}
-
 /// A rule's row (:571-771): `surfaceRaised` under the pointer and while
 /// its chooser is open, outlined `purpleDim` for a what-if's, with its
 /// name and badges, where its money goes and when, what is next and what
@@ -1088,7 +1073,7 @@ fn rule(state: AppState, this: Memo<Option<Item>>, key: String) -> Div {
     let actions = its_own(
         div()
             .flex_none()
-            .min_w(button_w(&[EDIT]))
+            .min_w(buttons::wide_enough(&[EDIT]))
             .flex()
             .flex_row()
             .child(edit),
@@ -1097,7 +1082,9 @@ fn rule(state: AppState, this: Memo<Option<Item>>, key: String) -> Div {
     .child(
         div()
             .flex_none()
-            .min_w(button_w(&[END]))
+            // The room "end" takes, which the close icon, 28 wide, takes
+            // in turn.
+            .min_w(buttons::wide_enough(&[END]))
             .flex()
             .flex_row()
             .child(end_it),

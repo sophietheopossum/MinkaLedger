@@ -8,14 +8,15 @@
 //! the whole width again ([`head`]); what is under it is the editor's
 //! (`editor`) or the thread's (`thread`).
 //!
-//! The pane's box is the list's (`boxed`), `ground` with a line of `line`
-//! round it, where the QML's line was `purple` (:758, :966), and its title
-//! `textMuted`, as a panel's heading is, where the QML's was `purple`
-//! (:772, :982).
+//! The pane's box is the list's (`kit::register::boxed`), `ground` with a
+//! line of `line` round it, where the QML's line was `purple` (:758,
+//! :966), and its title `textMuted`, as a panel's heading is, where the
+//! QML's was `purple` (:772, :982).
 
 use super::model::{CLOSE, Pane};
-use super::{PANE_SHARE, boxed, close_pane, editor, thread};
+use super::{PANE_SHARE, close_pane, editor, thread};
 use crate::kit::buttons;
+use crate::kit::register::boxed;
 use crate::kit::rows::shown_while;
 use crate::state::AppState;
 use crate::theme::*;

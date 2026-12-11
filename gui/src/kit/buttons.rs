@@ -33,6 +33,28 @@ use anti_webui_md3e::components::{
     styled_checkbox, styled_icon_button, styled_toggle_button,
 };
 use anti_webui_md3e::icons::{self, Symbol};
+use anti_webui_md3e::typography::TextStyle;
+
+/// What md3e keeps either side of the label of its smallest compact
+/// button, in md3e's medium label (anti-webui-md3e's
+/// components/button.rs:115-121).
+pub const SIDE: f32 = 12.0;
+/// The line round md3e's outlined button, which it adds either side
+/// (anti-webui-md3e's components/button.rs:120).
+pub const OUTLINE: f32 = 1.0;
+
+/// How wide one of these buttons is with the widest of `labels` on it,
+/// an outlined one's line aside ([`OUTLINE`]). A button whose words
+/// change, given this as its width at least, does not move what is beside
+/// it as they do.
+pub fn wide_enough(labels: &[&str]) -> f32 {
+    let style = TextStyle::LABEL_MEDIUM.apply(Style::default());
+    let widest = labels
+        .iter()
+        .map(|label| svg::measure_text(label, &style).0.ceil())
+        .fold(0.0, f32::max);
+    widest + 2.0 * SIDE
+}
 
 /// The button a form is for, off while `off` says so. `keys` is the
 /// window's box (`AppState::keys`).
@@ -82,6 +104,31 @@ pub fn filled_while(
     off: impl Fn() -> bool + Clone + 'static,
     act: impl Fn() + Clone + 'static,
 ) -> Div {
+    filled_while_wide(keys, primary, label, off, act, None)
+}
+
+/// [`filled_while`], `wide` wide at least, its words in the middle: a
+/// button whose words change, and that should not move what is beside it
+/// as they do (`choose::button`, with [`wide_enough`]).
+pub fn filled_while_at_least(
+    keys: NodeRef,
+    primary: impl Fn() -> bool + 'static,
+    label: impl IntoTextSource + Clone + 'static,
+    off: impl Fn() -> bool + Clone + 'static,
+    act: impl Fn() + Clone + 'static,
+    wide: f32,
+) -> Div {
+    filled_while_wide(keys, primary, label, off, act, Some(wide))
+}
+
+fn filled_while_wide(
+    keys: NodeRef,
+    primary: impl Fn() -> bool + 'static,
+    label: impl IntoTextSource + Clone + 'static,
+    off: impl Fn() -> bool + Clone + 'static,
+    act: impl Fn() + Clone + 'static,
+    wide: Option<f32>,
+) -> Div {
     let primary = memo(primary);
     div().flex_none().child(dyn_view(move || {
         let primary = primary.get();
@@ -91,6 +138,10 @@ pub fn filled_while(
                 filled(keys, label, off)
             } else {
                 outlined(keys, label, off)
+            };
+            let button = match wide {
+                Some(wide) => button.min_w(wide),
+                None => button,
             };
             button.on_click(move |_| act())
         })

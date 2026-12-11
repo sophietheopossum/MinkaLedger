@@ -100,7 +100,6 @@ use crate::theme::*;
 use anti_webui::core::reactive::effect_with;
 use anti_webui::prelude::*;
 use anti_webui_md3e::components::{TextFieldStyle, outlined_text_field};
-use anti_webui_md3e::typography::TextStyle;
 use model::*;
 // Named, as the prelude's `Row` is there too.
 use model::Row;
@@ -123,12 +122,6 @@ const HIDDEN_OPACITY: f32 = 0.55;
 const KIND_W: f32 = 64.0;
 const CURRENCY_W: f32 = 36.0;
 const USES_W: f32 = 200.0;
-/// What md3e keeps either side of the label of its smallest compact
-/// button (anti-webui-md3e's components/button.rs:115-118).
-const BUTTON_SIDE: f32 = 12.0;
-/// The line round md3e's outlined button, "delete" before it is armed,
-/// which it adds either side (anti-webui-md3e's components/button.rs:120).
-const OUTLINE: f32 = 1.0;
 /// An editor under its row: 6 in from the row's left (:329), and 3 under
 /// it (:332), 2 over it.
 const EDITOR_SIDE: f32 = 6.0;
@@ -301,19 +294,13 @@ struct Slots {
 
 impl Slots {
     fn measured() -> Slots {
-        let style = TextStyle::LABEL_MEDIUM.apply(Style::default());
-        let width = |words: &[&str]| {
-            let widest = words
-                .iter()
-                .map(|word| svg::measure_text(word, &style).0.ceil())
-                .fold(0.0, f32::max);
-            widest + 2.0 * BUTTON_SIDE
-        };
+        let width = buttons::wide_enough;
         Slots {
             rename: width(&[RENAME]),
             opening: width(&[OPENING]),
             hide: width(&[HIDE, SHOW]),
-            delete: width(&[DELETE, SURE]) + 2.0 * OUTLINE,
+            // Outlined before it is armed.
+            delete: width(&[DELETE, SURE]) + 2.0 * buttons::OUTLINE,
         }
     }
 }

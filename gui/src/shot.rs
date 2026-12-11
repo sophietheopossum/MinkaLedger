@@ -2567,7 +2567,11 @@ fn payments_pixels(
                     .rows
                     .with_untracked(|rows| rows.iter().position(|row| row.id == made.paid_off))
                     .ok_or("the card paid off is not listed")?;
-                anti_webui::prelude::scroll_row_into_view(p.inputs.list, at, payments::ROW_H);
+                anti_webui::prelude::scroll_row_into_view(
+                    p.inputs.list,
+                    at,
+                    crate::kit::register::ROW_H,
+                );
                 ui.update();
                 if shown == Register::ThreadArmed {
                     press_on(ui, payments::thread::model::UNLINK)?;
