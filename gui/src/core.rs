@@ -36,6 +36,11 @@
 //!   (Ledger.qml:57-65). From when it is sent until it is settled, whatever
 //!   it comes to, it is counted in [`Status::writing`]: the core answers in
 //!   the order it was asked, so a write sent meanwhile is done after it.
+//!   [`Core::write_owning`] sends one whose refusal of one code its caller
+//!   says in words of its own: that refusal leaves the header as it was,
+//!   and any other is the header's as a write's is. The payments' editor
+//!   and the account manager send a new day so, which the core refuses
+//!   when it would turn a link round (`kit::redate`).
 //!
 //! When the core exits, nothing starts it again: for a core like this one
 //! an exit is an error to surface (CoreProcess.qml:29-31). Every call that
@@ -257,10 +262,11 @@ enum Kind {
 /// order (Ledger.qml:40-47, :59-64).
 ///
 /// Only the core's own word reaches the header: its refusal sets the error
-/// line and its result clears it. A call that was not sent, or that the
+/// line and its result clears it. A refusal coded `own`, which the caller
+/// says itself, leaves it as it was. A call that was not sent, or that the
 /// core's exit answered, leaves the header as the exit left it, which says
 /// why the core is gone.
-fn settled(status: Status, kind: Kind, answer: Answer) -> Reply {
+fn settled(status: Status, kind: Kind, own: Option<&str>, answer: Answer) -> Reply {
     let reply = match answer {
         Answer::Reply(Ok(result)) => Ok(result),
         Answer::Reply(Err(error)) => Err(Failed::refused(&error)),
@@ -283,6 +289,7 @@ fn settled(status: Status, kind: Kind, answer: Answer) -> Reply {
                     status.revision.update(|revision| *revision += 1);
                 }
             }
+            Err(Failed::Refused { code, .. }) if own == Some(code.as_str()) => {}
             Err(refused @ Failed::Refused { .. }) => status.error.set(refused.to_string()),
             Err(Failed::NotRunning | Failed::Stopped) => {}
         }
@@ -424,22 +431,36 @@ impl Core {
     /// [`Failed::Stopped`] if the core exits first, or here and now with
     /// [`Failed::NotRunning`] when no core runs.
     pub fn request(&self, method: &str, params: Value, on_reply: impl FnOnce(Reply) + 'static) {
-        self.call(Kind::Request, method, params, on_reply);
+        self.call(Kind::Request, None, method, params, on_reply);
     }
 
     /// A call whose refusal is expected: the header is not touched.
     pub fn quiet(&self, method: &str, params: Value, on_reply: impl FnOnce(Reply) + 'static) {
-        self.call(Kind::Quiet, method, params, on_reply);
+        self.call(Kind::Quiet, None, method, params, on_reply);
     }
 
     /// A write: a request that bumps the revision when the core answers it.
     pub fn write(&self, method: &str, params: Value, on_reply: impl FnOnce(Reply) + 'static) {
-        self.call(Kind::Write, method, params, on_reply);
+        self.call(Kind::Write, None, method, params, on_reply);
+    }
+
+    /// A write whose refusal coded `own`, when one is given, its caller
+    /// says in words of its own: that refusal leaves the header as it was.
+    /// Anything else is as [`Core::write`]'s.
+    pub fn write_owning(
+        &self,
+        own: Option<&'static str>,
+        method: &str,
+        params: Value,
+        on_reply: impl FnOnce(Reply) + 'static,
+    ) {
+        self.call(Kind::Write, own, method, params, on_reply);
     }
 
     fn call(
         &self,
         kind: Kind,
+        own: Option<&'static str>,
         method: &str,
         params: Value,
         on_reply: impl FnOnce(Reply) + 'static,
@@ -448,7 +469,7 @@ impl Core {
         if kind == Kind::Write {
             status.writing.update(|writing| *writing += 1);
         }
-        let settle = move |answer| on_reply(settled(status, kind, answer));
+        let settle = move |answer| on_reply(settled(status, kind, own, answer));
         match &self.backend {
             Backend::Child(client) => client.request(method, params, settle),
             Backend::Local(answers) => {
@@ -819,6 +840,36 @@ done
     }
 
     #[test]
+    fn a_write_that_owns_a_refusal_leaves_the_header_to_its_caller_for_that_refusal_alone() {
+        let (_scratch, status, core) = started("owning");
+        let heard = Heard::default();
+        let said = "those two payments are linked already";
+        let owned = Some("already_linked");
+        // The refusal it owns: its caller hears it, the header does not, and
+        // it is no longer in flight.
+        core.write_owning(owned, "link.create", json!({}), hear(&heard, "owned"));
+        until_heard(&heard, 1);
+        assert_eq!(heard.borrow()[0], ("owned", refused("already_linked", said)));
+        assert_eq!(status.error.get_untracked(), "");
+        assert_eq!(status.writing.get_untracked(), 0);
+        // One that owns another code: the refusal is the header's, as any
+        // write's is.
+        core.write_owning(Some("backwards_link"), "link.create", json!({}), hear(&heard, "other"));
+        until_heard(&heard, 2);
+        assert_eq!(status.error.get_untracked(), said);
+        // The one it owns leaves what the header says as it was.
+        core.write_owning(owned, "link.create", json!({}), hear(&heard, "again"));
+        until_heard(&heard, 3);
+        assert_eq!(status.error.get_untracked(), said);
+        // Done, it is a write: the header is cleared and the revision bumped.
+        core.write_owning(owned, "account.create", json!({ "name": "Savings" }), hear(&heard, "made"));
+        until_heard(&heard, 4);
+        assert!(heard.borrow()[3].1.is_ok());
+        assert_eq!(status.error.get_untracked(), "");
+        assert_eq!(status.revision.get_untracked(), 1);
+    }
+
+    #[test]
     fn a_write_is_counted_in_flight_from_when_it_is_sent_until_it_is_settled_whatever_it_comes_to() {
         let (_scratch, status, core) = started("writing");
         let heard = Heard::default();
@@ -894,7 +945,7 @@ done
         // A call made now fails before it returns, whatever its kind, and
         // the header keeps saying why the core is gone.
         for (who, call) in [("load", Kind::Request), ("write", Kind::Write), ("quiet", Kind::Quiet)] {
-            core.call(call, "account.list", json!({}), hear(&heard, who));
+            core.call(call, None, "account.list", json!({}), hear(&heard, who));
         }
         assert_eq!(
             heard.borrow()[4..],

@@ -5,7 +5,9 @@
 
 use super::model::*;
 use super::*;
-use crate::core::tests::{Scratch, book as named_book, fake_program, holding, scratch};
+use crate::core::tests::{
+    Scratch, book as named_book, fake_program, holding, quoted, scratch, scripted,
+};
 use crate::core::{Core, Failed};
 use crate::frame::HEIGHT;
 use crate::frame::tests::{NONE, Open, Throwaway, quads, token};
@@ -987,6 +989,87 @@ fn when_the_core_stops_mid_write_the_status_line_says_to_check() {
     assert_eq!(o.drawn_in(line), token(WARN_AMBER));
 }
 
+#[test]
+fn an_openings_refusal_for_a_link_turned_round_says_nothing_once_its_editor_has_closed() {
+    // The book's card, its opening linked to a payment on 1/11/2026, whose
+    // answers the fake core gives; the chain is held until it is let go.
+    let t = Throwaway::seeded("manager-redate-late-book");
+    let id = |name: &str| {
+        t.call("account.list", json!({}))
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|account| account["name"] == name)
+            .unwrap()["id"]
+            .as_i64()
+            .unwrap()
+    };
+    let (card, current) = (id("Card"), id("Current"));
+    let opening = t.call("account.opening", json!({ "id": card }));
+    let first = opening["txn_id"].as_i64().unwrap();
+    let paid = t.call(
+        "txn.create",
+        json!({
+            "occurred_on": "2026-11-01", "description": "Card payment",
+            "postings": [
+                { "account_id": current, "amount_minor": -5_000 },
+                { "account_id": card, "amount_minor": 5_000 },
+            ],
+        }),
+    )["id"]
+        .as_i64()
+        .unwrap();
+    t.call("link.create", json!({ "from_txn": first, "to_txn": paid }));
+    let chain = t.call("link.chain", json!({ "txn_id": first }));
+    let scratch = scratch("manager-redate-late");
+    let arms = format!(
+        r#"        currency.list) answer "$line" {} ;;
+        account.opening) answer "$line" {} ;;
+        account.set_opening) printf '{{"id":%s,"error":{{"code":"backwards_link","message":"the link would run backwards"}}}}\n' "$(id_of "$line")" ;;
+        link.chain) held=$line ;;
+        release) answer "$held" {}; answer "$line" '[]' ;;"#,
+        quoted(&t.call("currency.list", json!({}))),
+        quoted(&opening),
+        quoted(&chain),
+    );
+    let mut o = over_the_fake(scripted(&scratch, &arms));
+    let (state, m) = (o.state, o.state.manager);
+    let saved_on_a_day_after = |o: &mut Open, chains: usize| {
+        m.date.set("2/11/2026".into());
+        o.sync();
+        o.click_on("Save");
+        heard_all(state);
+        assert_eq!(scratch.asked("link.chain").len(), chains);
+    };
+    let released = |o: &mut Open| {
+        state.request("release", json!({}), |_| {});
+        heard_all(state);
+        heard_all(state);
+        o.sync();
+    };
+    let opened = |o: &mut Open| {
+        o.click_beside("Card", OPENING);
+        heard_all(state);
+        o.sync();
+        assert!(m.open.get_untracked().is_some());
+    };
+    // The opening still open as the chain answers: the link is named.
+    opened(&mut o);
+    saved_on_a_day_after(&mut o, 1);
+    released(&mut o);
+    let words = format!(
+        "#{first} → #{paid} would run backwards: #{first} would be dated 2/11/2026, after \
+         #{paid} on 1/11/2026; unlink them first"
+    );
+    assert_eq!(m.said.get_untracked(), Some(Said::error(words)));
+    // Closed before it answers: nothing is said.
+    saved_on_a_day_after(&mut o, 2);
+    o.click_beside("Card", OPENING);
+    assert_eq!(m.open.get_untracked(), None);
+    released(&mut o);
+    assert_eq!(m.said.get_untracked(), None);
+}
+
 // ---- over a book ----
 
 /// The window over a throwaway book, seeded as the pictures' is, with an
@@ -1095,6 +1178,53 @@ fn over_a_book_an_opening_is_set_kept_with_its_sign_and_removed() {
     b.o.click_on("Save");
     assert_eq!(opening(&b, "Holiday fund"), json!(null));
     assert!(b.o.says("Holiday fund: opening balance removed"));
+}
+
+#[test]
+fn over_a_book_an_openings_new_day_that_would_turn_its_link_round_is_said_in_the_windows_words() {
+    // Sophie's answer, 11/12/2026. The card's opening, owed 120.00 on
+    // 15/10/2026 (`seed`), linked to a payment to the card on 1/11/2026.
+    let mut b = Booked::new("manager-redate");
+    let m = b.o.state.manager;
+    let id = |b: &Booked, name: &str| b.account(name)["id"].as_i64().unwrap();
+    let (card, current) = (id(&b, "Card"), id(&b, "Current"));
+    let opening = |b: &Booked| b.call("account.opening", json!({ "id": card }));
+    let first = opening(&b)["txn_id"].as_i64().unwrap();
+    let paid = b.call(
+        "txn.create",
+        json!({
+            "occurred_on": "2026-11-01", "description": "Card payment",
+            "postings": [
+                { "account_id": current, "amount_minor": -5_000 },
+                { "account_id": card, "amount_minor": 5_000 },
+            ],
+        }),
+    )["id"]
+        .as_i64()
+        .unwrap();
+    b.call("link.create", json!({ "from_txn": first, "to_txn": paid }));
+    b.o.click_beside("Card", OPENING);
+    m.date.set("2/11/2026".into());
+    b.o.click_on("Save");
+    let words = format!(
+        "#{first} → #{paid} would run backwards: #{first} would be dated 2/11/2026, after \
+         #{paid} on 1/11/2026; unlink them first"
+    );
+    assert_eq!(m.said.get_untracked(), Some(Said::error(words.clone())));
+    // The header does not say it as well, in the core's words.
+    assert_eq!(b.o.state.core.error.get_untracked(), "");
+    let line = b.o.text(&words);
+    assert_eq!(b.o.drawn_in(line), token(WARN_AMBER));
+    // Nothing was written, and the editor stays with the day typed.
+    let kept = opening(&b);
+    assert_eq!((&kept["occurred_on"], &kept["amount_minor"]), (&json!("2026-10-15"), &json!(-12_000)));
+    assert_eq!(m.date.get_untracked(), "2/11/2026");
+    assert!(m.open.get_untracked().is_some());
+    // The day of the payment it leads to is forward: saved.
+    m.date.set("1/11/2026".into());
+    b.o.click_on("Save");
+    assert_eq!(opening(&b)["occurred_on"], json!("2026-11-01"));
+    assert_eq!(m.said.get_untracked(), None);
 }
 
 #[test]

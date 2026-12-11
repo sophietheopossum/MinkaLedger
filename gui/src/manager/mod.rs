@@ -54,7 +54,11 @@
 //!   unchanged keeps it, where the QML showed the size of both and so
 //!   turned an overdrawn asset's about (:369-373, `model::opening_fields`);
 //!   its day is the kit's date field, d/M/yyyy, checked before it is saved,
-//!   where the QML sent what was typed (:375-385);
+//!   where the QML sent what was typed (:375-385); a day the core refuses
+//!   because it would turn one of the opening payment's links round is
+//!   said in the window's words, naming the link and both days d/M/yyyy,
+//!   and not in the header as well (`kit::redate`; Sophie's answer,
+//!   11/12/2026), where the QML's footer shows the core's own (:82);
 //! - an opening balance the core could not be asked for is said on the
 //!   status line, where the QML's editor stayed shut and said nothing
 //!   (:64-66), and so is one that came before currency.list said its
@@ -89,8 +93,11 @@ use crate::kit::arm::{Arming, arming_button};
 use crate::kit::buttons;
 use crate::kit::date::{DATE_W, date_field, for_core};
 use crate::kit::focus::{done_with, give_the_keys, within};
-use crate::kit::messages::{Said, Write, fault, faults, status_line, write_once, write_once_or};
+use crate::kit::messages::{
+    Said, Write, fault, faults, status_line, write_once, write_once_or, write_once_owning,
+};
 use crate::kit::money::{money_field, reading};
+use crate::kit::redate;
 use crate::kit::rows::{FIELD_GAP, beside};
 use crate::model::Scales;
 use crate::model::reply;
@@ -159,6 +166,10 @@ pub struct Manager {
     /// The opening balance typed, and its day, as typed.
     pub amount: Signal<String>,
     pub date: Signal<String>,
+    /// The payment of the opening balance open in the editor, if the
+    /// account has one: a new day the core refuses for turning one of its
+    /// links round is said of it (`kit::redate`).
+    pub opening: Signal<Option<i64>>,
     /// The account whose delete is armed (`armed`, :37).
     pub armed: Signal<Option<i64>>,
     /// A write is in flight (`saving`, :45).
@@ -181,6 +192,7 @@ impl Manager {
             refused: signal(None),
             amount: signal(String::new()),
             date: signal(String::new()),
+            opening: signal(None),
             armed: signal(None),
             saving: signal(false),
             said: signal(None),
@@ -663,10 +675,12 @@ fn start_opening(state: AppState, row: Row) {
             }
             Ok(opening) => {
                 let scales = state.loaded.with_untracked(|loaded| loaded.scales());
+                let txn = opening.as_ref().map(|opening| opening.txn_id);
                 let (amount, day) = opening_fields(&row, opening, &scales, today);
                 batch(|| {
                     m.amount.set(amount);
                     m.date.set(day);
+                    m.opening.set(txn);
                     m.open.set(Some(Editing {
                         id: row.id,
                         editor: Editor::Opening,
@@ -755,25 +769,36 @@ fn save_name(state: AppState, this: Memo<Option<Row>>) {
 
 /// Save in the opening balance's editor, or Enter there, while it may be
 /// saved (`saveOpening`, :74-100): once the core has set or removed it, the
-/// editor closes and a snackbar says which.
+/// editor closes and a snackbar says which. A new day refused for turning
+/// one of the opening payment's links round is said in the window's
+/// words, naming the link, and not in the header as well, while the
+/// account's opening is still open (`kit::redate`); any other refusal as
+/// the core words it, as the QML did (:82).
 fn save_opening(state: AppState, this: Memo<Option<Row>>, params: Memo<Option<Value>>) {
     let m = state.manager;
     let (Some(row), Some(params)) = (untrack(|| this.get()), untrack(|| params.get())) else {
         return;
     };
     let minor = params["amount_minor"].as_i64().unwrap_or_default();
-    write_once(
-        state,
-        m.saving,
-        m.said,
-        Write::Change,
-        "account.set_opening",
-        params,
-        move |_| {
-            close(state);
-            state.confirm(opening_saved(&row.name, minor));
-        },
-    );
+    let (sent, txn) = (params.clone(), m.opening.get_untracked());
+    let editing = Editing {
+        id: row.id,
+        editor: Editor::Opening,
+    };
+    let still = move || m.open.get_untracked() == Some(editing);
+    let own = txn.map(|_| redate::BACKWARDS_LINK);
+    write_once_owning(state, m.saving, m.said, own, "account.set_opening", params, move |reply| {
+        match (reply, txn) {
+            (Ok(_), _) => {
+                close(state);
+                state.confirm(opening_saved(&row.name, minor));
+            }
+            (Err(failed), Some(txn)) => {
+                redate::said_of(state, m.saving, m.said, still, txn, &sent, failed);
+            }
+            (Err(failed), None) => m.said.set(Some(Said::error(Write::Change.failed(&failed)))),
+        }
+    });
 }
 
 /// "hide" or "show": the account is hidden, or shown again, at once

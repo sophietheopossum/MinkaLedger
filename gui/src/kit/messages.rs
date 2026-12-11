@@ -23,7 +23,7 @@
 //! A reply a panel needs that does not read is said in the panel, in
 //! `warnAmber` monospace ([`faults`]).
 
-use crate::core::Failed;
+use crate::core::{Failed, Reply};
 use crate::model::reply::Unreadable;
 use crate::state::AppState;
 use crate::theme::*;
@@ -324,6 +324,27 @@ pub fn write_once_or(
     done: impl FnOnce(Value) + 'static,
     failed: impl FnOnce(Failed) + 'static,
 ) {
+    write_once_owning(state, busy, said, None, method, params, move |reply| match reply {
+        Ok(result) => done(result),
+        Err(why) => failed(why),
+    });
+}
+
+/// [`write_once_or`], with the core's answer handed whole to `answered`,
+/// for a write whose refusal coded `own`, when one is given, the panel says
+/// in words of its own: the header then leaves that refusal to it and
+/// shows any other, as it shows any write's (`AppState::write_owning`). The
+/// payments' editor and the account manager send a new day so
+/// (`kit::redate`).
+pub fn write_once_owning(
+    state: AppState,
+    busy: Signal<bool>,
+    said: Signal<Option<Said>>,
+    own: Option<&'static str>,
+    method: &str,
+    params: Value,
+    answered: impl FnOnce(Reply) + 'static,
+) {
     if busy.get_untracked() {
         return;
     }
@@ -331,13 +352,10 @@ pub fn write_once_or(
         busy.set(true);
         said.set(None);
     });
-    state.write(method, params, move |reply| {
+    state.write_owning(own, method, params, move |reply| {
         batch(|| {
             busy.set(false);
-            match reply {
-                Ok(result) => done(result),
-                Err(why) => failed(why),
-            }
+            answered(reply);
         });
     });
 }

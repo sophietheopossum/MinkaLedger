@@ -6,7 +6,7 @@
 use super::model::*;
 use super::*;
 use crate::core::Failed;
-use crate::core::tests::Scratch;
+use crate::core::tests::{Scratch, quoted};
 use crate::frame::tests::{CTRL, NONE, Open, Throwaway, token};
 use crate::kit::buttons::SAVING;
 use crate::kit::focus::give_the_keys;
@@ -16,7 +16,7 @@ use crate::model::Scales;
 use crate::model::reply::Posting;
 use crate::model::tests::scales as scales_of;
 use crate::payments::model::{KEPT_NOTE, Pane};
-use crate::payments::open_pane;
+use crate::payments::{close_pane, open_pane};
 use crate::payments::tests::{Over, account, booked, every, id_of, like_a_book};
 use crate::shot::MorePayments;
 use crate::state::Panel;
@@ -24,6 +24,7 @@ use crate::state::tests::heard_all;
 use crate::theme::{TEXT_FAINT, WARN_AMBER};
 use crate::today::tests::day;
 use anti_webui::core::channel::pump;
+use anti_webui::core::geometry::RectI;
 use anti_webui_md3e::icons;
 use minka_ipc::fake::until;
 use serde_json::Value;
@@ -1094,6 +1095,109 @@ fn delete_needs_a_second_press_and_is_disarmed_by_closing_saving_and_another_pan
     assert_eq!(w.p().pane.get_untracked(), None);
     assert!(w.o.says("Butcher: deleted"));
     assert_eq!(w.p().said.get_untracked(), None, "a write that went through says nothing");
+}
+
+#[test]
+fn a_new_date_that_would_turn_a_link_round_is_said_in_the_windows_words_and_not_kept() {
+    // Sophie's answer, 11/12/2026. The card paid off on 25/11/2026 is
+    // linked from the money from savings that day: dated the day before,
+    // the link would run backwards.
+    let (mut w, _, paid_off) = editing("editor-redate", "Card paid off");
+    let from_savings = id_of(&w.t, "From savings");
+    let e = w.p().edit;
+    e.date.set("24/11/2026".into());
+    w.o.sync();
+    w.o.click_on("Save");
+    assert_eq!(w.taken(reply::UPDATE).len(), 1);
+    assert_eq!(w.taken(reply::CHAIN), [json!({ "txn_id": paid_off })]);
+    let words = format!(
+        "#{from_savings} → #{paid_off} would run backwards: #{paid_off} would be dated \
+         24/11/2026, before #{from_savings} on 25/11/2026; unlink them first"
+    );
+    assert_eq!(w.p().said.get_untracked(), Some(Said::error(words.clone())));
+    // The header does not say it as well, in the core's words.
+    assert_eq!(w.state().core.error.get_untracked(), "");
+    // Where its first glyph is: the list's rows cut off at its foot start
+    // in the rest of the line's box.
+    let line = w.o.in_the_panel(&words);
+    assert_eq!(w.o.drawn_in(RectI { width: 4, ..line }), token(WARN_AMBER));
+    // The payment keeps its date, and the editor stays with what was typed.
+    assert_eq!(stored(&w.t, paid_off).unwrap().occurred_on, day(2026, 11, 25));
+    assert_eq!(w.p().pane.get_untracked(), Some(Pane::Edit(paid_off)));
+    assert_eq!(e.date.get_untracked(), "24/11/2026");
+    // The same day as the payment it comes from is forward: saved.
+    e.date.set("25/11/2026".into());
+    e.description.set("Card paid off in full".into());
+    w.o.sync();
+    w.o.click_on("Save");
+    let now = stored(&w.t, paid_off).unwrap();
+    assert_eq!((now.occurred_on, now.description.as_str()), (day(2026, 11, 25), "Card paid off in full"));
+    assert_eq!(w.p().said.get_untracked(), None);
+    // Any other refusal of the same write is the header's as well, as a
+    // write's is: the payment deleted from the book behind the window's back.
+    open_pane(w.state(), Pane::Edit(paid_off));
+    w.o.sync();
+    w.t.call("txn.delete", json!({ "id": paid_off }));
+    e.description.set("Card paid off at last".into());
+    w.o.sync();
+    w.o.click_on("Save");
+    let refused = w.p().said.get_untracked().expect("the refusal is said");
+    assert!(!refused.text.is_empty());
+    assert_eq!(w.state().core.error.get_untracked(), refused.text);
+}
+
+#[test]
+fn a_refusal_for_a_link_turned_round_says_nothing_once_the_editor_has_left_the_payment() {
+    // The chain is held until it is let go, after the editor has moved on.
+    let (mut o, scratch, t, made) = like_a_book("editor-redate-late", |t, made| {
+        let chain = t.call(reply::CHAIN, json!({ "txn_id": made.paid_off }));
+        format!(
+            r#"        txn.update) printf '{{"id":%s,"error":{{"code":"backwards_link","message":"the link would run backwards"}}}}\n' "$(id_of "$line")" ;;
+        link.chain) held=$line ;;
+        release) answer "$held" {}; answer "$line" '[]' ;;"#,
+            quoted(&chain)
+        )
+    });
+    let (state, p) = (o.state, o.state.payments);
+    let (from_savings, paid_off) = (id_of(&t, "From savings"), made.paid_off);
+    let saved_on_the_day_before = |o: &mut Open, chains: usize| {
+        p.edit.date.set("24/11/2026".into());
+        o.sync();
+        o.click_on("Save");
+        heard_all(state);
+        assert_eq!(scratch.asked(reply::CHAIN).len(), chains);
+    };
+    let released = |o: &mut Open| {
+        state.request("release", json!({}), |_| {});
+        heard_all(state);
+        heard_all(state);
+        o.sync();
+    };
+    // On the payment still as the chain answers: the link is named.
+    open_pane(state, Pane::Edit(paid_off));
+    o.sync();
+    saved_on_the_day_before(&mut o, 1);
+    released(&mut o);
+    let words = format!(
+        "#{from_savings} → #{paid_off} would run backwards: #{paid_off} would be dated \
+         24/11/2026, before #{from_savings} on 25/11/2026; unlink them first"
+    );
+    assert_eq!(p.said.get_untracked(), Some(Said::error(words.clone())));
+    // Another payment opened before it answers: nothing is said.
+    saved_on_the_day_before(&mut o, 2);
+    open_pane(state, Pane::Edit(made.cheese));
+    o.sync();
+    released(&mut o);
+    assert_eq!(p.said.get_untracked(), None);
+    // Nor once the editor is closed.
+    open_pane(state, Pane::Edit(paid_off));
+    o.sync();
+    saved_on_the_day_before(&mut o, 3);
+    close_pane(state);
+    o.sync();
+    released(&mut o);
+    assert_eq!(p.said.get_untracked(), None);
+    assert!(!o.says(&words));
 }
 
 #[test]

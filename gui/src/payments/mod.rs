@@ -131,7 +131,7 @@ use crate::core::{Failed, Reply, Status};
 use crate::frame::panel_box_headed;
 use crate::kit::buttons::{self, SAVING};
 use crate::kit::focus::within;
-use crate::kit::messages::{Said, WAITING, Write, faults, status_line, write_once};
+use crate::kit::messages::{Said, WAITING, Write, faults, status_line, write_once_owning};
 use crate::kit::pickers::{account_picker, offered};
 use crate::kit::register::{
     LIST_INSIDE, ROW_H, ROW_RADIUS, ROW_SIDE, amount_cell, boxed, date_cell,
@@ -483,9 +483,30 @@ pub fn write_own(
     done: impl FnOnce(Value) + 'static,
 ) {
     let p = state.payments;
-    write_once(state, p.saving, p.said, Write::Change, method, params, move |answer| {
-        p.own.update(|own| *own += 1);
-        done(answer);
+    write_own_or(state, None, method, params, done, move |failed| {
+        p.said.set(Some(Said::error(Write::Change.failed(&failed))));
+    });
+}
+
+/// [`write_own`], with what went wrong handed to `failed`, and the refusal
+/// coded `own`, when one is given, left to it by the header
+/// (`write_once_owning`): Save says a new day refused for a link in words
+/// of its own (`kit::redate`).
+pub fn write_own_or(
+    state: AppState,
+    own: Option<&'static str>,
+    method: &str,
+    params: Value,
+    done: impl FnOnce(Value) + 'static,
+    failed: impl FnOnce(Failed) + 'static,
+) {
+    let p = state.payments;
+    write_once_owning(state, p.saving, p.said, own, method, params, move |reply| match reply {
+        Ok(answer) => {
+            p.own.update(|own| *own += 1);
+            done(answer);
+        }
+        Err(why) => failed(why),
     });
 }
 

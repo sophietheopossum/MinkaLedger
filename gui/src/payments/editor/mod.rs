@@ -53,6 +53,12 @@
 //!   the pane in `red` (:306, :386, :889-897) and the core stopping on its
 //!   own status line (:105-110); and a snackbar says what was saved or
 //!   deleted, where the QML said nothing;
+//! - a new date the core refuses because it would turn one of the
+//!   payment's links round, so that it ran backwards in time, is said in
+//!   the window's words, naming the link and both days d/M/yyyy, and not
+//!   in the header as well (`kit::redate`; Sophie's answer, 11/12/2026),
+//!   where the QML shows the core's own words in the pane, its days
+//!   2026-12-10 (:384-386);
 //! - the pane scrolls when it is too short for what it holds.
 //!
 //! One write is in flight at a time (`Payments::saving`, shared with "Link
@@ -72,7 +78,7 @@ mod tests;
 
 use super::model::Pane;
 use super::pane::{edit_title, head};
-use super::{close_pane, deleted, keeping, saved, write_own};
+use super::{close_pane, deleted, keeping, saved, write_own, write_own_or};
 use crate::kit::arm::{Arming, arming_button};
 use crate::kit::buttons;
 use crate::kit::date::{DATE_W, date_field};
@@ -81,6 +87,7 @@ use crate::kit::money::{labelled, labelled_money_field};
 use crate::kit::pickers::{
     Suggesting, account_picker_telling, asking, description_picker, offered,
 };
+use crate::kit::redate;
 use crate::kit::rows::{FIELD_GAP, FLOATED_LABEL, cell, line, row, shown_while};
 use crate::model::Scales;
 use crate::model::reply::{self, Balance, Txn};
@@ -280,8 +287,11 @@ fn links(state: AppState) -> i64 {
 /// `payments::saved`), the pane closes and a snackbar says what was saved;
 /// the list is asked for again by the write itself. A refusal, or the core
 /// stopping first, is said on the panel's status line, and the editor stays
-/// as it was. Not while a look at the book is checking the payment, nor
-/// while another tab's write is in flight (`Payments::held`).
+/// as it was: a new date refused for turning one of the payment's links
+/// round in the window's words, naming the link, and not in the header as
+/// well, while the editor is still on the payment (`kit::redate`). Not
+/// while a look at the book is checking the payment, nor while another
+/// tab's write is in flight (`Payments::held`).
 pub fn save(state: AppState, id: i64, checked: Memo<Checked>) {
     let p = state.payments;
     if untrack(|| p.held()) || p.pane.get_untracked() != Some(Pane::Edit(id)) {
@@ -293,8 +303,11 @@ pub fn save(state: AppState, id: i64, checked: Memo<Checked>) {
     p.edit.armed.set(false);
     let place = keeping(state, id);
     let typed = p.edit.description.get_untracked().trim().to_owned();
-    write_own(
+    let sent = params.clone();
+    let still = move || p.pane.get_untracked() == Some(Pane::Edit(id));
+    write_own_or(
         state,
+        Some(redate::BACKWARDS_LINK),
         reply::UPDATE,
         params,
         move |answer| {
@@ -303,6 +316,7 @@ pub fn save(state: AppState, id: i64, checked: Memo<Checked>) {
             close_pane(state);
             state.confirm(saved_words(&description));
         },
+        move |failed| redate::said_of(state, p.saving, p.said, still, id, &sent, failed),
     );
 }
 

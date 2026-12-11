@@ -30,7 +30,9 @@
 //! - [`choose`]: the desktop's file chooser, one at a time, the buttons
 //!   that open it, and the session's places, from which a path is shown;
 //! - [`register`]: a dense register's list, its box, and its rows' date
-//!   and amount, the payments register's and the import tab's.
+//!   and amount, the payments register's and the import tab's;
+//! - [`redate`]: what a panel says when the core refuses a payment's new
+//!   date for turning one of its links round.
 //!
 //! Nothing here decides what is written to the book: `messages` sends a
 //! form's write as the form made it. The kit's own call to the core is the
@@ -54,6 +56,7 @@ pub mod messages;
 #[allow(dead_code)]
 pub mod money;
 pub mod pickers;
+pub mod redate;
 pub mod register;
 pub mod route;
 pub mod rows;

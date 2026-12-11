@@ -544,6 +544,19 @@ impl AppState {
         self.calls().write(method, params, on_reply);
     }
 
+    /// A write whose refusal coded `own`, when one is given, the panel that
+    /// sent it says in words of its own (`Core::write_owning`): the header
+    /// leaves that refusal to it, and shows any other as a write's.
+    pub fn write_owning(
+        self,
+        own: Option<&'static str>,
+        method: &str,
+        params: Value,
+        on_reply: impl FnOnce(Reply) + 'static,
+    ) {
+        self.calls().write_owning(own, method, params, on_reply);
+    }
+
     /// The open accounts, as the forms offer them
     /// (`Loaded::open_accounts`), for a form to read.
     pub fn open_accounts(self) -> Memo<Vec<Balance>> {
