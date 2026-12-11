@@ -161,6 +161,26 @@ impl Window {
         }
     }
 
+    /// Two clicks at one point 100 ms apart, which the toolkit counts as a
+    /// double click.
+    fn double_click(&mut self, x: f32, y: f32) {
+        self.pointer_at(x, y);
+        self.time += 1_000;
+        for time in [self.time, self.time + 100] {
+            for pressed in [true, false] {
+                self.ui.handle_event(WindowEvent::PointerButton {
+                    position: PointF::new(x, y),
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::default(),
+                    time,
+                });
+                self.sync();
+            }
+        }
+        self.time += 100;
+    }
+
     /// A click in the middle of what `node` is.
     fn click_on(&mut self, node: NodeRef) {
         self.sync();
@@ -1453,6 +1473,58 @@ fn the_arming_button_arms_acts_on_the_second_click_and_disarms_after_its_time() 
     assert!(w.says("delete"));
     assert_eq!(acted_timed.get(), 0, "disarming is not acting");
     assert!(armed.get_untracked(), "the other has no time");
+}
+
+#[test]
+fn a_double_click_only_arms_an_arming_button_and_a_click_after_it_acts() {
+    // Sophie's pick, 11/12/2026: one double click from habit used to
+    // arm and act at once, deleting an account or reverting an import.
+    type Made = (Signal<bool>, Signal<bool>, Signal<bool>, Rc<Cell<u32>>);
+    let made: Rc<RefCell<Option<Made>>> = Rc::default();
+    let out = made.clone();
+    let mut w = Window::new(move || {
+        let (tonal, filled, amber) = (signal(false), signal(false), signal(false));
+        let acted = Rc::new(Cell::new(0));
+        *out.borrow_mut() = Some((tonal, filled, amber, acted.clone()));
+        let (a, b, c) = (acted.clone(), acted.clone(), acted);
+        div()
+            .flex()
+            .flex_row()
+            .gap(40.0_f32)
+            .child(arming_button(
+                Arming::new("×", "sure?"),
+                tonal,
+                move || a.set(a.get() + 1),
+            ))
+            .child(arming_button(
+                Arming::new("Save", "Confirm").filled(node_ref()),
+                filled,
+                move || b.set(b.get() + 1),
+            ))
+            .child(arming_button(
+                Arming::new("Delete", "Delete permanently").warning(node_ref()),
+                amber,
+                move || c.set(c.get() + 1),
+            ))
+    });
+    let (tonal, filled, amber, acted) = made.borrow_mut().take().expect("built");
+    let kinds = [
+        ("×", "sure?", tonal),
+        ("Save", "Confirm", filled),
+        ("Delete", "Delete permanently", amber),
+    ];
+    for (idle, armed_words, armed) in kinds {
+        let before = acted.get();
+        let (x, y) = text_middle(&mut w, idle);
+        w.double_click(x, y);
+        assert!(armed.get_untracked(), "{idle:?}: a double click arms it");
+        assert!(w.says(armed_words), "{idle:?}");
+        assert_eq!(acted.get(), before, "{idle:?}: and does not act");
+        let (x, y) = text_middle(&mut w, armed_words);
+        w.click(x, y);
+        assert_eq!(acted.get(), before + 1, "{idle:?}: a click after it acts");
+        assert!(!armed.get_untracked(), "{idle:?}");
+    }
 }
 
 #[test]

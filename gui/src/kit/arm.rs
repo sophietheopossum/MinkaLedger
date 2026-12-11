@@ -109,7 +109,10 @@ impl Arming {
 
 /// An arming button: `armed` says whether it is armed, and is what its
 /// panel disarms it by. A click arms it; a click while it is armed disarms
-/// it and calls `act`.
+/// it and calls `act`. The second press of a double click is not that
+/// click: a double click only arms it (Sophie's pick, 11/12/2026), so that
+/// one from habit takes nothing away. A click after it acts, as do the
+/// keys.
 pub fn arming_button(
     style: Arming,
     armed: impl Into<Binding<bool>>,
@@ -127,6 +130,11 @@ pub fn arming_button(
     // The disarming that waits, if there is one: a click that acts or arms
     // again starts over.
     let waiting: Rc<Cell<Option<Timeout>>> = Rc::default();
+    // What the toolkit counted the last press on the button as: 2 for the
+    // second of a double click. Taken by the click it ends in, so a press
+    // from the keys finds 0.
+    let presses: Rc<Cell<u32>> = Rc::default();
+    let counted = presses.clone();
     let both = (idle.clone(), armed_words.clone());
     let words = move || {
         if armed.get() {
@@ -138,6 +146,9 @@ pub fn arming_button(
     let flip = Binding::new(
         move || armed.get(),
         move |arm: bool| {
+            if counted.replace(0) >= 2 && !arm {
+                return;
+            }
             if let Some(running) = waiting.take() {
                 running.cancel();
             }
@@ -152,18 +163,19 @@ pub fn arming_button(
             }
         },
     );
-    if let Some(keys) = main {
+    let button = if let Some(keys) = main {
         let off = move || disabled.as_ref().is_some_and(|off| off());
-        return submit(keys, words, off, move || flip.set(!flip.get_untracked()));
-    }
-    if let Some(keys) = warning {
-        return in_error_colours(keys, both, armed, disabled, flip);
-    }
-    let mut look = ButtonStyle::tonal().size(ButtonSize::ExtraSmall);
-    if let Some(off) = disabled {
-        look = look.disabled_when(move || off());
-    }
-    styled_toggle_button(words, flip, look)
+        submit(keys, words, off, move || flip.set(!flip.get_untracked()))
+    } else if let Some(keys) = warning {
+        in_error_colours(keys, both, armed, disabled, flip)
+    } else {
+        let mut look = ButtonStyle::tonal().size(ButtonSize::ExtraSmall);
+        if let Some(off) = disabled {
+            look = look.disabled_when(move || off());
+        }
+        styled_toggle_button(words, flip, look)
+    };
+    button.on_pointer_down(move |press| presses.set(press.click_count))
 }
 
 /// The arming button in the error colours ([`Arming::warning`]): the

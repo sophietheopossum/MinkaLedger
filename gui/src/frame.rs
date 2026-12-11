@@ -621,6 +621,12 @@ pub(crate) mod tests {
     use std::path::Path;
     use std::time::{Duration, Instant};
 
+    thread_local! {
+        /// When the last click was: each is a second after it, so that no
+        /// two are a double click.
+        static CLICKED_AT: Cell<u32> = const { Cell::new(0) };
+    }
+
     /// Whether the button that says `label`, the one text that does in the
     /// window, is off.
     pub(crate) fn is_off(label: &str) -> bool {
@@ -778,13 +784,17 @@ pub(crate) mod tests {
                 modifiers: Modifiers::default(),
             });
             self.ui.update();
+            let time = CLICKED_AT.with(|at| {
+                at.set(at.get() + 1_000);
+                at.get()
+            });
             for pressed in [true, false] {
                 self.ui.handle_event(WindowEvent::PointerButton {
                     position,
                     button: PointerButton::Primary,
                     pressed,
                     modifiers: Modifiers::default(),
-                    time: 0,
+                    time,
                 });
                 self.ui.update();
             }
