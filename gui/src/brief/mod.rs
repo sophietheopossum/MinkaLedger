@@ -7,7 +7,9 @@
 //! each month and how low a projected balance goes, the expense accounts
 //! whose latest month moved against their usual one, and what the book
 //! cannot tell; "Copy for a model" puts the core's answer, all of it, on
-//! the clipboard.
+//! the clipboard, and "Save…" has the core write it to a file chosen in the
+//! desktop's file chooser (`kit::choose`, :82-101), the brief as of today
+//! over six months: the file is byte for byte what a model is handed.
 //!
 //! The brief is asked for when the panel shows and has none, and again
 //! whenever the book is written to while it shows; once the book is
@@ -16,9 +18,25 @@
 //! is asked the panel says "reading the book…", under its head, with the
 //! brief it had still under that (:50-57).
 //!
-//! What differs from the QML, each a default told to Sophie (8/12/2026),
-//! or for the reason given:
-//! - there is no Save… yet, which comes with the file chooser;
+//! What differs from the QML, each a default told to Sophie (8/12/2026,
+//! and for Save…, 11/12/2026), or for the reason given:
+//! - Save… is md3e's outlined button, and says "choosing…" while its
+//!   chooser shows; it is off while another chooser shows too (:138-142);
+//! - the chooser suggests a dated name with ".json" on it, where the QML's
+//!   suggested none and added ".json" to a name typed without it (:85):
+//!   the portal's chooser adds nothing, and the file is written by the
+//!   name she confirmed, never one she did not see;
+//! - a file chosen that is the book itself, or one SQLite keeps beside it,
+//!   is refused before anything is written, in `warnAmber` on the line a
+//!   save is said on, "that is this book's own file — choose another"
+//!   (`kit::choose::books_own`), as the core refuses it (Sophie's pick,
+//!   11/12/2026);
+//! - "written to PATH" is `okGreen` and a failed save `warnAmber`, each on
+//!   a line of its own under the head, where the QML said either in `text`
+//!   on its one line (:98, :345-352); the core's refusal of a save is said
+//!   there alone, not in the header too (`AppState::quiet`); the path is
+//!   from her home, "~/…", as the back up tab's are, where the QML's was
+//!   whole (:98);
 //! - the tiles are md3e's outlined cards, filled `surfaceRaised` as the
 //!   QML's boxes were, and outlined `red` when a balance goes below zero
 //!   (:151-229); Refresh is md3e's outlined button and "Copy for a model"
@@ -51,9 +69,11 @@ pub mod model;
 #[cfg(test)]
 mod tests;
 
+use crate::core::Reply;
 use crate::frame::panel_box_headed;
-use crate::kit::buttons;
-use crate::kit::messages::{READING, Said, fault, faults, status_line};
+use crate::kit::buttons::{self, SAVING};
+use crate::kit::choose::{self, Ask, Asker, JSON_FILES, pretty};
+use crate::kit::messages::{READING, Said, Write, fault, faults, status_line};
 use crate::model::reply::{self, Brief, Limit, Usual};
 use crate::overview::SCROLLBAR_ZONE;
 use crate::state::{AppState, Panel};
@@ -99,6 +119,10 @@ pub struct Briefing {
     pub refused: Signal<Option<String>>,
     /// The panel's box.
     pub panel: NodeRef,
+    /// The brief is being written to a file (`saving`, :24).
+    pub saving: Signal<bool>,
+    /// What the last save came to (`note`, :98).
+    pub saved: Signal<Option<Said>>,
     /// Bumped when the brief is asked for and when it is let go: an answer
     /// to what was asked before is not kept.
     asked: Signal<u64>,
@@ -113,6 +137,8 @@ impl Briefing {
             reading: signal(false),
             refused: signal(None),
             panel: node_ref(),
+            saving: signal(false),
+            saved: signal(None),
             asked: signal(0),
         }
     }
@@ -135,6 +161,8 @@ pub fn panel(state: AppState) -> Div {
         .min_h(0.0_f32)
         .child(faults(move || vec![read.with(fault)]))
         .child(status_line(move || said(b)))
+        .child(status_line(move || b.saved.get()))
+        .child(choose::unavailable_line(state, WITHOUT_A_CHOOSER))
         .child(
             div()
                 .flex_1()
@@ -164,8 +192,9 @@ fn said(b: Briefing) -> Option<Said> {
 }
 
 /// The head (:107-143): BRIEF, the months it looks back over in faint
-/// monospace, then Refresh and "Copy for a model", which is on while there
-/// is an answer to copy.
+/// monospace, then Refresh, "Copy for a model", which is on while there
+/// is an answer to copy, and "Save…", which is on while there is one and
+/// none is being written.
 fn head(state: AppState, shown: Memo<Option<Brief>>) -> Div {
     let b = state.brief;
     div()
@@ -214,6 +243,14 @@ fn head(state: AppState, shown: Memo<Option<Brief>>) -> Div {
                     .on_click(move |_| copy(state)),
             ),
         )
+        .child(choose::button(
+            state,
+            Asker::Brief,
+            move || if b.saving.get() { SAVING } else { SAVE },
+            || false,
+            move || b.answer.with(Option::is_none) || b.saving.get(),
+            move || save(state),
+        ))
 }
 
 /// What the brief shows of `brief`: the two tiles, the changes against the
@@ -452,4 +489,58 @@ fn copy(state: AppState) {
     };
     set_clipboard(ClipboardKind::Clipboard, for_a_model(&answer));
     state.confirm(COPIED);
+}
+
+/// "Save…" (:82-101): the chooser for a file to save the brief to, and,
+/// once one is chosen, the core asked to write it there.
+fn save(state: AppState) {
+    let today = state.today.get_untracked();
+    let ask = Ask::save(SAVE_TITLE)
+        .filter(JSON_FILES.0, JSON_FILES.1)
+        .name(save_name(today));
+    state
+        .chooser
+        .ask(Asker::Brief, ask, move |path| save_to(state, path));
+}
+
+/// The brief as of today written by the core to `path`, unless a save is
+/// in flight already (:89-99), or `path` is one of the book's own files,
+/// which is said, and nothing is sent.
+pub(crate) fn save_to(state: AppState, path: String) {
+    let b = state.brief;
+    if b.saving.get_untracked() {
+        return;
+    }
+    if choose::books_own(state, &path) {
+        b.saved.set(Some(Said::error(choose::BOOKS_OWN)));
+        return;
+    }
+    batch(|| {
+        b.saving.set(true);
+        b.saved.set(None);
+    });
+    let today = state.today.get_untracked();
+    state.quiet(reply::BRIEF, save_params(today, &path), move |answer| {
+        saved(state, answer)
+    });
+}
+
+/// What the core said of the save: where it wrote the brief, or why it did
+/// not (:98), or that it stopped before it said (:43-46).
+pub(crate) fn saved(state: AppState, answer: Reply) {
+    let b = state.brief;
+    let said = match answer {
+        Ok(answer) => match reply::written(reply::BRIEF, &answer) {
+            Ok(written) => {
+                let home = state.places.with_untracked(|places| places.home.clone());
+                Said::done(written_to(&pretty(&home, &written)))
+            }
+            Err(unread) => Said::error(unread.to_string()),
+        },
+        Err(failed) => Said::error(Write::Brief.failed(&failed)),
+    };
+    batch(|| {
+        b.saving.set(false);
+        b.saved.set(Some(said));
+    });
 }

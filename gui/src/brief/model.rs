@@ -54,6 +54,35 @@ pub fn params(today: NaiveDate) -> Value {
     json!({ "as_of": iso(today), "months": MONTHS })
 }
 
+/// The head's third button (:138-142), which says the kit's "Saving…"
+/// while the brief is written.
+pub const SAVE: &str = "Save…";
+
+/// The chooser's title (:84); its filter is the kit's JSON one (:87).
+pub const SAVE_TITLE: &str = "Save the brief";
+
+/// The name the chooser suggests, as of `today`. The QML's suggested none,
+/// and added ".json" to a name typed without it (:85); the portal's adds
+/// nothing, so the name it starts with carries it.
+pub fn save_name(today: NaiveDate) -> String {
+    format!("minka-ledger-brief-{}.json", iso(today))
+}
+
+/// What saving sends: the brief as of `today`, over [`MONTHS`], for the
+/// core to write to `path` itself, so that the file is what a model is
+/// given (:93-97).
+pub fn save_params(today: NaiveDate, path: &str) -> Value {
+    json!({ "as_of": iso(today), "months": MONTHS, "path": path })
+}
+
+/// What saving says once the core wrote the file (:98).
+pub fn written_to(path: &str) -> String {
+    format!("written to {path}")
+}
+
+/// What still works while no chooser can be used.
+pub const WITHOUT_A_CHOOSER: &str = "\"Copy for a model\" still puts the brief on the clipboard.";
+
 /// The expense accounts whose latest month is at least
 /// [`SMALLEST_CHANGE`] from their usual one, either way, in the core's
 /// order, which is the largest change first, [`CHANGES_AT_MOST`] at most

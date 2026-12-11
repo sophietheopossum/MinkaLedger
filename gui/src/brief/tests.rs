@@ -3,17 +3,21 @@
 //! (`seeded-brief.json`), and the panel in a window with no GPU, over a
 //! stand-in core that writes down what it is asked, over a fake core
 //! process that holds the brief until it is told, and over a throwaway
-//! book, made in a test's own directory, through `minka_ledger::Book`.
+//! book, made in a test's own directory, through `minka_ledger::Book`,
+//! with a stand-in for the file chooser (`kit::choose::tests::Fake`). No
+//! test reaches the desktop's chooser.
 
 use super::model::*;
 use super::*;
 use crate::core::Core;
-use crate::core::tests::{book as named_book, scratch};
+use crate::core::tests::{book as named_book, quoted, scratch, scripted};
 use crate::frame::HEIGHT;
-use crate::frame::tests::{Open, Throwaway, quads, token};
+use crate::frame::tests::{Open, Throwaway, is_off, quads, token};
+use crate::kit::choose::tests::{Fake, Shown as Choosing, folder};
+use crate::kit::choose::{Answer, CHOOSING, Places};
 use crate::model::reply::{Committed, HistoryWindow, Lowest};
 use crate::state::Destination;
-use crate::state::tests::{Asked, asked_for, nothing_coming};
+use crate::state::tests::{Asked, asked_for, heard_all, nothing_coming};
 use crate::today::tests::day;
 use anti_webui::core::channel::pump;
 use anti_webui::core::platform::PlatformRequest;
@@ -679,4 +683,87 @@ fn copy_for_a_model_puts_the_cores_answer_on_the_clipboard_as_the_core_writes_it
     assert!(copied[0].contains("\"read_this_first\""), "what the panel does not show too");
     o.sync();
     assert!(o.says(COPIED));
+}
+
+#[test]
+fn the_brief_is_written_by_the_core_where_it_is_chosen_and_said_from_her_home() {
+    let t = Throwaway::seeded("brief-save");
+    let (docs, documents) = folder(&t, "Documents");
+    let mut s = Choosing::over(&t, Panel::Brief, &documents);
+    // Her home is the test's directory, so that the file written is under
+    // it.
+    let home = t.dir.0.to_str().unwrap().to_owned();
+    s.o.state.places.set(Places { home, documents });
+    s.o.click_on(SAVE);
+    let asked = s.chooser.asked.borrow()[0].clone();
+    assert_eq!(asked.title, SAVE_TITLE);
+    assert_eq!(asked.filters, vec![("JSON (*.json)".to_owned(), vec!["*.json".to_owned()])]);
+    assert_eq!(asked.name.as_deref(), Some("minka-ledger-brief-2026-12-05.json"));
+    assert!(s.o.says(CHOOSING));
+    let path = docs.join("brief.json");
+    s.chooser
+        .answer(Answer::Chosen(path.to_str().unwrap().to_owned()));
+    s.o.sync();
+    let sent: Vec<Value> = s
+        .sent(reply::BRIEF)
+        .into_iter()
+        .filter(|params| params.get("path").is_some())
+        .collect();
+    assert_eq!(
+        sent,
+        vec![json!({ "as_of": "2026-12-05", "months": 6, "path": path.to_str().unwrap() })]
+    );
+    let written: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(Some(&written), s.o.state.brief.answer.get_untracked().as_ref());
+    // Said from her home, as the back up tab says a path, in `okGreen`.
+    let line = written_to("~/Documents/brief.json");
+    let at = s.o.text(&line);
+    assert_eq!(s.o.drawn_in(at), token(OK_GREEN));
+    // Saved again, into a folder that is not there: the core's words, in
+    // `warnAmber`, and the header untouched.
+    s.o.click_on(SAVE);
+    let nowhere = docs.join("gone").join("brief.json");
+    s.chooser
+        .answer(Answer::Chosen(nowhere.to_str().unwrap().to_owned()));
+    s.o.sync();
+    let refused = s.o.state.brief.saved.get_untracked().unwrap();
+    assert_eq!(refused.tone, crate::kit::messages::Tone::Error);
+    assert!(refused.text.starts_with(nowhere.to_str().unwrap()), "{}", refused.text);
+    assert_eq!(s.o.state.core.error.get_untracked(), "");
+}
+
+#[test]
+fn a_brief_being_saved_is_off_and_sent_once() {
+    // A core that answers the brief's question with the seeded book's
+    // brief, and holds the brief it is asked to write to a file.
+    let dir = scratch("brief-saving");
+    let arms = format!(
+        "        {brief}) case $line in *'\"path\"'*) ;; *) answer \"$line\" {answer} ;; esac ;;",
+        brief = reply::BRIEF,
+        answer = quoted(&fixture()),
+    );
+    let mut o = Open::over_the_fake(scripted(&dir, &arms), Panel::Brief);
+    let (state, b) = (o.state, o.state.brief);
+    until("the brief is read", || {
+        pump();
+        b.answer.with_untracked(Option::is_some)
+    });
+    let chooser = Fake::on(state);
+    o.sync();
+    o.click_on(SAVE);
+    chooser.answer(Answer::Chosen("/home/someone/brief.json".into()));
+    heard_all(state);
+    o.sync();
+    assert!(b.saving.get_untracked());
+    assert!(is_off(SAVING));
+    assert!(!is_off(COPY));
+    o.click_on(SAVING);
+    heard_all(state);
+    let saves = dir
+        .asked(reply::BRIEF)
+        .into_iter()
+        .filter(|params| params.get("path").is_some())
+        .count();
+    assert_eq!(saves, 1);
+    assert_eq!(chooser.waiting(), 0);
 }
