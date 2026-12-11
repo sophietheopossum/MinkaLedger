@@ -3614,3 +3614,67 @@ fn a_write_happens_once_in_process_as_it_does_over_the_pipe() {
     let entries = answers[4].as_ref().expect("txn.list answers").as_array().unwrap();
     assert_eq!(entries.len(), 1, "one entry was made: {entries:?}");
 }
+
+/// A link runs forward in time, and a new date that would turn one round is refused with the code
+/// link.create refuses a backwards link with, before anything is written: by txn.update, and by
+/// account.set_opening for an opening balance that is linked. The same day is forward.
+#[test]
+fn a_new_date_that_would_turn_a_link_round_is_refused_over_the_wire() {
+    let mut s = Script::new();
+    let current = s.account("Current", "asset");
+    let shop = s.account("Shop", "expense");
+    // Payment 1, Current's opening balance on the 1st; 2, the rent on the 5th; 3, the shop on the
+    // 10th: linked 1 to 2 and 2 to 3.
+    s.call("account.set_opening", json!({ "id": current, "amount_minor": 50_000, "occurred_on": "2026-08-01" }));
+    let paid = |on: &str, description: &str| json!({
+        "occurred_on": on, "description": description,
+        "postings": [{ "account_id": current, "amount_minor": -9_000 }, { "account_id": shop, "amount_minor": 9_000 }],
+    });
+    s.call("txn.create", paid("2026-08-05", "rent"));
+    s.call("txn.create", paid("2026-08-10", "shop"));
+    let links = [
+        s.call("link.create", json!({ "from_txn": 1, "to_txn": 2 })),
+        s.call("link.create", json!({ "from_txn": 2, "to_txn": 3 })),
+    ];
+    let late = s.call("txn.update", json!({ "id": 2, "occurred_on": "2026-08-11", "description": "rent, late" }));
+    let kept = s.call("txn.get", json!({ "id": 2 }));
+    let same_day = s.call("txn.update", json!({ "id": 2, "occurred_on": "2026-08-10" }));
+    let opening_late = s.call("account.set_opening", json!({ "id": current, "amount_minor": 60_000, "occurred_on": "2026-08-12" }));
+    let opening = s.call("account.opening", json!({ "id": current }));
+    let opening_same_day = s.call("account.set_opening", json!({ "id": current, "amount_minor": 60_000, "occurred_on": "2026-08-10" }));
+    let check = s.call("db.check", json!({}));
+    let r = s.run();
+    for id in links {
+        r.ok(id);
+    }
+
+    assert_eq!(
+        r.err(late),
+        (
+            "backwards_link".to_owned(),
+            "the link from payment 2 to payment 3 would run backwards: payment 2 would be dated \
+             2026-08-11, after payment 3 on 2026-08-10; a link runs forward in time, so unlink them \
+             first"
+                .to_owned()
+        )
+    );
+    let rent = r.ok(kept);
+    assert_eq!((rent["occurred_on"].as_str(), rent["description"].as_str()), (Some("2026-08-05"), Some("rent")), "nothing was written");
+    assert_eq!(r.ok(same_day)["occurred_on"], "2026-08-10");
+
+    assert_eq!(
+        r.err(opening_late),
+        (
+            "backwards_link".to_owned(),
+            "the link from payment 1 to payment 2 would run backwards: payment 1 would be dated \
+             2026-08-12, after payment 2 on 2026-08-10; a link runs forward in time, so unlink them \
+             first"
+                .to_owned()
+        )
+    );
+    let was = r.ok(opening);
+    assert_eq!((was["txn_id"].as_i64(), was["occurred_on"].as_str(), was["amount_minor"].as_i64()), (Some(1), Some("2026-08-01"), Some(50_000)), "nothing was written");
+    let moved = r.ok(opening_same_day);
+    assert_eq!((moved["occurred_on"].as_str(), moved["updated"].as_bool()), (Some("2026-08-10"), Some(true)));
+    assert_eq!(r.ok(check)["ok"], true);
+}

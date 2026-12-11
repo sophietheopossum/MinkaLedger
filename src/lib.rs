@@ -256,6 +256,8 @@ impl From<entry::EntryError> for Error {
             E::Chain(_) => "bad_chain",
             E::AlreadyRecorded(_) => "already_recorded",
             E::Invalid(_) => "bad_params",
+            // The code link.create refuses a backwards link with, as the window tells it.
+            E::Backwards(_) => "backwards_link",
             E::Sql(_) => "sql",
         };
         Error { code, message: e.to_string() }
@@ -328,7 +330,7 @@ impl From<link::LinkError> for Error {
             L::NoSuchTxn(_) => "no_such_txn",
             L::SelfLink => "self_link",
             L::Exists(_, _) => "already_linked",
-            L::Backwards { .. } => "backwards_link",
+            L::Backwards { .. } | L::Redated { .. } => "backwards_link",
             L::Sql(_) | L::Unexpected(_) => "sql",
         };
         Error { code, message: e.to_string() }
@@ -892,6 +894,10 @@ fn dispatch(
                 Some(txn) => {
                     let tx = conn.transaction()
                         .map_err(|e| Error { code: "sql", message: e.to_string() })?;
+                    // The opening payment can be linked as any other, and a new day that would
+                    // turn one of its links round is refused before anything is written, as
+                    // txn.update refuses it.
+                    link::redated(&tx, txn, &on)?;
                     tx.execute("UPDATE txn SET occurred_on = ?2 WHERE id = ?1",
                                rusqlite::params![txn, on])
                         .map_err(|e| Error { code: "sql", message: e.to_string() })?;

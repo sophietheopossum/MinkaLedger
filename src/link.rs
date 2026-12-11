@@ -10,7 +10,7 @@
 //! keeping, but it must never determine what you can reach.
 
 use crate::money::Minor;
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 #[derive(Debug)]
@@ -21,6 +21,9 @@ pub enum LinkError {
     Exists(i64, i64),
     /// The payment the link starts from is dated after the one it leads to.
     Backwards { from: i64, from_on: String, to: i64, to_on: String },
+    /// Payment `moved` dated `on` would turn its link from `from` to `to` round: it would come
+    /// after the payment it leads to, or before the one that leads to it, dated `other_on`.
+    Redated { moved: i64, on: String, from: i64, to: i64, other_on: String },
     Unexpected(String),
 }
 
@@ -36,6 +39,15 @@ impl std::fmt::Display for LinkError {
                 "payment {from} is dated {from_on} but payment {to}, which it would lead to, is \
                  dated {to_on}: a link runs forward in time"
             ),
+            LinkError::Redated { moved, on, from, to, other_on } => {
+                let (other, side) = if moved == from { (to, "after") } else { (from, "before") };
+                write!(
+                    f,
+                    "the link from payment {from} to payment {to} would run backwards: payment \
+                     {moved} would be dated {on}, {side} payment {other} on {other_on}; a link runs \
+                     forward in time, so unlink them first"
+                )
+            }
             LinkError::Unexpected(m) => write!(f, "{m}"),
         }
     }
@@ -94,8 +106,9 @@ pub fn create(
     }
     // A link says the money of `from` went on as `to`, so it runs forward in time: `to` is dated
     // on or after `from`, the same day being as forward as a chain's hops may be. Refused before
-    // anything is written. Links already in a book are left as they are, and so are links a later
-    // change of date turned round: this guards the asking, not the book.
+    // anything is written. A new date that would turn a link round is refused as well
+    // (`redated`). Links already backwards in a book are left as they are: this guards the
+    // asking, not the book.
     let dated = |id: i64| -> Result<String, LinkError> {
         Ok(conn.query_row("SELECT occurred_on FROM txn WHERE id = ?1", [id], |r| r.get(0))?)
     };
@@ -108,6 +121,43 @@ pub fn create(
         rusqlite::params![from, to, note, on],
     )?;
     Ok(())
+}
+
+/// Refuses dating payment `txn` on `on` where that would turn one of its links round, so that it
+/// ran backwards in time: a link from it to a payment dated before `on`, or to it from a payment
+/// dated after `on`. The same day is forward, as `create` has it. A link that runs backwards
+/// already, at the payment's date now, is left alone, as `create` leaves the links in a book: a
+/// new date is refused only for turning round one that runs forward now. Of several, the one
+/// whose other payment has the lowest id is named. `on` is a day as the book writes one; anything
+/// else is left to the write that would store it, which refuses it. Nothing is written.
+pub fn redated(conn: &Connection, txn: i64, on: &str) -> Result<(), LinkError> {
+    let canonical: Option<String> = conn.query_row("SELECT date(?1)", [on], |r| r.get(0))?;
+    if canonical.as_deref() != Some(on) {
+        return Ok(());
+    }
+    let turned: Option<(i64, i64, String)> = conn
+        .query_row(
+            "SELECT l.from_txn_id, l.to_txn_id,
+                    CASE WHEN l.from_txn_id = ?1 THEN t.occurred_on ELSE f.occurred_on END
+               FROM txn_link l
+               JOIN txn f ON f.id = l.from_txn_id
+               JOIN txn t ON t.id = l.to_txn_id
+              WHERE f.occurred_on <= t.occurred_on
+                AND ((l.from_txn_id = ?1 AND ?2 > t.occurred_on)
+                  OR (l.to_txn_id = ?1 AND f.occurred_on > ?2))
+              ORDER BY CASE WHEN l.from_txn_id = ?1 THEN l.to_txn_id ELSE l.from_txn_id END,
+                       l.from_txn_id
+              LIMIT 1",
+            rusqlite::params![txn, on],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?;
+    match turned {
+        Some((from, to, other_on)) => {
+            Err(LinkError::Redated { moved: txn, on: on.to_string(), from, to, other_on })
+        }
+        None => Ok(()),
+    }
 }
 
 /// Removes the edge in whichever direction it was recorded -- the caller should not have to know.
@@ -594,9 +644,9 @@ mod tests {
         );
     }
 
-    /// Links already in a book are left alone, those that run backwards included (made before the
-    /// guard, or turned round since by a change of date): they are read, followed and removed as
-    /// any other, and asking for one again, either way round, is the duplicate it always was.
+    /// Links already in a book are left alone, those that run backwards included (made, or turned
+    /// round by a change of date, before the guards): they are read, followed and removed as any
+    /// other, and asking for one again, either way round, is the duplicate it always was.
     #[test]
     fn a_books_backwards_links_are_left_as_they_are() {
         let mut c = book();
@@ -621,5 +671,71 @@ mod tests {
 
         assert!(remove(&c, early, late).unwrap(), "removed, whichever way it is asked");
         assert!(links(&c).is_empty());
+    }
+
+    /// A new date that would turn a link round is refused, naming the link, the new date and the
+    /// other payment's; one that keeps every link forward, the same day included, is not, nor is
+    /// one for a payment whose only link runs backwards already. Nothing is written.
+    #[test]
+    fn a_new_date_that_would_turn_a_link_round_is_refused() {
+        let mut c = book();
+        let paid_in = pay(&mut c, "2026-08-01", 2, 1);
+        let spent = pay(&mut c, "2026-08-05", 1, 3);
+        create(&c, paid_in, spent, None, "2026-08-06").unwrap();
+
+        // The payment the link starts from, after the one it leads to.
+        match redated(&c, paid_in, "2026-08-06") {
+            Err(LinkError::Redated { moved, on, from, to, other_on }) => assert_eq!(
+                (moved, on.as_str(), from, to, other_on.as_str()),
+                (paid_in, "2026-08-06", paid_in, spent, "2026-08-05")
+            ),
+            other => panic!("a link turned round must be refused: {other:?}"),
+        }
+        // The one it leads to, before the one it starts from.
+        let refused = redated(&c, spent, "2026-07-31").unwrap_err();
+        assert_eq!(
+            refused.to_string(),
+            format!(
+                "the link from payment {paid_in} to payment {spent} would run backwards: payment \
+                 {spent} would be dated 2026-07-31, before payment {paid_in} on 2026-08-01; a link \
+                 runs forward in time, so unlink them first"
+            )
+        );
+        // Up to the same day, and any day that keeps it forward.
+        for (txn, on) in [
+            (paid_in, "2026-08-05"),
+            (paid_in, "2026-07-01"),
+            (spent, "2026-08-01"),
+            (spent, "2026-09-01"),
+        ] {
+            redated(&c, txn, on).unwrap_or_else(|e| panic!("{txn} on {on}: {e}"));
+        }
+        // A payment with no link goes anywhere, and what is not a day is left to the write.
+        let alone = pay(&mut c, "2026-08-03", 1, 3);
+        redated(&c, alone, "2020-01-01").unwrap();
+        redated(&c, paid_in, "2026-13-01").unwrap();
+        // A link backwards already, from the spending on the 5th to the one on the 3rd, is left
+        // alone: neither end is held to it. The spending's forward link still holds it.
+        c.execute(
+            "INSERT INTO txn_link(from_txn_id, to_txn_id, note, created_on)
+             VALUES(?1, ?2, NULL, '2026-08-10')",
+            [spent, alone],
+        )
+        .unwrap();
+        redated(&c, spent, "2026-08-20").unwrap();
+        redated(&c, alone, "2026-07-02").unwrap();
+        assert!(matches!(
+            redated(&c, spent, "2026-07-31"),
+            Err(LinkError::Redated { from, .. }) if from == paid_in
+        ));
+
+        let on = |id: i64| -> String {
+            c.query_row("SELECT occurred_on FROM txn WHERE id = ?1", [id], |r| r.get(0)).unwrap()
+        };
+        assert_eq!(
+            [on(paid_in), on(spent), on(alone)],
+            ["2026-08-01", "2026-08-05", "2026-08-03"],
+            "nothing was written"
+        );
     }
 }

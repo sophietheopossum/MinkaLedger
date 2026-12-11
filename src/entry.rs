@@ -122,6 +122,9 @@ pub enum EntryError {
     /// An edit that cannot be applied as asked -- a blank description, a day that does not exist,
     /// two ways of restating the legs at once. Nothing is written.
     Invalid(String),
+    /// A new date that would turn a link of the payment round, so that it ran backwards in time
+    /// (`link::redated`). Nothing is written.
+    Backwards(LinkError),
 }
 
 impl std::fmt::Display for EntryError {
@@ -144,6 +147,7 @@ impl std::fmt::Display for EntryError {
                 write!(f, "that occurrence is already recorded as payment {id}")
             }
             EntryError::Invalid(msg) => write!(f, "{msg}"),
+            EntryError::Backwards(e) => write!(f, "{e}"),
         }
     }
 }
@@ -425,6 +429,13 @@ pub fn update(conn: &mut Connection, id: i64, patch: &TxnPatch) -> Result<serde_
         if canonical.as_deref() != Some(on.as_str()) {
             return Err(EntryError::Invalid(format!("no such day: {on}")));
         }
+        // A link runs forward in time (`link::create`), so a date that would turn one of this
+        // payment's round refuses the whole edit, before anything is written. A link that runs
+        // backwards already is left as it is.
+        link::redated(&tx, id, on).map_err(|e| match e {
+            LinkError::Sql(e) => EntryError::Sql(e),
+            other => EntryError::Backwards(other),
+        })?;
         tx.execute("UPDATE txn SET occurred_on = ?2 WHERE id = ?1", rusqlite::params![id, on])?;
     }
     if let Some(desc) = &patch.description {
@@ -1119,6 +1130,8 @@ mod tests {
         let conn = Connection::open_in_memory().unwrap();
         conn.pragma_update(None, "foreign_keys", "ON").unwrap();
         conn.execute_batch(include_str!("../migrations/0001_init.sql")).unwrap();
+        // The links, which a change of date is held to (`link::redated`).
+        conn.execute_batch(include_str!("../migrations/0002_txn_link.sql")).unwrap();
         // GBP/EUR/USD/JPY are seeded by the migration itself; only accounts are ours to add.
         conn.execute_batch(
             "INSERT INTO account(id,name,kind,currency) VALUES(1,'Current','asset','GBP');
@@ -1428,6 +1441,45 @@ mod tests {
         )
         .is_err());
         assert_eq!(get(&c, id).unwrap(), before, "nothing of a refused edit is kept");
+    }
+
+    #[test]
+    fn update_refuses_a_date_that_would_turn_a_link_round_and_writes_nothing() {
+        let mut c = book();
+        let on = |day: &str, postings| NewTxn { occurred_on: day.into(), ..txn(postings) };
+        let paid_in = create(&mut c, &on("2026-08-01", vec![p(1, 250_000), p(2, -250_000)])).unwrap();
+        let rent = create(&mut c, &on("2026-08-05", vec![p(1, -90_000), p(3, 90_000)])).unwrap();
+        link::create(&c, paid_in, rent, None, "2026-08-06").unwrap();
+        let before = get(&c, rent).unwrap();
+
+        // The rent dated before the pay it went out of, and renamed: none of it is kept.
+        let refused = update(
+            &mut c,
+            rent,
+            &TxnPatch {
+                occurred_on: Some("2026-07-31".into()),
+                description: Some("Rent, July".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+        assert!(
+            matches!(
+                &refused,
+                EntryError::Backwards(LinkError::Redated { moved, from, to, .. })
+                    if (*moved, *from, *to) == (rent, paid_in, rent)
+            ),
+            "{refused:?}"
+        );
+        assert_eq!(get(&c, rent).unwrap(), before, "nothing of a refused edit is kept");
+
+        // The same day as the pay is forward, and the words alone change no date.
+        let got = update(&mut c, rent, &TxnPatch { occurred_on: Some("2026-08-01".into()), ..Default::default() })
+            .unwrap();
+        assert_eq!(got["occurred_on"], "2026-08-01");
+        let got = update(&mut c, rent, &TxnPatch { description: Some("Rent, August".into()), ..Default::default() })
+            .unwrap();
+        assert_eq!(got["description"], "Rent, August");
     }
 
     #[test]
