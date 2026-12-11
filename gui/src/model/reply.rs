@@ -6,9 +6,9 @@
 //! `series.review`, which the rules panel asks for (`rules`), and to
 //! `txn.browse`, `txn.context`, `txn.update` and `link.chain`, which the
 //! payments register asks and sends (`payments`), and to the `import.*`
-//! methods the import tab asks and sends (`import`), as types; and what
-//! the core says of a file it wrote, for the backups (`backup`) and the
-//! brief's Save.
+//! methods the import tab asks and sends (`import`), and to `link.graph`,
+//! which the graph tab asks (`graph`), as types; and what the core says of
+//! a file it wrote, for the backups (`backup`) and the brief's Save.
 //!
 //! A reply is read strictly. A field the core always writes has to be
 //! there, with its type. A field the core writes as null may be null or
@@ -64,6 +64,9 @@ pub const GET: &str = "txn.get";
 /// What the register's thread asks for: every payment linked to one,
 /// however far (modules/PaymentsPanel.qml:449).
 pub const CHAIN: &str = "link.chain";
+/// What the graph tab asks for: every payment in a window as a graph of
+/// visits to accounts (modules/GraphPanel.qml:136).
+pub const GRAPH: &str = "link.graph";
 /// What the import tab asks and sends (`import`): the book's profiles, a
 /// file's headers, a profile made, a file staged and filed by the import
 /// rules, a batch's rows, one row ticked or unticked, and a batch
@@ -1860,6 +1863,131 @@ pub fn chain(reply: &Value) -> Result<Chain, Unreadable> {
     })
 }
 
+/// `link.graph`'s answer (the core's `link::graph`): the newest payments
+/// of a window as a graph of visits to accounts. Each payment is an arrow
+/// from the visit its money left to the visit it arrived at, one for each
+/// leg it arrived by; income and expense accounts are one shared node
+/// each; and a link between two payments that touch the same account fuses
+/// their two visits into one node. Opening balances are left out.
+/// `payments` is how many payments are drawn, the newest of `total` in the
+/// window (GraphPanel.qml:142-143).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Graph {
+    pub nodes: Vec<GraphNode>,
+    pub edges: Vec<GraphEdge>,
+    pub links: Vec<GraphLink>,
+    pub payments: i64,
+    pub total: i64,
+}
+
+/// A node of a [`Graph`], at its index: a visit to an account, or an
+/// income or expense account (`shared`), with the payments that touch it,
+/// in the order of their ids, and how many of its arrows come in and go
+/// out (`in` and `out` in the core's words).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GraphNode {
+    pub account_id: i64,
+    pub account: String,
+    pub kind: String,
+    pub currency: String,
+    pub shared: bool,
+    pub txn_ids: Vec<i64>,
+    pub inbound: i64,
+    pub outbound: i64,
+}
+
+/// An arrow of a [`Graph`]: payment `txn_id`, from node `from` to node
+/// `to`, by index, and what moved along it. A conversion's arrow arrives
+/// in another currency, `to_currency`, with `to_minor` of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GraphEdge {
+    pub txn_id: i64,
+    pub from: usize,
+    pub to: usize,
+    pub occurred_on: NaiveDate,
+    pub description: String,
+    pub amount_minor: Minor,
+    pub currency: String,
+    /// How many links the payment has, to payments drawn or not.
+    pub links: i64,
+    pub to_currency: Option<String>,
+    pub to_minor: Option<Minor>,
+}
+
+/// A link between two payments of a [`Graph`], as it was made. One whose
+/// payments touch an account in common fused a visit (`shared`); one whose
+/// payments touch none fused nothing, and is drawn between the visit the
+/// earlier one arrived at and the one the later left from, `from_node` and
+/// `to_node`, by index.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GraphLink {
+    pub from_txn: i64,
+    pub to_txn: i64,
+    pub note: Option<String>,
+    pub shared: bool,
+    pub from_node: Option<usize>,
+    pub to_node: Option<usize>,
+}
+
+/// Reads `link.graph`. A node's `id` is its index, and every index an
+/// arrow or a link gives is that of a node in the answer.
+pub fn graph(reply: &Value) -> Result<Graph, Unreadable> {
+    let answer = Fields::of(GRAPH, String::new(), reply)?;
+    let nodes = each(GRAPH, "nodes", answer.list("nodes")?, |node| {
+        Ok((
+            node.int("id")?,
+            GraphNode {
+                account_id: node.int("account_id")?,
+                account: node.text("account")?,
+                kind: node.text("kind")?,
+                currency: node.text("currency")?,
+                shared: node.flag("shared")?,
+                txn_ids: node.ints("txn_ids")?,
+                inbound: node.int("in")?,
+                outbound: node.int("out")?,
+            },
+        ))
+    })?;
+    if let Some(at) = (0..nodes.len()).find(|&i| i64::try_from(i).ok() != Some(nodes[i].0)) {
+        return Err(Unreadable {
+            method: GRAPH,
+            why: format!("nodes[{at}].id is not {at}"),
+        });
+    }
+    let count = nodes.len();
+    let edges = each(GRAPH, "edges", answer.list("edges")?, |edge| {
+        Ok(GraphEdge {
+            txn_id: edge.int("txn_id")?,
+            from: edge.node("from", count)?,
+            to: edge.node("to", count)?,
+            occurred_on: edge.date("occurred_on")?,
+            description: edge.text("description")?,
+            amount_minor: edge.int("amount_minor")?,
+            currency: edge.text("currency")?,
+            links: edge.int("links")?,
+            to_currency: edge.opt_text("to_currency")?,
+            to_minor: edge.opt_int("to_minor")?,
+        })
+    })?;
+    let links = each(GRAPH, "links", answer.list("links")?, |link| {
+        Ok(GraphLink {
+            from_txn: link.int("from_txn")?,
+            to_txn: link.int("to_txn")?,
+            note: link.opt_text("note")?,
+            shared: link.flag("shared")?,
+            from_node: link.opt_node("from_node", count)?,
+            to_node: link.opt_node("to_node", count)?,
+        })
+    })?;
+    Ok(Graph {
+        nodes: nodes.into_iter().map(|(_, node)| node).collect(),
+        edges,
+        links,
+        payments: answer.int("payments")?,
+        total: answer.int("total")?,
+    })
+}
+
 /// Reads `txn.update`'s answer.
 pub fn stored(reply: &Value) -> Result<Stored, Unreadable> {
     stored_by(UPDATE, reply)
@@ -2206,6 +2334,23 @@ impl<'a> Fields<'a> {
         self.given(name)?
             .as_i64()
             .ok_or_else(|| self.wrong(name, "is not a whole number in i64's range"))
+    }
+
+    /// The index of one of the `count` nodes of an answer, as the graph's
+    /// arrows and links give their ends.
+    fn node(&self, name: &str, count: usize) -> Result<usize, Unreadable> {
+        usize::try_from(self.int(name)?)
+            .ok()
+            .filter(|&at| at < count)
+            .ok_or_else(|| self.wrong(name, &format!("is not one of the {count} nodes")))
+    }
+
+    /// The same, of an end that may be null or absent.
+    fn opt_node(&self, name: &str, count: usize) -> Result<Option<usize>, Unreadable> {
+        match self.fields.get(name) {
+            None | Some(Value::Null) => Ok(None),
+            Some(_) => self.node(name, count).map(Some),
+        }
     }
 
     fn opt_int(&self, name: &str) -> Result<Option<i64>, Unreadable> {

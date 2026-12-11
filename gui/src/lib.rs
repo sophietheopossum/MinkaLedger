@@ -92,6 +92,7 @@ mod currencies;
 mod emptying;
 mod entry;
 mod frame;
+mod graph;
 mod import;
 mod instance;
 mod kit;
