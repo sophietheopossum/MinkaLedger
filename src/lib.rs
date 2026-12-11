@@ -78,6 +78,61 @@ pub fn default_db_path() -> String {
     format!("{dir}/book.db")
 }
 
+/// Whether `path` is one of the files of the book at `book`: the book itself, or the `-wal`,
+/// `-shm` or `-journal` file SQLite keeps beside it. A file written there is written over the
+/// book, or over what SQLite would replay onto it.
+///
+/// Where `path` would be is compared, for the file may not be there yet: its folder as it really
+/// is, every link in it followed, and its name. A link at `path` is followed to where it leads,
+/// though nothing is there yet, for a write goes through it. A file that is there is compared by
+/// its device and inode as well, which a hard link to the book shares.
+///
+/// The core refuses such a path for every method that writes a file of the caller's choosing,
+/// and the window refuses one it is given in its file chooser before it asks.
+pub fn books_own_file(book: &str, path: &str) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    use std::path::{Path, PathBuf};
+    let own: Vec<String> =
+        ["", "-wal", "-shm", "-journal"].iter().map(|end| format!("{book}{end}")).collect();
+    if let Ok(file) = std::fs::metadata(path) {
+        let same = |other: &String| {
+            std::fs::metadata(other).is_ok_and(|o| (o.dev(), o.ino()) == (file.dev(), file.ino()))
+        };
+        if own.iter().any(same) {
+            return true;
+        }
+    }
+    let placed = |path: &str| -> Option<PathBuf> {
+        let mut path = PathBuf::from(path);
+        // 40 links at most, as the kernel follows in one path.
+        for _ in 0..40 {
+            match std::fs::read_link(&path) {
+                Ok(to) => path = path.parent().unwrap_or(Path::new("")).join(to),
+                Err(_) => break,
+            }
+        }
+        let name = path.file_name()?.to_owned();
+        let folder = match path.parent() {
+            Some(folder) if !folder.as_os_str().is_empty() => folder.to_owned(),
+            _ => PathBuf::from("."),
+        };
+        Some(std::fs::canonicalize(folder).ok()?.join(name))
+    };
+    placed(path).is_some_and(|at| own.iter().any(|file| placed(file).as_ref() == Some(&at)))
+}
+
+/// Refuses `path`, before anything is written, when it is one of the open book's own files
+/// ([`books_own_file`]): a copy, a CSV or a brief written there would end the book.
+fn not_the_book(conn: &rusqlite::Connection, path: &str) -> Result<(), Error> {
+    match conn.path() {
+        Some(book) if !book.is_empty() && books_own_file(book, path) => Err(Error {
+            code: "refused",
+            message: format!("{path} is this book's own file"),
+        }),
+        _ => Ok(()),
+    }
+}
+
 fn handle_line(conn: &mut rusqlite::Connection, line: &str) -> Option<String> {
     let msg: serde_json::Value = match serde_json::from_str(line) {
         Ok(v) => v,
@@ -1874,6 +1929,9 @@ fn dispatch(
 
         // ---- export (req 7) ----
         "export.bundle" => {
+            if let Some(path) = params.get("path").and_then(|v| v.as_str()) {
+                not_the_book(conn, path)?;
+            }
             let opt = export::Options {
                 from: params.get("from").and_then(|v| v.as_str()),
                 to: params.get("to").and_then(|v| v.as_str()),
@@ -1893,6 +1951,9 @@ fn dispatch(
         }
 
         "export.csv" => {
+            if let Some(path) = params.get("path").and_then(|v| v.as_str()) {
+                not_the_book(conn, path)?;
+            }
             let opt = export::Options {
                 from: params.get("from").and_then(|v| v.as_str()),
                 to: params.get("to").and_then(|v| v.as_str()),
@@ -1936,7 +1997,10 @@ fn dispatch(
             let path = conn.path().ok_or_else(|| Error::internal("book has no path"))?.to_string();
             let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
             let backup = match params.get("backup").and_then(|v| v.as_str()) {
-                Some(b) => b.to_string(),
+                Some(b) => {
+                    not_the_book(conn, b)?;
+                    b.to_string()
+                }
                 None => {
                     let dir = std::path::Path::new(&path)
                         .parent()
@@ -1985,6 +2049,7 @@ fn dispatch(
 
         "export.snapshot" => {
             let path = params.get("path").and_then(|v| v.as_str()).ok_or_else(|| bad("path"))?;
+            not_the_book(conn, path)?;
             export::snapshot_db(conn, path)?;
             Ok(serde_json::json!({ "written": path }))
         }
@@ -1995,6 +2060,9 @@ fn dispatch(
         // reader to do the arithmetic; these hand over the arithmetic. That is the difference
         // between a book being readable and an analysis being right.
         "analysis.brief" => {
+            if let Some(path) = params.get("path").and_then(|v| v.as_str()) {
+                not_the_book(conn, path)?;
+            }
             let today = chrono::Local::now().date_naive();
             let date = |k: &str, default: chrono::NaiveDate| -> Result<chrono::NaiveDate, Error> {
                 match params.get(k).and_then(|v| v.as_str()) {
@@ -2182,5 +2250,117 @@ mod tests {
         // And it is an error to whatever takes one.
         let boxed: Box<dyn std::error::Error> = Box::new(refused);
         assert_eq!(boxed.to_string(), "no such method: no.such");
+    }
+
+    /// A folder of a test's own in the temp folder, which goes with it.
+    struct Folder(std::path::PathBuf);
+
+    impl Folder {
+        fn new(name: &str) -> Folder {
+            static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+            let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let dir = std::env::temp_dir()
+                .join(format!("minka-ledger-{name}-{}-{n}", std::process::id()));
+            std::fs::create_dir(&dir).unwrap();
+            Folder(std::fs::canonicalize(dir).unwrap())
+        }
+
+        fn at(&self, name: &str) -> String {
+            self.0.join(name).to_str().unwrap().to_owned()
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// Each method that writes a file of the caller's choosing, with what it is asked to write
+    /// to `path`.
+    fn writing_to(path: &str) -> [(&'static str, serde_json::Value); 4] {
+        [
+            ("export.csv", serde_json::json!({ "path": path })),
+            ("export.bundle", serde_json::json!({ "path": path })),
+            ("analysis.brief", serde_json::json!({ "path": path, "as_of": "2026-12-11" })),
+            ("export.snapshot", serde_json::json!({ "path": path })),
+        ]
+    }
+
+    #[test]
+    fn nothing_is_written_over_the_book_or_the_files_sqlite_keeps_beside_it() {
+        let folder = Folder::new("own-file");
+        let at = folder.at("book.db");
+        let mut book = Book::open(&at).unwrap();
+        book.call(
+            "account.create",
+            serde_json::json!({ "name": "Current", "kind": "asset", "currency": "GBP" }),
+        )
+        .unwrap();
+        // The book through a folder that is a link to its own, a hard link to it, and a link
+        // to its -journal, which is not there in WAL mode, and which a write would make.
+        std::os::unix::fs::symlink(".", folder.0.join("through")).unwrap();
+        std::fs::hard_link(&at, folder.0.join("hard.db")).unwrap();
+        std::os::unix::fs::symlink("book.db-journal", folder.0.join("journal.json")).unwrap();
+        let wal = format!("{at}-wal");
+        assert!(std::path::Path::new(&wal).is_file(), "the book is in WAL mode");
+        let (book_bytes, wal_bytes) = (std::fs::read(&at).unwrap(), std::fs::read(&wal).unwrap());
+        let refused = [
+            at.clone(),
+            wal.clone(),
+            format!("{at}-shm"),
+            folder.at("through/book.db"),
+            folder.at("through/book.db-wal"),
+            folder.at("hard.db"),
+            folder.at("journal.json"),
+        ];
+        for path in &refused {
+            for (method, params) in writing_to(path) {
+                assert_eq!(
+                    book.call(method, params),
+                    Err(Error { code: "refused", message: format!("{path} is this book's own file") }),
+                    "{method} to {path}"
+                );
+            }
+            // Emptying the book backs it up first, to a path the caller may give: refused
+            // there too, before anything is emptied.
+            assert_eq!(
+                book.call("book.reset", serde_json::json!({ "confirm": "DELETE", "backup": path })),
+                Err(Error { code: "refused", message: format!("{path} is this book's own file") }),
+                "book.reset backing up to {path}"
+            );
+        }
+        assert_eq!(std::fs::read(&at).unwrap(), book_bytes, "the book is as it was");
+        assert_eq!(std::fs::read(&wal).unwrap(), wal_bytes, "its -wal is as it was");
+        assert!(!std::path::Path::new(&format!("{at}-journal")).exists(), "no -journal is made");
+        // Another name in the same folder, through the link as well, is written.
+        for n in 0..4 {
+            let path = folder.at(&format!("through/copy-{n}"));
+            let (method, params) = writing_to(&path)[n].clone();
+            let written = book.call(method, params).unwrap();
+            assert_eq!(written["written"], path, "{method}");
+            assert!(std::fs::metadata(&path).unwrap().len() > 0, "{method}");
+        }
+        drop(book);
+        let mut again = Book::open(&at).unwrap();
+        let accounts = again.call("account.list", serde_json::Value::Null).unwrap();
+        let names: Vec<&str> =
+            accounts.as_array().unwrap().iter().filter_map(|a| a["name"].as_str()).collect();
+        assert!(names.contains(&"Current"), "{accounts}");
+    }
+
+    #[test]
+    fn a_file_beside_the_book_is_its_own_only_by_the_names_sqlite_gives_its_files() {
+        let folder = Folder::new("own-names");
+        let at = folder.at("book.db");
+        drop(Book::open(&at).unwrap());
+        for own in ["book.db", "book.db-wal", "book.db-shm", "book.db-journal", "./book.db"] {
+            assert!(books_own_file(&at, &folder.at(own)), "{own}");
+        }
+        for other in ["book.db.bak", "book.db-wal.json", "book", "book.db-journal2", "elsewhere/book.db"] {
+            assert!(!books_own_file(&at, &folder.at(other)), "{other}");
+        }
+        // A path whose folder is not there names no file of anyone's.
+        assert!(!books_own_file(&at, "/nonexistent-folder-of-minka/book.db"));
     }
 }
