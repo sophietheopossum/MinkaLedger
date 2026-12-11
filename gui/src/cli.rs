@@ -270,6 +270,8 @@ that variable is unset), never from the book --db, MINKA_LEDGER_DB or
                     linked payment, Delete pressed once;
                     payments-edit-refused: the same with the editor's
                     Save refused, the payment deleted behind its back;
+                    payments-edit-redated: the same with the editor's
+                    Save refused, a link that would run backwards;
                     payments-thread-chain: the same with the thread of
                     three payments open;
                     payments-thread-armed: the same with its first
@@ -313,7 +315,26 @@ that variable is unset), never from the book --db, MINKA_LEDGER_DB or
                     window's back and Commit pressed, which the core
                     refuses;
                     import-one-file: import-matched with two files
-                    dropped on the tab
+                    dropped on the tab;
+                    graph: the window over the seeded book with chains,
+                    two that meet and a payment back, on the graph, at
+                    rest and fitted. The tab as it opens is seeded with
+                    --panel graph;
+                    graph-node: the same with a visit two chains meet at
+                    clicked;
+                    graph-armed: the same with its first unlink pressed
+                    once;
+                    graph-arrow: the same with a payment's arrow
+                    clicked;
+                    graph-menu: the same with an arrow's menu open;
+                    graph-split: the same with the travel card's two
+                    visits pulled out of its starts and ends;
+                    graph-over-link: the same with one visit held over
+                    another it would link to;
+                    graph-over-refused: the same with one held over
+                    another whose money arrives after it left;
+                    graph-backwards: the same let go;
+                    graph-zoomed: the same zoomed in and panned
   <file.png>        where the picture goes. Its name has to end in .png. A
                     PNG file of that name is replaced; any other file of
                     that name is left as it is, and no picture is written
@@ -328,20 +349,21 @@ that variable is unset), never from the book --db, MINKA_LEDGER_DB or
                     which show the scenarios, nor the accounts and
                     emptying views, which show the account manager and
                     emptying the book, nor the currencies, brief, rules,
-                    payments, backup and import views, which show those.
-                    The names:
+                    payments, backup, import and graph views, which show
+                    those. The names:
                     @PANELS@
   --book <file>     for empty, seeded, the kit's, the payment, the account,
                     the occurrence, the series, the scenario, the accounts,
                     the emptying, the currencies, the brief, the rules,
-                    the payments, the backup and the import views: make
-                    the picture's book here and keep it, to open the window
-                    on afterwards with --db. The file has to be inside
-                    $XDG_CACHE_HOME/minka-ledger, once the links in its
-                    directory are followed, and must not be there yet: a
-                    picture never opens a book that exists. When it is left
-                    out the book is made in that directory, as
-                    picture-<view>.db, and removed once it is drawn
+                    the payments, the backup, the import and the graph
+                    views: make the picture's book here and keep it, to
+                    open the window on afterwards with --db. The file has
+                    to be inside $XDG_CACHE_HOME/minka-ledger, once the
+                    links in its directory are followed, and must not be
+                    there yet: a picture never opens a book that exists.
+                    When it is left out the book is made in that
+                    directory, as picture-<view>.db, and removed once it
+                    is drawn
   --today <date>    the date the picture is as of, as 2026-12-05; today's
                     when left out. With it, the same command draws the same
                     picture on any day
@@ -602,6 +624,8 @@ pub fn parse(args: &[OsString]) -> Result<Request, String> {
         Some(("the window as it opens", "the backups"))
     } else if view.imported().is_some() {
         Some(("the window as it opens", "the import tab"))
+    } else if view.graphed().is_some() {
+        Some(("the window as it opens", "the graph"))
     } else {
         None
     };
@@ -1145,6 +1169,8 @@ mod tests {
             (&["--shot", "backup-csv", "a.png", "--pointer", "1,1"][..], "the backups"),
             (&["--shot", "import-staged", "a.png", "--panel", "import"][..], "the import tab"),
             (&["--shot", "import-one-file", "a.png", "--select", "Current"][..], "the import tab"),
+            (&["--shot", "graph", "a.png", "--panel", "graph"][..], "the graph"),
+            (&["--shot", "graph-zoomed", "a.png", "--pointer", "1,1"][..], "the graph"),
         ] {
             let why = parsed(list).unwrap_err();
             assert!(why.ends_with(&format!("is of {drawn}")), "{list:?}: {why}");

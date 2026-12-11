@@ -236,6 +236,25 @@
 //! `--pointer` puts the pointer somewhere once that is
 //! done, over a payment for its card.
 //!
+//! The `graph` views are the window on the graph over the same small book
+//! with chains, two that meet, a payment back the other way and two that
+//! only start and end ([`more_graph`]), the picture brought to rest and
+//! fitted, as "fit" leaves it once it has stopped, and then what is done in
+//! it, as someone at it would ([`Graphed`], [`graph_pixels`]): `graph` the
+//! picture; `graph-node` with the visit to Current two chains meet at
+//! clicked, and its side box; `graph-armed` the same with its first link's
+//! unlink pressed once; `graph-arrow` with "Into savings" clicked;
+//! `graph-menu` with the menu of a right-click on "Card paid off" open;
+//! `graph-split` with the travel card's two visits pulled out of its
+//! starts and ends; `graph-over-link` with the savings' two pulled out and
+//! the later held over the earlier, which it would link;
+//! `graph-over-refused` with the travel card's held over the other, whose
+//! money arrives after it left; `graph-backwards` the same let go, which
+//! links nothing and says why; `graph-zoomed` three notches closer over
+//! Current's starts and ends, and dragged 80 left and 40 up. The tab as it
+//! opens, fitted a moment after it is first drawn and then come to rest as
+//! the window's does, is `seeded --panel graph`, over the seeded book alone.
+//!
 //! `--select`, `--copy` and `--pointer` ([`Acts`]) do in the window what
 //! someone at it would before it is drawn, as the toolkit's own events:
 //! click accounts in ACCOUNTS, a shift-click after the first, open an
@@ -268,7 +287,9 @@ use crate::theme;
 use crate::today;
 use anti_webui::app::headless;
 use anti_webui::core::Ui;
-use anti_webui::core::event::{Key, KeyEvent, Modifiers, NamedKey, PointerButton, WindowEvent};
+use anti_webui::core::event::{
+    Key, KeyEvent, Modifiers, NamedKey, PointerButton, ScrollPhase, ScrollSource, WindowEvent,
+};
 use anti_webui::core::geometry::{PointF, RectI, Scale};
 use anti_webui::core::tree::{NodeKind, with_doc};
 use anti_webui::prelude::{Div, NodeRef, untrack};
@@ -346,6 +367,42 @@ pub enum View {
     /// The window over the book [`seed`] makes, on the import tab, as
     /// [`Imported`] says.
     Import(Imported),
+    /// The window over the book [`seed`] makes, with what [`more_graph`]
+    /// adds, on the graph, as [`Graphed`] says.
+    Graph(Graphed),
+}
+
+/// What the graph shows in a picture of it ([`graph_pixels`]), over the
+/// seeded book with what [`more_graph`] adds, each once the picture has
+/// come to rest and been fitted, as "fit" leaves it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Graphed {
+    /// The picture.
+    Rest,
+    /// The visit to Current that two chains meet at chosen, with the side
+    /// box.
+    Node,
+    /// The same with the first of its links' "unlink" pressed once.
+    Armed,
+    /// "Into savings" chosen.
+    Arrow,
+    /// The menu of a right-click on "Card paid off", whose start is inside
+    /// a chain.
+    Menu,
+    /// The travel card's visits pulled out of its starts and ends: where
+    /// "Holiday cash" arrives and "Coffee in Lisbon" leaves.
+    Split,
+    /// The savings' visits pulled out, and the one "Savings to card"
+    /// leaves held over the one "Into savings" arrives at, which it links.
+    OverLink,
+    /// The travel card's visits pulled out, and the one "Coffee in Lisbon"
+    /// leaves held over the one "Holiday cash" arrives at, after it.
+    OverRefused,
+    /// The same, let go: nothing is linked, and the line says why.
+    Backwards,
+    /// Three notches of the wheel closer over Current's starts and ends,
+    /// and the canvas dragged 80 left and 40 up.
+    Zoomed,
 }
 
 /// What the rules show in a picture of them ([`rules_pixels`]), over the
@@ -440,6 +497,10 @@ pub enum Register {
     /// The editor on the cheese shop, renamed, deleted behind the window's
     /// back and Save pressed: refused.
     EditRefused,
+    /// The editor on the card paid off, dated the day before the payment
+    /// it is linked from and Save pressed: refused, for the link would run
+    /// backwards (Sophie's answer, 11/12/2026).
+    EditRedated,
     /// The thread of three ([`rest_back_in`]), the card paid off followed
     /// and its row scrolled into sight: where the money ended up.
     ThreadChain,
@@ -708,7 +769,7 @@ pub enum Form {
 
 impl View {
     /// Every view, with the name `--shot` takes for it.
-    pub const ALL: [(&'static str, View); 120] = [
+    pub const ALL: [(&'static str, View); 131] = [
         ("refusal", View::Refusal),
         ("empty", View::Empty),
         ("seeded", View::Seeded),
@@ -820,6 +881,7 @@ impl View {
         ("payments-edit-legs", View::Payments(Register::EditLegs)),
         ("payments-edit-armed", View::Payments(Register::EditArmed)),
         ("payments-edit-refused", View::Payments(Register::EditRefused)),
+        ("payments-edit-redated", View::Payments(Register::EditRedated)),
         ("payments-thread-chain", View::Payments(Register::ThreadChain)),
         ("payments-thread-armed", View::Payments(Register::ThreadArmed)),
         ("payments-thread-alone", View::Payments(Register::ThreadAlone)),
@@ -841,6 +903,16 @@ impl View {
         ("import-armed", View::Import(Imported::Armed)),
         ("import-refused", View::Import(Imported::Refused)),
         ("import-one-file", View::Import(Imported::OneFile)),
+        ("graph", View::Graph(Graphed::Rest)),
+        ("graph-node", View::Graph(Graphed::Node)),
+        ("graph-armed", View::Graph(Graphed::Armed)),
+        ("graph-arrow", View::Graph(Graphed::Arrow)),
+        ("graph-menu", View::Graph(Graphed::Menu)),
+        ("graph-split", View::Graph(Graphed::Split)),
+        ("graph-over-link", View::Graph(Graphed::OverLink)),
+        ("graph-over-refused", View::Graph(Graphed::OverRefused)),
+        ("graph-backwards", View::Graph(Graphed::Backwards)),
+        ("graph-zoomed", View::Graph(Graphed::Zoomed)),
     ];
 
     pub fn named(name: &str) -> Option<View> {
@@ -877,6 +949,15 @@ impl View {
             || self.register().is_some()
             || self.backed().is_some()
             || self.imported().is_some()
+            || self.graphed().is_some()
+    }
+
+    /// What the graph shows, for a picture of it.
+    pub fn graphed(self) -> Option<Graphed> {
+        match self {
+            View::Graph(shown) => Some(shown),
+            _ => None,
+        }
     }
 
     /// What the import tab shows, for a picture of it.
@@ -1004,6 +1085,7 @@ impl View {
             || self.register().is_some()
             || self.backed().is_some()
             || self.imported().is_some()
+            || self.graphed().is_some()
     }
 }
 
@@ -1706,7 +1788,19 @@ fn series_pixels(
 /// with what `set_up` gave, once it is laid out, as someone at it would.
 /// What either says went wrong fails the picture.
 fn settled_pixels<T: Copy + 'static>(
+    window: (Drawn, Panel, NaiveDate, f64),
+    set_up: impl FnOnce(AppState) -> Result<T, String>,
+    drive: impl FnOnce(&mut Ui, T) -> Result<(), String>,
+) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    driven_pixels(window, false, set_up, drive)
+}
+
+/// [`settled_pixels`], with the popups that are open once the window is
+/// at rest drawn over it when `popups`, as `render_with_popups_rgba` draws
+/// them.
+fn driven_pixels<T: Copy + 'static>(
     (drawn, panel, today, scale): (Drawn, Panel, NaiveDate, f64),
+    popups: bool,
     set_up: impl FnOnce(AppState) -> Result<T, String>,
     drive: impl FnOnce(&mut Ui, T) -> Result<(), String>,
 ) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
@@ -1730,7 +1824,11 @@ fn settled_pixels<T: Copy + 'static>(
             *acted.borrow_mut() = Some(why);
         }
     };
-    let rgba = headless::render_settled_rgba(width, height, scale, window, drive)?;
+    let rgba = if popups {
+        headless::render_with_popups_rgba(width, height, scale, window, drive)?
+    } else {
+        headless::render_settled_rgba(width, height, scale, window, drive)?
+    };
     match failed.borrow_mut().take() {
         Some(why) => Err(why.into()),
         None => Ok(rgba),
@@ -3064,6 +3162,12 @@ fn payments_pixels(
                 press_on(ui, "Save")?;
                 pressed = true;
             }
+            Register::EditRedated => {
+                open(ui, Pane::Edit(made.paid_off));
+                retype(ui, e.inputs.date, e.date, "24/11/2026");
+                press_on(ui, "Save")?;
+                pressed = true;
+            }
             Register::ThreadChain | Register::ThreadArmed => {
                 rest_back_in(call, &made)?;
                 ui.update();
@@ -3212,6 +3316,294 @@ pub(crate) fn more_payments_in(call: Call<'_>) -> Result<MorePayments, String> {
         butcher: market[1],
         cheese: market[2],
         paid_off,
+    })
+}
+
+/// The pixels of a picture of the graph at rest, as [`pixels`] draws the
+/// window's, over the seeded book with what [`more_graph`] adds: the
+/// picture brought to rest and fitted, as "fit" leaves it once it has
+/// stopped, and then what `shown` says done with the pointer, through the
+/// toolkit's own events. The menu is drawn over the window, open.
+fn graph_pixels(
+    drawn: Drawn,
+    shown: Graphed,
+    today: NaiveDate,
+    scale: f64,
+) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let set_up = move |state| Ok((state, more_graph(state)?));
+    let drive = move |ui: &mut Ui, (state, made): (AppState, MoreGraph)| {
+        graph_acts(ui, state, made, shown, size(scale).2)
+    };
+    let menu = shown == Graphed::Menu;
+    driven_pixels((drawn, Panel::Graph, today, scale), menu, set_up, drive)
+}
+
+/// What [`graph_pixels`] does in the window, laid out at `scale`.
+fn graph_acts(
+    ui: &mut Ui,
+    state: AppState,
+    made: MoreGraph,
+    shown: Graphed,
+    scale: f64,
+) -> Result<(), String> {
+    use crate::graph::model::{Group, Side};
+    let t = state.graph;
+    ui.update();
+    if t.picture.with_untracked(|p| p.drawn().nodes.is_empty()) {
+        return Err("the graph drew nothing".into());
+    }
+    let still = || {
+        t.picture.update(|p| {
+            while !p.settled() {
+                p.step();
+            }
+            p.fit();
+        });
+    };
+    still();
+    ui.update();
+    let canvas = t.canvas.rect().ok_or("the graph's canvas is not laid out")?;
+    let at = |(x, y): (f64, f64)| {
+        PointF::new(
+            canvas.x as f32 + (x * scale) as f32,
+            canvas.y as f32 + (y * scale) as f32,
+        )
+    };
+    let arrow = |description: &str| {
+        t.picture
+            .with_untracked(|p| {
+                p.drawn()
+                    .arrows
+                    .iter()
+                    .position(|a| a.raw.description == description)
+            })
+            .ok_or_else(|| format!("no arrow is {description:?}"))
+    };
+    let visit = |account: &str, txn: i64| {
+        t.picture
+            .with_untracked(|p| {
+                p.drawn().nodes.iter().position(|n| {
+                    n.group == Group::Visit && n.account == account && n.txn_ids.contains(&txn)
+                })
+            })
+            .ok_or_else(|| format!("no visit to {account} has payment {txn}"))
+    };
+    let split = |description: &str, side: Side| -> Result<(), String> {
+        let k = arrow(description)?;
+        t.picture.update(|p| p.toggle_split(k, side));
+        still();
+        Ok(())
+    };
+    let screen = |i: usize| t.picture.with_untracked(|p| p.on_screen(i));
+    let on_arrow = |k: usize| {
+        t.picture
+            .with_untracked(|p| p.on_arrow(k))
+            .ok_or_else(|| format!("no point of arrow {k} is clear of the rest"))
+    };
+    // Each press a second after the one before, so that none is a double
+    // click.
+    let mut time = 0;
+    let mut button = |ui: &mut Ui, at: PointF, button: PointerButton, pressed: bool| {
+        time += 1_000;
+        ui.handle_event(WindowEvent::PointerButton {
+            position: at,
+            button,
+            pressed,
+            modifiers: Modifiers::default(),
+            time,
+        });
+        ui.update();
+    };
+    let mut drag = |ui: &mut Ui, from: (f64, f64), to: (f64, f64), let_go: bool| {
+        point(ui, at(from));
+        button(ui, at(from), PointerButton::Primary, true);
+        for n in 1..=4 {
+            let f = f64::from(n) / 4.0;
+            point(ui, at((from.0 + (to.0 - from.0) * f, from.1 + (to.1 - from.1) * f)));
+        }
+        if let_go {
+            button(ui, at(to), PointerButton::Primary, false);
+        }
+    };
+    let mut held = false;
+    match shown {
+        Graphed::Rest => {}
+        Graphed::Node | Graphed::Armed => {
+            let met = visit("Current", made.into_savings)?;
+            press(ui, at(screen(met)));
+            ui.update();
+            if shown == Graphed::Armed {
+                let unlink = leftmost_text(payments::thread::model::UNLINK)
+                    .ok_or("no link through the visit says unlink")?;
+                press(ui, middle(unlink));
+            }
+        }
+        Graphed::Arrow => press(ui, at(on_arrow(arrow("Into savings")?)?)),
+        Graphed::Menu => {
+            let on = at(on_arrow(arrow("Card paid off")?)?);
+            point(ui, on);
+            button(ui, on, PointerButton::Secondary, true);
+            button(ui, on, PointerButton::Secondary, false);
+        }
+        Graphed::Split => {
+            split("Holiday cash", Side::End)?;
+            split("Coffee in Lisbon", Side::Start)?;
+        }
+        Graphed::OverLink => {
+            split("Into savings", Side::End)?;
+            split("Savings to card", Side::Start)?;
+            let onto = visit("Savings", made.into_savings)?;
+            let from = visit("Savings", made.savings_to_card)?;
+            drag(ui, screen(from), screen(onto), false);
+            held = true;
+        }
+        Graphed::OverRefused | Graphed::Backwards => {
+            split("Holiday cash", Side::End)?;
+            split("Coffee in Lisbon", Side::Start)?;
+            let onto = visit("Travel card", made.holiday)?;
+            let from = t
+                .picture
+                .with_untracked(|p| {
+                    p.drawn().nodes.iter().position(|n| {
+                        n.group == Group::Visit && n.account == "Travel card" && n.txn_ids != [made.holiday]
+                    })
+                })
+                .ok_or("the travel card's other visit is not drawn")?;
+            let let_go = shown == Graphed::Backwards;
+            drag(ui, screen(from), screen(onto), let_go);
+            held = !let_go;
+        }
+        Graphed::Zoomed => {
+            let current = t
+                .picture
+                .with_untracked(|p| {
+                    p.drawn()
+                        .nodes
+                        .iter()
+                        .position(|n| n.group == Group::Ends && n.account == "Current")
+                })
+                .ok_or("Current's starts and ends are not drawn")?;
+            let on = at(screen(current));
+            point(ui, on);
+            for _ in 0..3 {
+                ui.handle_event(WindowEvent::Scroll {
+                    position: on,
+                    delta_x: 0.0,
+                    delta_y: -1.0,
+                    modifiers: Modifiers::default(),
+                    source: ScrollSource::Wheel,
+                    phase: ScrollPhase::Single,
+                    time: 0,
+                });
+                ui.update();
+            }
+            let size = t.picture.with_untracked(|p| p.size());
+            let empty = [
+                (size.width - 6.0, size.height - 6.0),
+                (size.width - 6.0, 6.0),
+                (6.0, size.height - 6.0),
+                (6.0, 6.0),
+            ]
+            .into_iter()
+            .find(|&(x, y)| {
+                t.picture
+                    .with_untracked(|p| p.node_at(x, y).is_none() && p.arrow_at(x, y).is_none())
+            })
+            .ok_or("no corner of the canvas is empty")?;
+            drag(ui, empty, (empty.0 - 80.0, empty.1 - 40.0), true);
+        }
+    }
+    ui.update();
+    if !held {
+        point(ui, PointF::new(1.0, 1.0));
+    }
+    Ok(())
+}
+
+/// What [`more_graph_in`] made: the payments, by their ids.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct MoreGraph {
+    /// "From savings" and "Card paid off", linked.
+    pub(crate) from_savings: i64,
+    pub(crate) paid_off: i64,
+    /// "Bonus" and "Expenses back", each linked to "Into savings".
+    pub(crate) bonus: i64,
+    pub(crate) back: i64,
+    pub(crate) into_savings: i64,
+    /// "Refund", from Groceries back to Current.
+    pub(crate) refund: i64,
+    /// "Holiday cash", from Current converted onto the travel card.
+    pub(crate) holiday: i64,
+    /// "Savings to card".
+    pub(crate) savings_to_card: i64,
+}
+
+/// [`more_graph_in`] through `state`'s core, as the window writes.
+pub(crate) fn more_graph(state: AppState) -> Result<MoreGraph, String> {
+    more_graph_in(&mut |method: &str, params: Value| {
+        if method.ends_with(".list") {
+            asked(state, method, params)
+        } else {
+            written(state, method, params)
+        }
+    })
+}
+
+/// Adds to the seeded book, through `call`, what the graph draws as more
+/// than a payment from one account to another:
+/// - a chain: "From savings", 300.00 from Savings to Current on
+///   25/11/2026, linked to "Card paid off", 120.00 from Current to the
+///   card the same day;
+/// - two chains that meet: "Bonus", 200.00, and "Expenses back", 45.00,
+///   from Salary to Current on 27/11/2026, each linked to "Into savings",
+///   245.00 from Current to Savings on 29/11/2026;
+/// - "Refund", 12.00 from Groceries back to Current on 5/12/2026, the
+///   other way from the shops;
+/// - "Holiday cash", 60.00 from Current converted to 70.00 on the travel
+///   card on 6/12/2026, after "Coffee in Lisbon" left it on 3/12/2026;
+/// - "Savings to card", 60.00 from Savings to the card on 8/12/2026, after
+///   "Into savings" arrived there.
+pub(crate) fn more_graph_in(call: Call<'_>) -> Result<MoreGraph, String> {
+    let (current, groceries) = (account_in(call, "Current")?, account_in(call, "Groceries")?);
+    let (savings, salary) = (account_in(call, "Savings")?, account_in(call, "Salary")?);
+    let (travel, card) = (account_in(call, "Travel card")?, account_in(call, "Card")?);
+    let mut paid = |on: &str, description: &str, from: i64, to: i64, minor: i64| {
+        call("txn.create", payment(on, description, from, to, minor))?["id"]
+            .as_i64()
+            .ok_or_else(|| format!("{description} has no id"))
+    };
+    let from_savings = paid("2026-11-25", "From savings", savings, current, 30_000)?;
+    let paid_off = paid("2026-11-25", "Card paid off", current, card, 12_000)?;
+    let bonus = paid("2026-11-27", "Bonus", salary, current, 20_000)?;
+    let back = paid("2026-11-27", "Expenses back", salary, current, 4_500)?;
+    let into_savings = paid("2026-11-29", "Into savings", current, savings, 24_500)?;
+    let refund = paid("2026-12-05", "Refund", groceries, current, 1_200)?;
+    let savings_to_card = paid("2026-12-08", "Savings to card", savings, card, 6_000)?;
+    let holiday = call(
+        "txn.convert",
+        json!({
+            "occurred_on": "2026-12-06", "description": "Holiday cash",
+            "from_account": current, "from_minor": 6_000,
+            "to_account": travel, "to_minor": 7_000,
+        }),
+    )?["id"]
+        .as_i64()
+        .ok_or("Holiday cash has no id")?;
+    for (from, to) in [(from_savings, paid_off), (bonus, into_savings), (back, into_savings)] {
+        call(
+            payments::LINK_METHOD,
+            json!({ "from_txn": from, "to_txn": to }),
+        )?;
+    }
+    Ok(MoreGraph {
+        from_savings,
+        paid_off,
+        bonus,
+        back,
+        into_savings,
+        refund,
+        holiday,
+        savings_to_card,
     })
 }
 
@@ -3759,6 +4151,8 @@ pub fn write(shot: &Shot, world: &World) -> Result<(), Failed> {
         backup_pixels(drawn, shown, today, shot.scale)
     } else if let Some(shown) = shot.view.imported() {
         import_pixels(drawn, shown, today, shot.scale)
+    } else if let Some(shown) = shot.view.graphed() {
+        graph_pixels(drawn, shown, today, shot.scale)
     } else {
         pixels(drawn, shot.panel, today, shot.scale, shot.acts.clone())
     }
@@ -4560,7 +4954,7 @@ mod tests {
             assert_eq!(names_in(&place), [""; 0], "{name}");
             drawn += 1;
         }
-        assert_eq!(drawn, 20);
+        assert_eq!(drawn, 21);
         assert_eq!(STARTED.with(Cell::get), 0, "no core process");
     }
 
@@ -4602,6 +4996,26 @@ mod tests {
             drawn += 1;
         }
         assert_eq!(drawn, 11);
+        assert_eq!(STARTED.with(Cell::get), 0, "no core process");
+    }
+
+    #[test]
+    fn the_graph_views_draw_and_leave_no_book() {
+        let scratch = Scratch::new("shot-graph");
+        let (world, place) = (world_in(&scratch), scratch.0.join("cache/minka-ledger"));
+        let mut drawn = 0;
+        for (name, view) in View::ALL {
+            if view.graphed().is_none() {
+                continue;
+            }
+            assert!(view.has_a_book() && view.is_seeded(), "{name}");
+            let png = scratch.0.join(format!("{name}.png"));
+            assert_eq!(write(&shot(view, png.clone()), &world), Ok(()), "{name}");
+            assert!(std::fs::read(&png).unwrap().starts_with(b"\x89PNG"));
+            assert_eq!(names_in(&place), [""; 0], "{name}");
+            drawn += 1;
+        }
+        assert_eq!(drawn, 10);
         assert_eq!(STARTED.with(Cell::get), 0, "no core process");
     }
 
@@ -4655,12 +5069,14 @@ mod tests {
              payments-ticked, payments-linked, payments-kept, payments-refused, \
              payments-editor, payments-thread, payments-edit-typed, payments-edit-fx, \
              payments-edit-emptied, payments-edit-legs, payments-edit-armed, \
-             payments-edit-refused, \
+             payments-edit-refused, payments-edit-redated, \
              payments-thread-chain, payments-thread-armed, payments-thread-alone, \
              payments-checked, backup-done, backup-there, backup-choosing, backup-copies, \
              backup-csv, backup-no-chooser, import-choosing, import-unmatched, \
              import-matched, import-which, import-which-picked, import-staged, import-pending, \
-             import-committed, import-armed, import-refused, import-one-file"
+             import-committed, import-armed, import-refused, import-one-file, graph, graph-node, \
+             graph-armed, graph-arrow, graph-menu, graph-split, graph-over-link, \
+             graph-over-refused, graph-backwards, graph-zoomed"
         );
         // The views of what `keep` keeps, in their order.
         let views = |keep: fn(&View) -> bool| -> Vec<View> {
