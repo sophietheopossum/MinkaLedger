@@ -328,6 +328,7 @@ impl From<link::LinkError> for Error {
             L::NoSuchTxn(_) => "no_such_txn",
             L::SelfLink => "self_link",
             L::Exists(_, _) => "already_linked",
+            L::Backwards { .. } => "backwards_link",
             L::Sql(_) | L::Unexpected(_) => "sql",
         };
         Error { code, message: e.to_string() }

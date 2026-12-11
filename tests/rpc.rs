@@ -1360,9 +1360,22 @@ fn the_graph_fuses_linked_visits_and_shares_the_ends() {
         r#"{"id":98,"method":"account.set_opening","params":{"id":5,"amount_minor":50000,"occurred_on":"2026-07-01"}}"#,
         r#"{"id":16,"method":"link.graph","params":{}}"#,
         // a link between payments with no account in common is kept, but as an assertion
-        r#"{"id":17,"method":"link.create","params":{"from_txn":5,"to_txn":4}}"#,
+        r#"{"id":17,"method":"link.create","params":{"from_txn":4,"to_txn":5}}"#,
         r#"{"id":18,"method":"link.graph","params":{"from":"2026-08-01","to":"2026-08-31"}}"#,
+        // and a link runs forward in time: the shop on the 4th did not lead to the payment to Sam
+        // on the 2nd, so that one is refused before anything is written
+        r#"{"id":19,"method":"link.create","params":{"from_txn":5,"to_txn":2}}"#,
+        r#"{"id":20,"method":"link.for_txn","params":{"txn_id":5}}"#,
     ]);
+    assert_eq!(out[19]["error"]["code"], "backwards_link", "{}", out[19]);
+    assert_eq!(
+        err_of(&out[19]).unwrap(),
+        "payment 5 is dated 2026-08-04 but payment 2, which it would lead to, is dated 2026-08-02: \
+         a link runs forward in time"
+    );
+    let linked = out[20]["result"]["linked"].as_array().unwrap();
+    assert_eq!(linked.len(), 1, "only the link to the cash for Sam: {linked:?}");
+    assert_eq!(linked[0]["id"], 4);
     assert!(err_of(&out[15]).is_none(), "{}", out[15]);
     let g = &out[16]["result"];
     assert!(err_of(&out[16]).is_none(), "{}", out[16]);
@@ -1407,15 +1420,17 @@ fn the_graph_fuses_linked_visits_and_shares_the_ends() {
     assert!(links.iter().all(|l| l["shared"] == true), "every link here is a fused visit");
 
     // The window drops September's salary, and the loose link is drawn between visits rather
-    // than fusing anything: the shop and the cash to Sam touch no account in common.
+    // than fusing anything: the cash to Sam and the shop after it touch no account in common. It
+    // runs from where the earlier one arrived to where the later one left.
+    assert!(err_of(&out[17]).is_none(), "{}", out[17]);
     let g = &out[18]["result"];
     assert_eq!(g["payments"], 5);
     let loose: Vec<_> = g["links"].as_array().unwrap().iter().filter(|l| l["shared"] == false).collect();
     assert_eq!(loose.len(), 1);
-    assert_eq!(loose[0]["from_txn"], 5);
+    assert_eq!(loose[0]["from_txn"], 4);
     let nodes = g["nodes"].as_array().unwrap();
-    assert_eq!(nodes[loose[0]["from_node"].as_u64().unwrap() as usize]["account"], "Groceries");
-    assert_eq!(nodes[loose[0]["to_node"].as_u64().unwrap() as usize]["account"], "Wallet");
+    assert_eq!(nodes[loose[0]["from_node"].as_u64().unwrap() as usize]["account"], "Sam");
+    assert_eq!(nodes[loose[0]["to_node"].as_u64().unwrap() as usize]["account"], "Current");
     assert_eq!(nodes.iter().filter(|n| n["account"] == "Sam").count(), 1, "still one visit to Sam");
 }
 

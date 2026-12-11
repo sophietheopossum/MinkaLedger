@@ -19,6 +19,8 @@ pub enum LinkError {
     NoSuchTxn(i64),
     SelfLink,
     Exists(i64, i64),
+    /// The payment the link starts from is dated after the one it leads to.
+    Backwards { from: i64, from_on: String, to: i64, to_on: String },
     Unexpected(String),
 }
 
@@ -29,6 +31,11 @@ impl std::fmt::Display for LinkError {
             LinkError::NoSuchTxn(id) => write!(f, "no such transaction: {id}"),
             LinkError::SelfLink => write!(f, "a payment cannot link to itself"),
             LinkError::Exists(a, b) => write!(f, "{a} is already linked to {b}"),
+            LinkError::Backwards { from, from_on, to, to_on } => write!(
+                f,
+                "payment {from} is dated {from_on} but payment {to}, which it would lead to, is \
+                 dated {to_on}: a link runs forward in time"
+            ),
             LinkError::Unexpected(m) => write!(f, "{m}"),
         }
     }
@@ -84,6 +91,17 @@ pub fn create(
     .is_ok();
     if already {
         return Err(LinkError::Exists(from, to));
+    }
+    // A link says the money of `from` went on as `to`, so it runs forward in time: `to` is dated
+    // on or after `from`, the same day being as forward as a chain's hops may be. Refused before
+    // anything is written. Links already in a book are left as they are, and so are links a later
+    // change of date turned round: this guards the asking, not the book.
+    let dated = |id: i64| -> Result<String, LinkError> {
+        Ok(conn.query_row("SELECT occurred_on FROM txn WHERE id = ?1", [id], |r| r.get(0))?)
+    };
+    let (from_on, to_on) = (dated(from)?, dated(to)?);
+    if from_on > to_on {
+        return Err(LinkError::Backwards { from, from_on, to, to_on });
     }
     conn.execute(
         "INSERT INTO txn_link(from_txn_id, to_txn_id, note, created_on) VALUES(?1,?2,?3,?4)",
@@ -492,4 +510,116 @@ pub fn graph(
         "payments": ids.len(),
         "total": total,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::entry::{self, NewPosting, NewTxn};
+
+    fn book() -> Connection {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+        crate::db::migrate(&conn).unwrap();
+        conn.execute_batch(
+            "INSERT INTO account(id,name,kind,currency) VALUES
+               (1,'Current','asset','GBP'),
+               (2,'Savings','asset','GBP'),
+               (3,'Shop','expense','GBP');",
+        )
+        .unwrap();
+        conn
+    }
+
+    /// £10 from `from` to `to` on `on`.
+    fn pay(conn: &mut Connection, on: &str, from: i64, to: i64) -> i64 {
+        entry::create(
+            conn,
+            &NewTxn {
+                occurred_on: on.into(),
+                description: format!("on {on}"),
+                payee: None,
+                note: None,
+                postings: vec![
+                    NewPosting { account_id: from, amount_minor: -1_000 },
+                    NewPosting { account_id: to, amount_minor: 1_000 },
+                ],
+                series_id: None,
+                occurrence_on: None,
+            },
+        )
+        .unwrap()
+    }
+
+    fn links(conn: &Connection) -> Vec<(i64, i64)> {
+        let mut st = conn
+            .prepare("SELECT from_txn_id, to_txn_id FROM txn_link ORDER BY from_txn_id, to_txn_id")
+            .unwrap();
+        st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().collect::<Result<_, _>>().unwrap()
+    }
+
+    /// A link runs forward in time: to a payment dated the same day or later. One that would run
+    /// backwards is refused before anything is written, and says which two payments and when.
+    #[test]
+    fn a_link_runs_forward_in_time_and_a_backwards_one_writes_nothing() {
+        let mut c = book();
+        let paid_in = pay(&mut c, "2026-08-01", 2, 1);
+        let same_day = pay(&mut c, "2026-08-01", 1, 3);
+        let later = pay(&mut c, "2026-08-03", 1, 3);
+        let before = pay(&mut c, "2026-07-30", 1, 3);
+
+        match create(&c, paid_in, before, Some("refund"), "2026-08-05") {
+            Err(LinkError::Backwards { from, from_on, to, to_on }) => {
+                assert_eq!((from, from_on.as_str(), to, to_on.as_str()),
+                           (paid_in, "2026-08-01", before, "2026-07-30"));
+            }
+            other => panic!("a backwards link must be refused: {other:?}"),
+        }
+        let refused = create(&c, later, paid_in, None, "2026-08-05").unwrap_err();
+        assert_eq!(
+            refused.to_string(),
+            format!(
+                "payment {later} is dated 2026-08-03 but payment {paid_in}, which it would lead \
+                 to, is dated 2026-08-01: a link runs forward in time"
+            )
+        );
+        assert!(links(&c).is_empty(), "nothing was written");
+
+        create(&c, paid_in, same_day, None, "2026-08-05").expect("the same day is forward");
+        create(&c, paid_in, later, None, "2026-08-05").expect("a later day is forward");
+        create(&c, before, paid_in, None, "2026-08-05").expect("from the earlier to the later");
+        assert_eq!(
+            links(&c),
+            [(paid_in, same_day), (paid_in, later), (before, paid_in)]
+        );
+    }
+
+    /// Links already in a book are left alone, those that run backwards included (made before the
+    /// guard, or turned round since by a change of date): they are read, followed and removed as
+    /// any other, and asking for one again, either way round, is the duplicate it always was.
+    #[test]
+    fn a_books_backwards_links_are_left_as_they_are() {
+        let mut c = book();
+        let early = pay(&mut c, "2026-08-01", 2, 1);
+        let late = pay(&mut c, "2026-08-09", 1, 3);
+        c.execute(
+            "INSERT INTO txn_link(from_txn_id, to_txn_id, note, created_on)
+             VALUES(?1, ?2, 'as it was', '2026-08-10')",
+            [late, early],
+        )
+        .unwrap();
+
+        assert!(matches!(create(&c, early, late, None, "2026-08-11"), Err(LinkError::Exists(..))));
+        assert!(matches!(create(&c, late, early, None, "2026-08-11"), Err(LinkError::Exists(..))));
+        assert_eq!(links(&c), [(late, early)], "untouched");
+
+        let thread = chain(&c, early, 10).unwrap();
+        assert_eq!(thread["edges"], serde_json::json!([{ "from": late, "to": early, "note": "as it was" }]));
+        let drawn = graph(&c, None, None, 400).unwrap();
+        assert_eq!(drawn["links"][0]["from_txn"], late);
+        assert_eq!(drawn["links"][0]["to_txn"], early);
+
+        assert!(remove(&c, early, late).unwrap(), "removed, whichever way it is asked");
+        assert!(links(&c).is_empty());
+    }
 }
