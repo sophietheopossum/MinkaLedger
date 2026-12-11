@@ -27,6 +27,8 @@
 //!   what each says when the core stops mid-write, and the window's
 //!   snackbars (`AppState::confirm`);
 //! - [`focus`]: where the keys are, and giving them to an input;
+//! - [`choose`]: the desktop's file chooser, one at a time, the buttons
+//!   that open it, and the session's places, from which a path is shown;
 //! - [`register`]: a dense register's list, its box, and its rows' date
 //!   and amount, the payments register's and the import tab's.
 //!
@@ -43,6 +45,7 @@
 pub mod arm;
 pub mod buttons;
 pub mod chips;
+pub mod choose;
 pub mod date;
 pub mod focus;
 pub mod gallery;

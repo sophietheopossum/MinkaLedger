@@ -32,8 +32,9 @@ minka-instance = { path = "../../minka-instance" }
 minka-ledger = { path = ".." }
 # The toolkit is MinkaDE's AntiWebUI submodule, so every Minka app builds the
 # same revision. The picture `--shot` writes is anti_webui::app::headless,
-# which needs no feature.
-anti-webui = { path = "../../AntiWebUI/src/anti-webui", default-features = false, features = ["wayland"] }
+# which needs no feature. The file chooser is the desktop's, through its
+# portal (`shell-file-chooser`, src/kit/choose.rs).
+anti-webui = { path = "../../AntiWebUI/src/anti-webui", default-features = false, features = ["wayland", "shell-file-chooser"] }
 # Material 3 Expressive components in the compact sizes, drawn in MinkaDE's
 # palette, as in every Minka app.
 anti-webui-md3e = { path = "../../AntiWebUI/src/anti-webui-md3e" }

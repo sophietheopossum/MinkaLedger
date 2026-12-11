@@ -29,6 +29,11 @@
 //! "payments", is `payments`'s. Every other panel has nothing in it yet
 //! but its title.
 //!
+//! The window gives the panels the desktop's file chooser, through its
+//! portal (`kit::choose::portal`), and the session's folders
+//! (`kit::choose::session_places`). A picture and a test give neither: a
+//! picture never reaches a chooser, and a test gives a stand-in.
+//!
 //! Over everything, at the foot of the window, is where a short
 //! confirmation shows, md3e's snackbar (`AppState::confirm`).
 //!
@@ -47,6 +52,7 @@ use crate::core::{Core, State, Status};
 use crate::currencies;
 use crate::emptying;
 use crate::entry;
+use crate::kit::choose;
 use crate::manager;
 use crate::overview;
 use crate::payments;
@@ -121,7 +127,10 @@ pub fn open(opening: Opening) -> Result<(), String> {
         .size(WIDTH, HEIGHT)
         .run(move || {
             let start = move |status, book: &BookPath| Core::start(status, book, bin);
-            window(rail, Rc::new(today::local), start).1
+            let (state, root) = window(rail, Rc::new(today::local), start);
+            state.chooser.attach(choose::portal());
+            state.places.set(choose::session_places());
+            root
         })
         .map_err(|e| format!("the window could not run: {e}"))
 }
@@ -249,10 +258,38 @@ fn core_state(core: Status) -> Text {
 }
 
 /// A book's path in two parts: its directory, and its file's name with the
-/// slash before it.
-fn parts_of(path: &str) -> (&str, &str) {
+/// slash before it. The panels' paths are cut so too ([`path_line`]).
+pub(crate) fn parts_of(path: &str) -> (&str, &str) {
     path.rfind('/')
         .map_or(("", path), |slash| path.split_at(slash))
+}
+
+/// A path a panel shows, in monospace on one line, cut in the middle as
+/// the header's book is ([`book_line`]): its folder `textFaint`, giving
+/// way with "…" at its end, and its name, after its last slash, whole, in
+/// `name`. It takes the room left in the row it is put in.
+pub(crate) fn path_line(path: impl Fn() -> String + 'static, name: u32) -> Div {
+    let path = memo(path);
+    let part = move |second: bool| {
+        move || {
+            path.with(|path| {
+                let (folder, name) = parts_of(path);
+                if second { name } else { folder }.to_owned()
+            })
+        }
+    };
+    div()
+        .flex_1()
+        .min_w(0.0_f32)
+        .flex()
+        .flex_row()
+        .whitespace_nowrap()
+        .child(
+            mono_text(part(false), FONT_SIZE - 2.0, TEXT_FAINT)
+                .min_w(0.0_f32)
+                .text_ellipsis(),
+        )
+        .child(mono_text(part(true), FONT_SIZE - 2.0, name).flex_none())
 }
 
 /// The book that is open: "book" and its absolute path, or, with none

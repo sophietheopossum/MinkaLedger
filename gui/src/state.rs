@@ -5,8 +5,8 @@
 //! form and in the form for a new recurring payment, what the scenarios
 //! panel, the account manager, the panel that empties the book, the
 //! currencies panel, the brief, the rules panel and the payments register
-//! hold, the occurrence open in its editor, and the rule that editor asked
-//! the rules panel to open.
+//! hold, the occurrence open in its editor, the rule that editor asked
+//! the rules panel to open, and the file chooser while it shows.
 //!
 //! The QML keeps which panel shows in eleven booleans (shell.qml:34-38,
 //! :98-108), switched on and off by hand in each button's handler
@@ -19,6 +19,7 @@ use crate::core::{Core, Reply, Status};
 use crate::currencies::Currencies;
 use crate::emptying::Emptying;
 use crate::entry::Payment;
+use crate::kit::choose::{Chooser, Places};
 use crate::manager::Manager;
 use crate::model::Scales;
 use crate::model::lines::{kept, picked, still_on, toggled};
@@ -445,6 +446,14 @@ pub struct AppState {
     /// The rule "Edit rule…" asked the rules panel to open, which that
     /// panel takes while it stands ([`AppState::take_rule_to_open`]).
     pub asked_rule: Signal<Option<RuleAsked>>,
+    /// The desktop's file chooser, one at a time, and which button's
+    /// shows (`kit::choose`): none is attached until the window gives the
+    /// portal's, or a test its stand-in.
+    pub chooser: Chooser,
+    /// Her home, from which a path is shown, and the folder for documents,
+    /// where the backups go first (`kit::choose::Places`): none until the
+    /// window gives the session's, or a test or a picture its own.
+    pub places: Signal<Places>,
     /// The book that is open, or none: the header shows it, and with none
     /// the window is the page that says no book was named.
     book: Signal<Option<BookPath>>,
@@ -480,6 +489,8 @@ impl AppState {
             payments: Payments::new(core),
             editing: Editing::new(),
             asked_rule: signal(None),
+            chooser: Chooser::new(),
+            places: signal(Places::default()),
             book: signal(book),
             calls: signal(Core::none(core)),
         }

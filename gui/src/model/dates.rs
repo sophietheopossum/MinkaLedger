@@ -43,8 +43,10 @@ pub fn typed(text: &str) -> Option<NaiveDate> {
 /// date the window shows is d/M/yyyy (her rule). Such a date is four
 /// digits, a hyphen, two digits, a hyphen and two digits, a day the calendar
 /// has, and a word of its own: no letter, digit, hyphen, underscore or
-/// slash touches it on either side. Anything else stays as it is written:
-/// 2026-13-01, which is no day, 12026-01-01, or 2026-12-01T10:00.
+/// slash touches it on either side, and no dot that a letter or a digit
+/// follows, as a file's extension does, for a file is named as it is.
+/// Anything else stays as it is written: 2026-13-01, which is no day,
+/// 12026-01-01, 2026-12-01T10:00, or "Statement 2026-11-30.csv".
 pub fn shown_in(text: &str) -> String {
     const ISO: usize = "2026-12-07".len();
     // What a date that is a word of its own has on neither side.
@@ -60,12 +62,19 @@ pub fn shown_in(text: &str) -> String {
                 b.is_ascii_digit()
             }
         });
-        // All of it ASCII, so `at` and its end are where characters start.
-        let day = if shaped
-            && !joins(text[..at].chars().next_back())
-            && !joins(text[at + ISO..].chars().next())
-        {
-            typed(&text[at..at + ISO])
+        // Shaped, all of it is ASCII, so `at` and its end are where
+        // characters start.
+        let day = if shaped {
+            let after = &text[at + ISO..];
+            let extension = after
+                .strip_prefix('.')
+                .is_some_and(|rest| rest.starts_with(|c: char| c.is_alphanumeric()));
+            if !joins(text[..at].chars().next_back()) && !joins(after.chars().next()) && !extension
+            {
+                typed(&text[at..at + ISO])
+            } else {
+                None
+            }
         } else {
             None
         };
@@ -195,6 +204,9 @@ mod tests {
             "26-12-01",
             "payment 2026120 of 2026",
             "id 20261201",
+            "Statement 2026-11-30.csv: Permission denied",
+            "/home/someone/Backups/book 2026-11-30.db already exists",
+            "x 2026-11-30.v2",
             "",
             "hop …",
         ] {
@@ -202,5 +214,10 @@ mod tests {
         }
         // One left, the next shown.
         assert_eq!(shown_in("2026-13-01 2026-12-01"), "2026-13-01 1/12/2026");
+        // Beside words that are not ASCII's, a file's name among them.
+        assert_eq!(
+            shown_in("on 2026-12-01 — Statement 2026-11-30.csv — refusé"),
+            "on 1/12/2026 — Statement 2026-11-30.csv — refusé"
+        );
     }
 }
