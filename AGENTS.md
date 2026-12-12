@@ -4,17 +4,26 @@ Scoped notes for `MinkaLedger/`. The root `AGENTS.md` applies here as well, and 
 are organised.
 
 Personal ledger. The core (`minka-ledger`, `MinkaLedger/src`) holds the book (SQLite) and answers
-NDJSON on its stdio. The window is still Quickshell (`ui/`, what the desktop entry starts). Its
-port is `MinkaLedger/gui` (`minkaledger`, `minka minkaledger`), in progress since 5/12/2026. It
-opens a book only when one is named (`--db FILE`, `$MINKA_LEDGER_DB` or `--default-book`) and
-starts the core as a child with that `--db`; with none it shows a page that says so and starts no
-core.
+NDJSON on its stdio. The window is `MinkaLedger/gui` (`minkaledger`, `minka minkaledger`), written
+on AntiWebUI from 5/12/2026, and what the desktop entry starts since 12/12/2026
+(`minka-keep --once minkaledger --default-book`). Both open a book only when one is named
+(`--db FILE`, `$MINKA_LEDGER_DB` or `--default-book`). The window starts the core as a child with
+that `--db`; with none it shows a page that says so and starts no core. The core with none says
+so and exits with status 2 (`book_named` in `src/lib.rs`; her pick, 12/12/2026), as it does for
+an argument it does not know: it reads `--db FILE` and `--default-book` as the window reads its
+own, so a misspelt `--db=FILE` opens nothing. The Quickshell
+window the Rust one replaced (`ui/`) is still in the tree and installed no more: see the end of
+this file.
 
 ## Her real book
 
-- **NEVER start the ledger's core by hand without `--db`** (`minka-ledger`, `minka minka-ledger`):
-  with no `--db` and no `$MINKA_LEDGER_DB` it opens Sophie's real book. The window is
-  `minkaledger`, one hyphen away, and refuses when no book is named. To look at the window, draw
+- **NEVER start the core or the window with `--default-book`, or without a throwaway book
+  named** (`minka-ledger`, `minkaledger`, `minka <either>`). `--default-book` opens Sophie's real
+  book: it is for the start menu's entry and for her. Started bare, both refuse, but the core
+  only if it was built since 12/12/2026: before that it opened the real book, and
+  `/usr/bin/minka-ledger` (the installed package's) and an old `target/debug/minka-ledger` may
+  still be such a build. A test that starts the core bare gives it a scratch `$XDG_DATA_HOME`
+  and `$HOME` (`core_at_home` in `tests/rpc.rs`). To look at the window, draw
   it: `minkaledger --shot VIEW FILE.png` takes its data from a `Book` under
   `$XDG_CACHE_HOME/minka-ledger/`, starts no core and claims no lock. Point `XDG_CACHE_HOME`,
   `XDG_DATA_HOME` and `XDG_RUNTIME_DIR` at scratch directories for it.
@@ -112,9 +121,19 @@ Anything drawn follows `docs/agents/ui.md`, and the toolkit's own notes are in
 
 ## The old QML window (`ui/`)
 
-The one Quickshell app left. It reaches the shared palette (`Proustite/`) and the QML IPC client
+The last QML in the tree. It reaches the shared palette (`Proustite/`) and the QML IPC client
 (`MinkaLink/`: `ShojiClient`, the QML sibling of MinkaIPC) through links in its own tree.
 
+- **It is retired and not yet deleted** (12/12/2026). The package no longer installs it and the
+  desktop entry starts the Rust window. This tree, `Proustite/Proustite.qml`, `Proustite/qmldir`,
+  Proustite's `build.rs` (the palette becomes Rust constants in `Proustite/src/tokens.rs`) and
+  the `MinkaLink` submodule are deleted once Sophie has installed that package and restarted her
+  session. Until then her open finance window is this tree, run from the checkout: change
+  nothing in it, and fix nothing in it.
+- It passes `--db` only when `$MINKA_LEDGER_DB` is set (`services/Ledger.qml`), so a core built
+  since 12/12/2026 refuses it unless the variable names the book. It shows a line of the core's
+  stderr only if the line holds "cannot open", which is why every refusal of the core's begins
+  `minka-ledger: cannot open a book:`.
 - **Never edit a file under `ui/`, `Proustite.qml` or `MinkaLink/` while a `qs` runs this tree**
   (`pgrep -a -x qs`): it is Sophie's open finance window.
 - Quickshell **live-reloads on every file save.** A broken intermediate QML save wedges
