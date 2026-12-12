@@ -31,14 +31,15 @@ mod series_edit;
 use std::io::{BufRead, Write};
 
 pub fn main() {
-    // The book path: --db PATH, else $MINKA_LEDGER_DB, else a file beside the user's data dir.
-    let args: Vec<String> = std::env::args().collect();
-    let path = args
-        .iter()
-        .position(|a| a == "--db")
-        .and_then(|i| args.get(i + 1).cloned())
-        .or_else(|| std::env::var("MINKA_LEDGER_DB").ok())
-        .unwrap_or_else(default_db_path);
+    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    let path = match book_named(&args, std::env::var_os("MINKA_LEDGER_DB"), default_db_path) {
+        Ok(path) => path,
+        Err(why) => {
+            // "cannot open", as below: the old QML window shows only the lines that say so.
+            minka_note::note!("minka-ledger: cannot open a book: {why}");
+            std::process::exit(2);
+        }
+    };
 
     let mut conn = match db::open(&path) {
         Ok(c) => c,
@@ -62,6 +63,78 @@ pub fn main() {
             let _ = writeln!(out, "{reply}");
             let _ = out.flush();
         }
+    }
+}
+
+/// Which book the core opens, from its arguments and `$MINKA_LEDGER_DB`. It opens only a book
+/// that is named: `--db FILE`, else the variable when it is set and not empty, else the default
+/// book when `--default-book` asks for it. With none of the three it refuses. Up to 12/12/2026
+/// it opened the default book, so `minka-ledger` typed alone, one hyphen from the window's
+/// name, had Sophie's real finances open (her pick, 12/12/2026).
+///
+/// The arguments are read as the window reads its own (`gui/src/cli.rs`), and what the window
+/// refuses is refused here: an argument that is neither of the two, so a misspelt `--db=FILE`
+/// beside `--default-book` does not open the default book; either given twice; both together;
+/// a `--db` with no file, an empty one or one spelt as a flag; a name that is not UTF-8. The
+/// window always passes `--db` and nothing else.
+///
+/// `default_book` is asked only when the default book is the one to open, since asking makes
+/// its directory.
+fn book_named(
+    args: &[std::ffi::OsString],
+    variable: Option<std::ffi::OsString>,
+    default_book: impl FnOnce() -> String,
+) -> Result<String, String> {
+    let mut db: Option<String> = None;
+    let mut default = false;
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        match arg.to_str() {
+            Some("--db") if db.is_some() => return Err("--db is given twice".into()),
+            Some("--db") => {
+                let Some(file) = rest.next() else {
+                    return Err("--db needs a book's file".into());
+                };
+                let shown = file.to_string_lossy();
+                if file.is_empty() {
+                    return Err("--db needs a book's file, and the name given is empty".into());
+                }
+                let bytes = file.as_encoded_bytes();
+                if bytes.len() > 1 && bytes[0] == b'-' {
+                    return Err(format!(
+                        "--db needs a book's file, and {shown:?} is spelt as a flag (a file of \
+                         that name is ./{shown})"
+                    ));
+                }
+                let Some(file) = file.to_str() else {
+                    return Err(format!("the book's file {shown:?} is not UTF-8"));
+                };
+                db = Some(file.to_owned());
+            }
+            Some("--default-book") if default => {
+                return Err("--default-book is given twice".into());
+            }
+            Some("--default-book") => default = true,
+            _ => return Err(format!("unknown argument {:?}", arg.to_string_lossy())),
+        }
+    }
+    if let Some(path) = db {
+        return if default {
+            Err("--db names a book and --default-book asks for the default one: give one of \
+                 them"
+                .into())
+        } else {
+            Ok(path)
+        };
+    }
+    match variable.filter(|path| !path.is_empty()) {
+        Some(path) => path
+            .into_string()
+            .map_err(|_| "$MINKA_LEDGER_DB names a file that is not UTF-8".to_owned()),
+        None if default => Ok(default_book()),
+        None => Err("none is named. Name one with --db FILE or $MINKA_LEDGER_DB, or open the \
+                     default book on purpose with --default-book"
+            .into()),
     }
 }
 
@@ -2197,6 +2270,117 @@ fn dispatch(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `book_named` over these arguments and this variable, with a default book that says so.
+    fn named(args: &[&str], variable: Option<&str>) -> Result<String, String> {
+        let args: Vec<std::ffi::OsString> = args.iter().map(|a| a.into()).collect();
+        book_named(&args, variable.map(Into::into), || "THE DEFAULT BOOK".into())
+    }
+
+    #[test]
+    fn a_core_opens_only_a_book_that_is_named() {
+        assert_eq!(named(&["--db", "a.db"], None).as_deref(), Ok("a.db"));
+        assert_eq!(named(&[], Some("b.db")).as_deref(), Ok("b.db"));
+        // --db is the nearer word of the two.
+        assert_eq!(named(&["--db", "a.db"], Some("b.db")).as_deref(), Ok("a.db"));
+        // A lone hyphen is a file's name, as the window has it.
+        assert_eq!(named(&["--db", "-"], None).as_deref(), Ok("-"));
+    }
+
+    #[test]
+    fn a_core_with_no_book_named_refuses() {
+        for variable in [None, Some("")] {
+            let why = named(&[], variable).unwrap_err();
+            assert!(why.starts_with("none is named"), "{why}");
+            assert!(why.contains("--default-book"), "{why}");
+        }
+    }
+
+    #[test]
+    fn the_default_book_is_opened_on_purpose_only() {
+        assert_eq!(named(&["--default-book"], None).as_deref(), Ok("THE DEFAULT BOOK"));
+        // A book the variable names is still the one opened, as the window has it.
+        assert_eq!(named(&["--default-book"], Some("b.db")).as_deref(), Ok("b.db"));
+        for both in [&["--db", "a.db", "--default-book"], &["--default-book", "--db", "a.db"]] {
+            let why = named(both, None).unwrap_err();
+            assert!(why.starts_with("--db names a book and --default-book asks"), "{why}");
+        }
+    }
+
+    #[test]
+    fn the_default_book_is_not_asked_for_unless_it_is_opened() {
+        let ask = || -> String { panic!("the default book's directory would have been made") };
+        let none: [std::ffi::OsString; 0] = [];
+        assert!(book_named(&none, None, ask).is_err());
+        assert_eq!(book_named(&["--db".into(), "a.db".into()], None, ask).as_deref(), Ok("a.db"));
+        assert_eq!(book_named(&none, Some("b.db".into()), ask).as_deref(), Ok("b.db"));
+        assert!(book_named(&["--default-book".into(), "--db=a.db".into()], None, ask).is_err());
+    }
+
+    /// Each of these opened a book nobody meant while arguments it did not know were passed
+    /// over: the default book for the first two, the variable's for the third.
+    #[test]
+    fn an_argument_it_does_not_know_opens_no_book() {
+        for (args, variable, unknown) in [
+            (&["--default-book", "--db=scratch.db"][..], None, "--db=scratch.db"),
+            (&["--default-book", "scratch.db"][..], None, "scratch.db"),
+            (&["--db=b.db"][..], Some("a.db"), "--db=b.db"),
+            (&["book.db"][..], None, "book.db"),
+            (&["--help"][..], None, "--help"),
+        ] {
+            assert_eq!(
+                named(args, variable),
+                Err(format!("unknown argument {unknown:?}")),
+                "{args:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_db_with_no_file_is_refused_not_guessed_at() {
+        assert_eq!(named(&["--db"], None), Err("--db needs a book's file".into()));
+        assert!(named(&["--db", ""], None).unwrap_err().contains("the name given is empty"));
+        // Not the variable's book either: `--db` was meant, and what it meant is not known.
+        assert!(named(&["--db"], Some("b.db")).is_err());
+        // The next flag is not the file: `--db --db x.db` made a book called "--db".
+        for flag in ["--db", "--typo", "-x"] {
+            let why = named(&["--db", flag, "x.db"], None).unwrap_err();
+            assert!(why.contains("is spelt as a flag"), "{flag}: {why}");
+        }
+    }
+
+    #[test]
+    fn a_flag_given_twice_is_refused() {
+        assert_eq!(
+            named(&["--db", "a.db", "--db", "b.db"], None),
+            Err("--db is given twice".into())
+        );
+        assert_eq!(
+            named(&["--default-book", "--default-book"], None),
+            Err("--default-book is given twice".into())
+        );
+    }
+
+    /// Dropped as if it were unset, a name that is not UTF-8 let `--default-book` open the
+    /// default book in place of the book the variable was meant to name.
+    #[test]
+    fn a_name_that_is_not_utf8_opens_no_book() {
+        use std::os::unix::ffi::OsStringExt;
+        let odd = || std::ffi::OsString::from_vec(vec![b'b', 0xff, b'.', b'd', b'b']);
+        let default = || "THE DEFAULT BOOK".to_owned();
+        assert_eq!(
+            book_named(&["--default-book".into()], Some(odd()), default),
+            Err("$MINKA_LEDGER_DB names a file that is not UTF-8".into())
+        );
+        assert!(book_named(&[], Some(odd()), default).is_err());
+        let why = book_named(&["--db".into(), odd()], None, default).unwrap_err();
+        assert!(why.ends_with("is not UTF-8"), "{why}");
+        // --db names the book, so the variable is not read.
+        assert_eq!(
+            book_named(&["--db".into(), "a.db".into()], Some(odd()), default).as_deref(),
+            Ok("a.db")
+        );
+    }
 
     #[test]
     fn a_handler_that_panics_is_answered_for() {

@@ -3568,6 +3568,115 @@ fn a_book_that_cannot_be_opened_is_refused_as_the_core_refuses_it() {
     assert!(!db.parent().unwrap().exists(), "and neither made the directory");
 }
 
+/// A scratch home for a core that is started with no `--db`, and the core to start in it.
+/// `$MINKA_LEDGER_DB` is taken away and `$XDG_DATA_HOME` and `$HOME` are inside the scratch
+/// home, so a core that opened a default book it should not have would make one there, and no
+/// test here can reach a real one.
+fn core_at_home() -> (std::path::PathBuf, Command) {
+    let home = fresh_book().with_extension("home");
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(&home).unwrap();
+    let mut core = Command::new(env!("CARGO_BIN_EXE_minka-ledger"));
+    core.env_remove("MINKA_LEDGER_DB").env("XDG_DATA_HOME", home.join("data")).env("HOME", &home);
+    (home, core)
+}
+
+/// What `core` answers to one `account.list` on its stdin, with how it exited and what it said.
+fn one_list(core: &mut Command) -> (Option<i32>, Vec<Value>, String) {
+    let mut child = core
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn minka-ledger");
+    // A core that refused has gone already, and the pipe with it.
+    let _ = writeln!(child.stdin.take().unwrap(), r#"{{"id":1,"method":"account.list"}}"#);
+    let out = child.wait_with_output().expect("run to completion");
+    let replies = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(|l| serde_json::from_str(l).expect("each reply is JSON"))
+        .collect();
+    (out.status.code(), replies, String::from_utf8_lossy(&out.stderr).into_owned())
+}
+
+/// Sophie's pick, 12/12/2026: `minka-ledger` typed alone is one hyphen from the window's name,
+/// and until then it opened the default book, her real one.
+#[test]
+fn a_core_with_no_book_named_opens_none() {
+    let (home, mut core) = core_at_home();
+    let (status, replies, said) = one_list(&mut core);
+    assert_eq!(status, Some(2));
+    assert!(replies.is_empty(), "it answered {replies:?}");
+    // "cannot open" is what the old QML window looks for in a line before it shows it.
+    assert_eq!(
+        said,
+        "minka-ledger: cannot open a book: none is named. Name one with --db FILE or \
+         $MINKA_LEDGER_DB, or open the default book on purpose with --default-book\n"
+    );
+    assert_eq!(
+        std::fs::read_dir(&home).unwrap().count(),
+        0,
+        "and it made nothing, the default book's directory included"
+    );
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn default_book_opens_the_default_book() {
+    let (home, mut core) = core_at_home();
+    let book = home.join("data/minka-ledger/book.db");
+    let (status, replies, said) = one_list(core.arg("--default-book"));
+    assert_eq!(status, Some(0), "{said}");
+    assert_eq!(replies.len(), 1, "{replies:?}");
+    assert!(replies[0]["id"] == 1 && replies[0]["result"].is_array(), "{replies:?}");
+    assert!(said.starts_with(&format!("minka-ledger: book at {}", book.display())), "{said}");
+    assert!(book.is_file());
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// The window's way since its first day, and the old QML window's when the variable was set.
+#[test]
+fn the_variable_names_a_book_and_db_comes_before_it() {
+    let (home, mut core) = core_at_home();
+    let (named, other) = (home.join("named.db"), home.join("other.db"));
+
+    let (status, replies, said) = one_list(core.env("MINKA_LEDGER_DB", &named));
+    assert_eq!(status, Some(0), "{said}");
+    assert_eq!(replies.len(), 1, "{replies:?}");
+    assert!(replies[0]["id"] == 1 && replies[0]["result"].is_array(), "{replies:?}");
+    assert!(named.is_file());
+
+    let (status, _, said) = one_list(core.arg("--db").arg(&other));
+    assert_eq!(status, Some(0), "{said}");
+    assert!(other.is_file());
+    assert!(!home.join("data").exists(), "neither reached for the default book");
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// The arguments are read as the window reads its own. Passed over, the misspelt `--db=` of the
+/// fourth had the default book opened, and the fifth made a book called "--db".
+#[test]
+fn arguments_that_name_no_one_book_open_none() {
+    for (args, why) in [
+        (&["--db", "a.db", "--default-book"][..], "--db names a book and --default-book asks"),
+        (&["--default-book", "--db"][..], "--db needs a book's file"),
+        (&["--db"][..], "--db needs a book's file"),
+        (&["--default-book", "--db=scratch.db"][..], "unknown argument \"--db=scratch.db\""),
+        (&["--db", "--db", "x.db"][..], "\"--db\" is spelt as a flag"),
+        (&["--db", "a.db", "--db", "b.db"][..], "--db is given twice"),
+        (&["a.db"][..], "unknown argument \"a.db\""),
+    ] {
+        let (home, mut core) = core_at_home();
+        let (status, replies, said) = one_list(core.current_dir(&home).args(args));
+        assert_eq!(status, Some(2), "{args:?}: {said}");
+        assert!(replies.is_empty(), "{args:?} answered {replies:?}");
+        assert!(said.starts_with("minka-ledger: cannot open a book: "), "{args:?}: {said}");
+        assert!(said.contains(why), "{args:?}: {said}");
+        assert_eq!(std::fs::read_dir(&home).unwrap().count(), 0, "{args:?} made a file");
+        let _ = std::fs::remove_dir_all(&home);
+    }
+}
+
 /// A book is a file. SQLite would open each of these as a database with none, where
 /// `analysis.query` reads another, empty database and `book.reset` has no file to put its backup
 /// beside.

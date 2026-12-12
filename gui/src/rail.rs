@@ -1,12 +1,13 @@
 //! Which book the window opens: the rail that keeps it off a book nobody
 //! named.
 //!
-//! The core opens `~/.local/share/minka-ledger/book.db` whenever it is
-//! started with neither `--db` nor `$MINKA_LEDGER_DB`, and opening a book
-//! with a newer build migrates it. The QML window passed `--db` only when
-//! `$MINKA_LEDGER_DB` was set (services/Ledger.qml:22, :75), so started
-//! plainly it opened that default book. This window opens a book only when
-//! one is named, in this order:
+//! Up to 12/12/2026 the core opened `~/.local/share/minka-ledger/book.db`
+//! whenever it was started with neither `--db` nor `$MINKA_LEDGER_DB`, and
+//! opening a book with a newer build migrates it. The QML window passed
+//! `--db` only when `$MINKA_LEDGER_DB` was set (services/Ledger.qml:22,
+//! :75), so started plainly it opened that default book. The core now
+//! refuses as this window does (`book_named` in the core's `lib.rs`). This
+//! window opens a book only when one is named, in this order:
 //!
 //! 1. `--db <file>`;
 //! 2. `$MINKA_LEDGER_DB`, when it is set and not empty;
