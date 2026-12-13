@@ -56,3 +56,6 @@ chrono = { version = "0.4", default-features = false, features = ["std", "clock"
 # For tests only: MinkaIPC's stand-in compositor (its src/fake.rs), which a
 # raise is tried on.
 minka-ipc = { package = "MinkaIPC", path = "../../MinkaIPC", features = ["fake"] }
+# For tests only: MinkaLedger in a process of its own that holds its lock, and a
+# launch beside it (minka-instance's src/harness.rs).
+minka-instance = { path = "../../minka-instance", features = ["harness"] }

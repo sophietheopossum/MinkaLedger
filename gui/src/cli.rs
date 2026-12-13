@@ -799,7 +799,11 @@ pub(crate) fn run_as(
             opening(&options, world).and_then(|opening| {
                 // From here on a launch that is turned away raises this
                 // window.
-                instance::raise_on_launch(held, minka_ipc::IpcClient::socket_path());
+                held.raise_on_launch(
+                    minka_ipc::IpcClient::socket_path(),
+                    instance::NAME,
+                    frame::APP_ID,
+                );
                 open(opening)
             })
         }

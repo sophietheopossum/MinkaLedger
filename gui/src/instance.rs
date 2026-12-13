@@ -12,7 +12,8 @@
 //! A launch that finds the lock held ends at once with status 0 and one
 //! note ([`already_open`]). It opens no book, and the default book's
 //! directory is not made for it. The window that holds the lock hears it
-//! (`Event::TurnedAway`) and raises itself ([`raise_on_launch`]): a Wayland
+//! (`Event::TurnedAway`) and raises itself (`Instance::raise_on_launch`,
+//! which every app with one window shares): a Wayland
 //! client cannot activate its own window, so it asks the compositor, which
 //! `minka_ipc::raise` does. That is `workspaces.get`, then
 //! `windows.activate` for the window whose app id is `frame::APP_ID`,
@@ -25,13 +26,8 @@
 //! that would have named its book.
 
 use crate::cli::Options;
-use crate::frame;
 use crate::rail::LEDGER_DB;
-use minka_instance::{Claim, Instance};
-use minka_ipc::RequestError;
-use minka_ipc::raise::{self, Raise};
-use std::path::{Path, PathBuf};
-use std::time::Duration;
+use minka_instance::Claim;
 
 /// The lock's name: `$XDG_RUNTIME_DIR/minkaledger.lock`.
 pub const NAME: &str = "minkaledger";
@@ -41,11 +37,6 @@ pub const NAME: &str = "minkaledger";
 pub fn claim() -> Claim {
     minka_instance::claim(NAME)
 }
-
-/// How long one raise may take, both requests together. The compositor
-/// answers in a few milliseconds; this is for one that is stalled, as the
-/// 2 s MinkaConf gives its raise is.
-const RAISE_WAIT: Duration = Duration::from_secs(2);
 
 /// What a launch says when a MinkaLedger is already open, and it ends: the
 /// options it was given, if any, were not used, since the open window
@@ -68,53 +59,21 @@ pub fn already_open(options: &Options, variable: bool) -> String {
     format!("a MinkaLedger is already open and raises its window, so this launch ends{unused}")
 }
 
-/// Raises this window for every launch that is turned away from now on.
-/// `held` is the claim, and `socket` the session's IPC socket. Each raise
-/// waits for the compositor, so they are made on a thread of their own,
-/// one after another (`Instance::on_turned_away`).
-///
-/// With no socket there is no session to ask and nothing is started; the
-/// lock is held all the same. A claim that runs unguarded has no events.
-pub fn raise_on_launch(held: Instance, socket: Option<PathBuf>) {
-    let Some(socket) = socket else {
-        return;
-    };
-    let spawned = held.on_turned_away("minkaledger-raise", move || {
-        if let Some(why) = trouble(&raise_window(&socket)) {
-            minka_note::note!("minkaledger: {why}");
-        }
-    });
-    if let Err(e) = spawned {
-        minka_note::note!("minkaledger: a second launch will not raise this window: {e}");
-    }
-}
-
-/// One raise: asks the compositor on `socket` for its windows and, unless
-/// this window is in front already, to activate it.
-fn raise_window(socket: &Path) -> Result<Raise, RequestError> {
-    raise::raise_at(socket, raise::app_id(frame::APP_ID), RAISE_WAIT)
-}
-
-/// What the log says of a raise that did not bring the window to the
-/// front; `None` for one that did, or had no need to.
-fn trouble(raised: &Result<Raise, RequestError>) -> Option<String> {
-    raise::trouble(raised, &format!("app id {}", frame::APP_ID))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::cli;
     use crate::core::tests::Scratch;
-    use crate::frame::Opening;
+    use crate::frame::{self, Opening};
     use crate::rail::{Rail, World};
+    use minka_instance::harness::{self, Holder, launched};
     use minka_ipc::fake::{Fake, assert_raised, raise_session, until};
-    use serde_json::{Value, json};
+    use serde_json::Value;
     use std::cell::Cell;
     use std::ffi::OsString;
-    use std::io::{BufRead, BufReader, Lines, Read};
-    use std::os::unix::fs::FileTypeExt;
-    use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+    use std::io::Read;
+    use std::path::Path;
+    use std::process::{Command, Stdio};
 
     fn args(list: &[&str]) -> Vec<OsString> {
         list.iter().map(OsString::from).collect()
@@ -221,45 +180,12 @@ mod tests {
         raise_session(frame::APP_ID, frame::TITLE, focused)
     }
 
-    #[test]
-    fn the_window_is_found_by_its_app_id_and_activated_unless_it_is_in_front() {
-        let server = Fake::new("ledger-raise", session(false));
-        let raised = raise_window(&server.socket);
-        assert_eq!(raised.as_ref().unwrap(), &Raise::Activate("w7".into()));
-        assert_eq!(trouble(&raised), None);
-        assert_raised(&server.received(), 1, "w7");
-
-        // In front already: asked about and left alone.
-        let server = Fake::new("ledger-front", session(true));
-        let raised = raise_window(&server.socket);
-        assert_eq!(raised.as_ref().unwrap(), &Raise::InFront);
-        assert_eq!(trouble(&raised), None);
-        assert_eq!(server.methods(), ["workspaces.get"]);
-    }
-
-    #[test]
-    fn with_no_window_of_its_app_id_nothing_is_raised_and_the_log_says_why() {
-        let server = Fake::new("ledger-absent", |request| {
-            (request["method"] == "workspaces.get").then(|| json!({ "result": { "monitors": [] } }))
-        });
-        let raised = raise_window(&server.socket);
-        assert_eq!(raised.as_ref().unwrap(), &Raise::NoWindow);
-        assert_eq!(
-            trouble(&raised).as_deref(),
-            Some("started again, and the session has no window of app id MinkaLedger to raise")
-        );
-    }
-
-    /// What a child process is told to be, and with which arguments, one to
-    /// a line.
-    const ROLE: &str = "MINKALEDGER_TEST_ROLE";
-    const ARGS: &str = "MINKALEDGER_TEST_ARGS";
     /// What a child says once its window would be open, before what it was
     /// opened with.
     const OPENED: &str = "minkaledger-test: opened with ";
 
     /// Not a test of its own: what [`child`] runs this test binary again
-    /// for, and nothing without [`ROLE`]. It is MinkaLedger's command line
+    /// for, and nothing without a role. It is MinkaLedger's command line
     /// with the real claim and the process's own world, in the runtime and
     /// data directories the test gave it, and never the real window or a
     /// core: in place of the window it says which book it was opened with.
@@ -269,34 +195,32 @@ mod tests {
     /// started in and must not reach a window.
     #[test]
     fn in_a_child() {
-        let Some(role) = std::env::var_os(ROLE) else {
+        let Some((role, args)) = harness::role() else {
             return;
         };
-        let list = std::env::var(ARGS).unwrap_or_default();
-        let args: Vec<OsString> = list.lines().map(OsString::from).collect();
         let said = |opening: &Opening| match &opening.rail {
             Rail::Book(book) => println!("{OPENED}{book}"),
             Rail::Refused => println!("{OPENED}no book"),
         };
-        let status = match role.to_str() {
-            Some("hold") => cli::run_as(&args, &World::process(), claim, |opening| {
+        let status = match role.as_str() {
+            "hold" => cli::run_as(&args, &World::process(), claim, |opening| {
                 said(&opening);
                 let _ = std::io::stdin().read_to_end(&mut Vec::new());
                 Ok(())
             }),
-            Some("show") => cli::run_as(&args, &World::process(), claim, |opening| {
+            "show" => cli::run_as(&args, &World::process(), claim, |opening| {
                 said(&opening);
                 Ok(())
             }),
             // The window cannot open: what `frame::open` gives with no
             // compositor to open it on.
-            Some("fail") => cli::run_as(&args, &World::process(), claim, |opening| {
+            "fail" => cli::run_as(&args, &World::process(), claim, |opening| {
                 said(&opening);
                 Err("the window could not run: no compositor".into())
             }),
             // The directory it was started in is not known, so a book named
             // by a path that is not absolute cannot be found.
-            Some("lost") => {
+            "lost" => {
                 let mut world = World::process();
                 world.cwd = Box::new(|| Err(std::io::Error::other("gone")));
                 cli::run_as(&args, &world, claim, no_window)
@@ -313,11 +237,8 @@ mod tests {
     /// directory listens on. Nothing of the session it is run from reaches
     /// it: not its lock, its compositor or a book its environment names.
     fn child(role: &str, home: &Path, args: &[&str]) -> Command {
-        let mut command = Command::new(std::env::current_exe().unwrap());
+        let mut command = harness::again("instance::tests::in_a_child", role, args);
         command
-            .args(["--exact", "instance::tests::in_a_child", "--nocapture"])
-            .env(ROLE, role)
-            .env(ARGS, args.join("\n"))
             .env("XDG_RUNTIME_DIR", home)
             .env("XDG_DATA_HOME", home.join("data"))
             .env("HOME", home)
@@ -330,55 +251,14 @@ mod tests {
         command
     }
 
-    /// A MinkaLedger that holds the lock of a runtime directory, in a
-    /// process of its own. Dropping it closes its window.
-    struct Holder {
-        child: Child,
-        stdin: Option<ChildStdin>,
-        /// What it says. Kept open, so nothing it says later is written to
-        /// a closed pipe.
-        _said: Lines<BufReader<ChildStdout>>,
-    }
-
-    impl Holder {
-        /// Starts one with `args` and waits until its window would be open.
-        fn start(home: &Path, args: &[&str]) -> Holder {
-            let mut child = child("hold", home, args)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .spawn()
-                .unwrap();
-            let stdin = child.stdin.take();
-            let mut said = BufReader::new(child.stdout.take().unwrap()).lines();
-            assert!(
-                said.any(|line| line.unwrap().contains(OPENED)),
-                "the holder ended before its window would open: {:?}",
-                child.wait()
-            );
-            let lock = home.join("minkaledger.lock");
-            assert!(
-                std::fs::symlink_metadata(&lock).is_ok_and(|meta| meta.file_type().is_socket()),
-                "{lock:?} is not held"
-            );
-            Holder {
-                child,
-                stdin,
-                _said: said,
-            }
-        }
-
-        /// Closes its window and gives its exit status.
-        fn close(mut self) -> Option<i32> {
-            drop(self.stdin.take());
-            self.child.wait().unwrap().code()
-        }
-    }
-
-    impl Drop for Holder {
-        fn drop(&mut self) {
-            drop(self.stdin.take());
-            let _ = self.child.wait();
-        }
+    /// A MinkaLedger that holds the lock of `home`, in a process of its
+    /// own, once its window would be open.
+    fn holding(home: &Path, args: &[&str]) -> Holder {
+        Holder::start(
+            &mut child("hold", home, args),
+            OPENED,
+            &home.join("minkaledger.lock"),
+        )
     }
 
     /// A launch with `args` in `home`: its exit status, what it said and
@@ -387,24 +267,13 @@ mod tests {
         launched(&mut child("show", home, args))
     }
 
-    /// Runs a child to its end: its exit status, what it said and what it
-    /// noted.
-    fn launched(child: &mut Command) -> (Option<i32>, String, String) {
-        let done = child.stdin(Stdio::null()).output().unwrap();
-        (
-            done.status.code(),
-            String::from_utf8_lossy(&done.stdout).into_owned(),
-            String::from_utf8_lossy(&done.stderr).into_owned(),
-        )
-    }
-
     #[test]
     fn a_second_launch_ends_at_once_and_the_first_raises_its_window() {
         let home = Scratch::new("second");
         let socket = home.0.join("shojiwm-test.sock");
         assert!(socket.as_os_str().len() < 108, "{socket:?} is too long");
         let server = Fake::at(socket, session(false));
-        let holder = Holder::start(&home.0, &["--db", "first.db"]);
+        let holder = holding(&home.0, &["--db", "first.db"]);
 
         // The second names another book, which is not opened or made.
         let (status, said, noted) = launch(&home.0, &["--db", "second.db"]);
@@ -433,7 +302,7 @@ mod tests {
         assert!(socket.as_os_str().len() < 108, "{socket:?} is too long");
         // In front already, so each raise is one request.
         let server = Fake::at(socket, session(true));
-        let holder = Holder::start(&home.0, &["--db", "first.db"]);
+        let holder = holding(&home.0, &["--db", "first.db"]);
         let second = |variable: &str, args: &[&str]| {
             launched(child("show", &home.0, args).env("MINKA_LEDGER_DB", variable))
         };
