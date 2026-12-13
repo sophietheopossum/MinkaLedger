@@ -1039,6 +1039,9 @@ fn an_openings_refusal_for_a_link_turned_round_says_nothing_once_its_editor_has_
         o.sync();
         o.click_on("Save");
         heard_all(state);
+        // The refusal's answer is what asks for the chain, so the core has
+        // read the save by now and perhaps not the chain: once more.
+        heard_all(state);
         assert_eq!(scratch.asked("link.chain").len(), chains);
     };
     let released = |o: &mut Open| {
