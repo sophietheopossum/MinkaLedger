@@ -111,11 +111,8 @@ pub fn places_of(home: &str, user_dirs: Option<&str>, is_dir: impl Fn(&str) -> b
 /// ([`places_of`]). For the window: a test and a picture give their own.
 pub fn session_places() -> Places {
     let home = std::env::var("HOME").unwrap_or_default();
-    let config = std::env::var("XDG_CONFIG_HOME")
-        .ok()
-        .filter(|config| config.starts_with('/'))
-        .unwrap_or_else(|| format!("{home}/.config"));
-    let user_dirs = std::fs::read_to_string(format!("{config}/user-dirs.dirs")).ok();
+    let user_dirs = minka_dirs::config_home()
+        .and_then(|config| std::fs::read_to_string(config.join("user-dirs.dirs")).ok());
     places_of(&home, user_dirs.as_deref(), |path| {
         std::path::Path::new(path).is_dir()
     })

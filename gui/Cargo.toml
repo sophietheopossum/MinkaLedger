@@ -19,6 +19,9 @@ doctest = false
 [dependencies]
 # MinkaDE's log line (minka-note/, at the top of the checkout): one write(2) each.
 minka-note = { path = "../../minka-note" }
+# Where the config directory is, for the chooser's places (src/kit/choose.rs), and the cache
+# directory a picture's books are in (src/shot.rs).
+minka-dirs = { path = "../../minka-dirs" }
 # One window per session ($XDG_RUNTIME_DIR/minkaledger.lock), shared with the
 # other apps (src/instance.rs). The raise that follows a second launch is
 # MinkaIPC's, below.

@@ -139,16 +139,24 @@ fn book_named(
 }
 
 /// Where the book is when nothing names one: `minka-ledger/book.db` in `$XDG_DATA_HOME`, which
-/// is `~/.local/share` when that variable is unset. The directory is made if it is not there,
-/// so this is for a caller that is about to open the default book: the window asks only once
-/// it has been told to open it (`--default-book`).
+/// is `~/.local/share` when that variable is unset (`default_book_in`). The directory is made
+/// if it is not there, so this is for a caller that is about to open the default book: the
+/// window asks only once it has been told to open it (`--default-book`).
 pub fn default_db_path() -> String {
-    let base = std::env::var("XDG_DATA_HOME").unwrap_or_else(|_| {
-        format!("{}/.local/share", std::env::var("HOME").unwrap_or_else(|_| ".".into()))
-    });
-    let dir = format!("{base}/minka-ledger");
-    let _ = std::fs::create_dir_all(&dir);
-    format!("{dir}/book.db")
+    let book = default_book_in(minka_dirs::session());
+    if let Some(dir) = book.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    book.to_string_lossy().into_owned()
+}
+
+/// The default book among `dirs`, and nothing made: the data directory is `minka-dirs`', so
+/// an `$XDG_DATA_HOME` that is empty or relative is passed over for `~/.local/share`, as the
+/// XDG spec says. With no home directory either, it is under the directory the core runs in,
+/// as it always was.
+fn default_book_in(dirs: minka_dirs::Dirs) -> std::path::PathBuf {
+    let base = dirs.data_home().unwrap_or_else(|| "./.local/share".into());
+    base.join("minka-ledger/book.db")
 }
 
 /// Whether `path` is one of the files of the book at `book`: the book itself, or the `-wal`,
@@ -2270,6 +2278,32 @@ fn dispatch(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_default_book_is_in_the_data_directory() {
+        let book = |vars: &[(&str, &str)]| {
+            let var = |name: &str| {
+                let (_, value) = vars.iter().find(|(key, _)| *key == name)?;
+                Some(std::ffi::OsString::from(value))
+            };
+            default_book_in(minka_dirs::Dirs::of(&var))
+        };
+        let home = ("HOME", "/home/someone");
+        let hers = std::path::Path::new("/home/someone/.local/share/minka-ledger/book.db");
+        assert_eq!(book(&[home]), hers);
+        assert_eq!(
+            book(&[home, ("XDG_DATA_HOME", "/data")]),
+            std::path::Path::new("/data/minka-ledger/book.db")
+        );
+        // Not a directory's name: passed over, as the XDG spec says.
+        assert_eq!(book(&[home, ("XDG_DATA_HOME", "")]), hers);
+        assert_eq!(book(&[home, ("XDG_DATA_HOME", "data")]), hers);
+        // No home: under the directory the core runs in, as before.
+        assert_eq!(
+            book(&[]),
+            std::path::Path::new("./.local/share/minka-ledger/book.db")
+        );
+    }
 
     /// `book_named` over these arguments and this variable, with a default book that says so.
     fn named(args: &[&str], variable: Option<&str>) -> Result<String, String> {

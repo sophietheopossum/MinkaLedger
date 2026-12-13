@@ -1166,15 +1166,9 @@ pub fn size(scale: f64) -> (u32, u32, f64) {
 /// `~/.cache` when that variable is not set to an absolute path, as the
 /// XDG Base Directory spec has it.
 pub fn cache_dir(world: &World) -> Result<PathBuf, String> {
-    let absolute = |key: &str| {
-        (world.var)(key)
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute())
-    };
-    match (absolute("XDG_CACHE_HOME"), absolute("HOME")) {
-        (Some(cache), _) => Ok(cache.join("minka-ledger")),
-        (None, Some(home)) => Ok(home.join(".cache/minka-ledger")),
-        (None, None) => Err(
+    match minka_dirs::Dirs::of(&*world.var).cache_home() {
+        Some(cache) => Ok(cache.join("minka-ledger")),
+        None => Err(
             "neither XDG_CACHE_HOME nor HOME is an absolute path, so there is no place for a \
              picture's book"
                 .into(),

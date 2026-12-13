@@ -30,6 +30,9 @@ this file.
 - The default book (`~/.local/share/minka-ledger/book.db`) is Sophie's real finances; a probe that
   writes there leaves accounts and imported statements mixed into her data. Every run below names
   a throwaway book.
+- Where the default book is, is worked out in one place: `default_book_in` (`src/lib.rs`), over
+  `minka-dirs` (13/12/2026). It is in `$XDG_DATA_HOME` when that holds an absolute path, else in
+  `~/.local/share`. A test beside it holds the path still: a change there moves her real book.
 
 ## Run
 
