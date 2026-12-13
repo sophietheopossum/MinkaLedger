@@ -26,6 +26,9 @@ minka-dirs = { path = "../../minka-dirs" }
 # other apps (src/instance.rs). The raise that follows a second launch is
 # MinkaIPC's, below.
 minka-instance = { path = "../../minka-instance" }
+# A flag's value, a file's name and a picture's scale, read as every windowed app reads them
+# (minka-cli/, at the top of the checkout; src/cli.rs).
+minka-cli = { path = "../../minka-cli" }
 # The ledger core, the crate above this one. The window talks to it as a
 # process of its own, over its stdio (src/core.rs). What it takes from the
 # library today: where the default book is (`default_db_path`, the core's own

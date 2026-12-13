@@ -23,6 +23,8 @@ test = false
 minka-note = { path = "../minka-note" }
 # Where the data directory is, for the default book (src/lib.rs, `default_db_path`).
 minka-dirs = { path = "../minka-dirs" }
+# A file's name on the command line, read as the window reads it (src/lib.rs, `book_named`).
+minka-cli = { path = "../minka-cli" }
 rusqlite = { version = "0.40", features = ["bundled", "functions", "hooks"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

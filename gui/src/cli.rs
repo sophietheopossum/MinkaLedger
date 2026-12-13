@@ -22,10 +22,11 @@ use crate::core;
 use crate::frame::{self, Opening};
 use crate::instance;
 use crate::rail::{self, Rail, World};
-use crate::shot::{self, Acts, SCALES, Shot, View};
+use crate::shot::{self, Acts, Shot, View};
 use crate::state::Panel;
 use crate::today;
 use chrono::NaiveDate;
+use minka_cli::{once, text};
 use minka_instance::Claim;
 use std::ffi::OsString;
 use std::io::Write;
@@ -453,21 +454,7 @@ pub fn parse(args: &[OsString]) -> Result<Request, String> {
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
         // What follows a flag, which has to be there.
-        let mut value =
-            |flag: &str, what: &str| rest.next().ok_or_else(|| format!("{flag} needs {what}"));
-        let text = |given: &OsString, what: &str| {
-            given
-                .to_str()
-                .map(str::to_owned)
-                .ok_or_else(|| format!("the {what} is not UTF-8"))
-        };
-        let once = |given: bool, flag: &str| {
-            if given {
-                Err(format!("{flag} is given twice"))
-            } else {
-                Ok(())
-            }
-        };
+        let mut value = |flag: &str, what: &str| minka_cli::value(&mut rest, flag, what);
         match arg.to_str() {
             Some("--help" | "-h") => help = true,
             Some("--db") => {
@@ -490,18 +477,7 @@ pub fn parse(args: &[OsString]) -> Result<Request, String> {
             Some("--scale") => {
                 once(scale.is_some(), "--scale")?;
                 let given = text(value("--scale", "a number")?, "scale")?;
-                let wanted = given
-                    .parse::<f64>()
-                    .ok()
-                    .filter(|scale| SCALES.contains(scale))
-                    .ok_or_else(|| {
-                        format!(
-                            "--scale takes a number from {} to {}, not {given:?}",
-                            SCALES.start(),
-                            SCALES.end()
-                        )
-                    })?;
-                scale = Some(wanted);
+                scale = Some(minka_cli::scale(&given)?);
             }
             Some("--panel") => {
                 once(panel.is_some(), "--panel")?;
@@ -707,23 +683,15 @@ fn place(given: &str) -> Option<(f32, f32)> {
     Some((inside(x, frame::WIDTH)?, inside(y, frame::HEIGHT)?))
 }
 
-/// The file an argument names. An empty name is an error, and so is a name
-/// spelt as a flag is, with one dash or with two: that is a file left out
-/// with the next flag in its place, and taking it for the file would also
-/// lose the flag. A dash alone is a name.
+/// The file an argument names, by `minka_cli::file`'s rule: an empty name
+/// is an error, and so is a name spelt as a flag, which is a file left out
+/// with the next flag in its place. A dash alone is a name.
 fn file(given: &OsString, flag: &str, what: &str) -> Result<PathBuf, String> {
-    if given.is_empty() {
-        return Err(format!("{flag} needs {what}, and the name given is empty"));
-    }
-    let bytes = given.as_encoded_bytes();
-    if bytes.len() > 1 && bytes[0] == b'-' {
-        return Err(format!(
-            "{flag} needs {what}, and {:?} is spelt as a flag (a file of that name is ./{})",
-            given.to_string_lossy(),
-            given.to_string_lossy()
-        ));
-    }
-    Ok(PathBuf::from(given))
+    minka_cli::file(
+        given,
+        &format!("{flag} needs {what}, and the name given is empty"),
+        &format!("{flag} needs {what}"),
+    )
 }
 
 /// The file a picture goes to: [`file`], whose name has to end in `.png`.

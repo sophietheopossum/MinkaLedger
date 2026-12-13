@@ -92,21 +92,14 @@ fn book_named(
         match arg.to_str() {
             Some("--db") if db.is_some() => return Err("--db is given twice".into()),
             Some("--db") => {
-                let Some(file) = rest.next() else {
-                    return Err("--db needs a book's file".into());
-                };
-                let shown = file.to_string_lossy();
-                if file.is_empty() {
-                    return Err("--db needs a book's file, and the name given is empty".into());
-                }
-                let bytes = file.as_encoded_bytes();
-                if bytes.len() > 1 && bytes[0] == b'-' {
-                    return Err(format!(
-                        "--db needs a book's file, and {shown:?} is spelt as a flag (a file of \
-                         that name is ./{shown})"
-                    ));
-                }
-                let Some(file) = file.to_str() else {
+                let given = minka_cli::value(&mut rest, "--db", "a book's file")?;
+                minka_cli::file(
+                    given,
+                    "--db needs a book's file, and the name given is empty",
+                    "--db needs a book's file",
+                )?;
+                let Some(file) = given.to_str() else {
+                    let shown = given.to_string_lossy();
                     return Err(format!("the book's file {shown:?} is not UTF-8"));
                 };
                 db = Some(file.to_owned());

@@ -304,10 +304,6 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-/// The scales a shot can be drawn at. The window is 900 by 620 logical
-/// pixels, so these are pictures from 450 by 310 to 3600 by 2480.
-pub const SCALES: std::ops::RangeInclusive<f64> = 0.5..=4.0;
-
 /// What a picture is of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum View {
